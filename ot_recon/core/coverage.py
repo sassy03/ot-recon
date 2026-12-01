@@ -41,6 +41,32 @@ def _ot_services(host):
     return [s for s in _open(host.get("services", [])) if s.get("category") == "ot"]
 
 
+def s7_bench_live_state(host):
+    """Return a scan-time state indication for the two bench-validated replies.
+
+    This is an interpretation of the same read-only S7 reply, not a second
+    measurement or a statement about selector position or access rights.
+    """
+    order = str(host.get("mlfb") or "").replace(" ", "").upper()
+    statuses = host.get("s7_szl_status") or {}
+    evidence = host.get("s7_operating_mode_transition") or {}
+    if (order != "6ES7515-2AM01-0AB0" or statuses.get("0x0424") != "ok"
+            or evidence.get("szl_id") != "0x0424" or evidence.get("request_index") != "0x0000"
+            or evidence.get("event_id") != "0x5102"):
+        return None
+    return {"0x08": "RUN", "0x03": "STOP"}.get(evidence.get("mode_byte"))
+
+
+def s7_protection_reply_detail(host, fallback):
+    """Show a recorded error without turning refusal into a protection level."""
+    diagnostic = (host.get("s7_szl_diagnostics") or {}).get("0x0232") or {}
+    for key, label in (("userdata_error", "S7 userdata error"), ("return_code", "S7 return code")):
+        value = diagnostic.get(key)
+        if value:
+            return f"{fallback} ({label} {value})"
+    return fallback
+
+
 def build_host_coverage(host, scan_ctx=None):
     """Return {"status", "checks", "gaps"} for one host.
 
@@ -104,16 +130,44 @@ def build_host_coverage(host, scan_ctx=None):
         checks.append({"check": "Firmware identification", "status": "completed",
                        "detail": f"firmware {host['firmware']}"})
 
-    # A successful identity reply is not evidence of CPU state or access protection.
+    # An S7 identity reply does not establish live operating state or protection.
     szl_status = host.get("s7_szl_status")
-    if szl_status is not None:
-        checks.append({"check": "CPU operating state", "status": "not_assessed",
-                       "detail": "not verified by this probe; selector position is not CPU state"})
-        gaps.append("S7 CPU operating state was not verified by OT-Recon.")
-        if host.get("protection_level") is None:
-            detail = (szl_status.get("0x0132") or "not attempted").replace("_", " ")
+    if szl_status is not None or ("S7" in ot_protocols and "siemens" in str(vendor or "").lower()):
+        szl_status = szl_status or {}
+        transition = host.get("s7_operating_mode_transition") or {}
+        label = (transition.get("requested_mode") or {}).get("label")
+        if label:
+            checks.append({"check": "S7 operating-mode transition", "status": "completed",
+                           "detail": f"{label} (requested mode in SZL 0x0424)"})
+        elif "0x0424" in szl_status:
+            detail = str(szl_status["0x0424"]).replace("_", " ")
+            checks.append({"check": "S7 operating-mode transition", "status": "inconclusive",
+                           "detail": f"No recognized mode (SZL 0x0424: {detail})"})
+            gaps.append("S7 operating-mode transition was inconclusive.")
+        state = s7_bench_live_state(host)
+        if state:
+            checks.append({"check": "CPU live operating state", "status": "completed",
+                           "detail": f"{state} (scan-time S7 indication; SZL 0x0424)"})
+        else:
+            checks.append({"check": "CPU live operating state", "status": "not_assessed",
+                           "detail": "no bench-validated S7 state indication for this reply"})
+            gaps.append("S7 CPU live operating state was not established.")
+        if "0x0232" in szl_status:
+            reported = host.get("s7_current_protection") or {}
+            if reported.get("status") == "reported":
+                checks.append({"check": "S7 reported protection code", "status": "completed",
+                               "detail": f"sch_rel={reported['raw_code']} (SZL 0x0232/0x0004; not a permission test)"})
+            else:
+                detail = "zero/indeterminate code" if reported else str(szl_status["0x0232"]).replace("_", " ")
+                detail = s7_protection_reply_detail(host, detail)
+                checks.append({"check": "S7 reported protection code", "status": "inconclusive",
+                               "detail": f"SZL 0x0232/0x0004: {detail}"})
+                gaps.append(f"S7 protection code not established (SZL 0x0232/0x0004: {detail}).")
+            gaps.append("S7 configured access rights and effective permissions were not verified.")
+        elif host.get("protection_level") is None:
+            detail = str(szl_status.get("0x0132") or "not attempted").replace("_", " ")
             checks.append({"check": "S7 access protection", "status": "not_assessed",
-                           "detail": f"no verified protection value (SZL 0x0132: {detail})"})
+                           "detail": f"No verified protection value (SZL 0x0132: {detail})"})
             gaps.append(f"S7 access protection was not assessed (SZL 0x0132: {detail}).")
 
     # --- protocols with no identification probe -------------------------------

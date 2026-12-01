@@ -3,11 +3,12 @@
 # Native, read-only Siemens S7comm client over RFC 1006 (ISO-on-TCP).
 #
 # Sends exactly: COTP Connection Request -> S7 Setup Communication -> up to
-# three "Read SZL" userdata requests. No writes, no PLC control functions.
+# four "Read SZL" userdata requests. No writes, no PLC control functions.
 #
 #   SZL 0x0011 / index 0x0000  module identification    -> MLFB, firmware
 #   SZL 0x001C / index 0x0000  component identification -> AS name, serial
-#   SZL 0x0132 / index 0x0004  protection & mode selector (classic S7-300/400)
+#   Classic S7-300/400: legacy protection/selector diagnostic
+#   Validated 1515-2 PN order number: operating-mode transition diagnostic
 #
 # Replies are decoded structurally (S7 header -> userdata parameters -> SZL
 # header -> fixed-length records). If a reply is refused, truncated or
@@ -52,6 +53,8 @@ COMPONENT_FIELDS = {
     0x0004: "copyright",
     0x0005: "serial_number",
     0x0007: "module_type",
+    0x0008: "memory_card_serial_number",
+    0x000B: "location_designation",
 }
 
 # 5th character of a compact 6ES7 order number -> CPU family.
@@ -174,7 +177,7 @@ def _szl_records(resp: bytes, expected_id: int = None):
     h = _s7_header(resp)
     if h is None or h[0] != ROSCTR_USERDATA:
         return None
-    _, par_off, par_len, _ = h
+    _, par_off, par_len, data_len = h
 
     # Userdata response parameters:
     #   00 01 12 | plen | method | type/group | subfunc | seq | dur | last | error(2)
@@ -188,7 +191,7 @@ def _szl_records(resp: bytes, expected_id: int = None):
         return None                            # CPU reported an error
 
     d = par_off + par_len
-    if len(resp) < d + 12 or resp[d] != 0xFF:  # return code != success
+    if data_len < 12 or len(resp) < d + data_len or resp[d:d + 2] != b"\xff\x09":
         return None
 
     szl_id, szl_index, rec_len, count = struct.unpack_from(">HHHH", resp, d + 4)
@@ -198,7 +201,10 @@ def _szl_records(resp: bytes, expected_id: int = None):
         return szl_id, szl_index, []
 
     base = d + 12
-    available = (len(resp) - base) // rec_len
+    octets = struct.unpack_from(">H", resp, d + 2)[0]
+    if not 8 <= octets <= data_len - 4:
+        return None
+    available = (octets - 8) // rec_len
     records = [resp[base + i * rec_len: base + (i + 1) * rec_len] for i in range(min(count, available))]
     return szl_id, szl_index, records
 
@@ -228,7 +234,7 @@ def _szl_reply_diagnostic(resp: bytes) -> dict:
 
 def _text(raw: bytes):
     value = raw.split(b"\x00", 1)[0].decode("latin-1", errors="replace").strip()
-    return value or None
+    return value if value and value.isprintable() else None
 
 
 def _model_family(mlfb):
@@ -243,31 +249,40 @@ def _model_family(mlfb):
 # --------------------------------------------------------------------------
 
 def _parse_szl_0011(resp: bytes, res: dict) -> bool:
-    """Module identification. 28-byte records:
-    index(2) | MLFB(20) | BGTyp(2) | Ausbg(2) | Ausbe(2)."""
-
+    """Keep installed firmware, bootloader and basic hardware separate."""
     parsed = _szl_records(resp, SZL_MODULE_ID)
     if parsed is None:
         return False
+    records = {}
+    for record in parsed[2]:
+        if len(record) == 28:
+            record_id = struct.unpack_from(">H", record)[0]
+            records.setdefault(record_id, []).append(record)
 
-    for rec in parsed[2]:
-        if len(rec) < 28:
-            continue
-        index = struct.unpack_from(">H", rec, 0)[0]
+    def one(record_id, decode):
+        values = {decode(record) for record in records.get(record_id, ())}
+        return next(iter(values)) if len(values) == 1 else None
 
-        if index in (0x0001, 0x0006) and not res.get("mlfb"):
-            mlfb = _text(rec[2:22])
-            if mlfb:
-                res["mlfb"] = mlfb
-                res["model"] = mlfb
-                res["model_family"] = _model_family(mlfb)
+    def version(record):
+        if record[24] != ord("V") or not any(record[25:28]):
+            return None
+        return "V" + ".".join(str(part) for part in record[25:28])
 
-        elif index == 0x0007 and rec[24] == ord("V"):
-            # Firmware record: Ausbg = 'V' + major, Ausbe = minor + patch
-            # (the same trailing bytes snap7's GetOrderCode reads).
-            res["firmware"] = f"V{rec[25]}.{rec[26]}.{rec[27]}"
+    catalog = one(0x0001, lambda r: _text(r[2:22]))
+    hardware = one(0x0006, lambda r: _text(r[2:22]))
+    if catalog or hardware:
+        res["mlfb"] = res["model"] = catalog or hardware
+        res["mlfb_record_id"] = "0x0001" if catalog else "0x0006"
+        res["model_family"] = _model_family(res["mlfb"])
+    if hardware:
+        res["basic_hardware_order_number"] = hardware
 
-    return True
+    for record_id, key in ((0x0007, "firmware"), (0x0081, "bootloader")):
+        value = one(record_id, version)
+        if value:
+            res[key] = value
+            res[key + "_source"] = {"szl_id": "0x0011", "record_id": f"0x{record_id:04X}"}
+    return bool(res.get("mlfb"))
 
 
 def _parse_szl_001c(resp: bytes, res: dict) -> bool:
@@ -287,6 +302,67 @@ def _parse_szl_001c(resp: bytes, res: dict) -> bool:
                 res[key] = value
 
     res["component_name"] = res.get("as_name") or res.get("module_name")
+    return True
+
+
+_BENCH_1515_ORDER_NUMBER = "6ES7515-2AM01-0AB0"
+SZL_MODE_TRANSITION = 0x0424
+_MODE_LABELS = {
+    1: "STOP (update)", 2: "STOP (memory reset)", 3: "STOP (self initialization)",
+    4: "STOP (internal)", 5: "Startup (complete restart)", 7: "Restart", 8: "RUN",
+    10: "HOLD", 13: "DEFECT",
+}
+
+
+def _parse_szl_0424(resp: bytes, res: dict) -> bool:
+    """Record requested/previous modes, not a live-state or selector reading."""
+    parsed = _szl_records(resp, SZL_MODE_TRANSITION)
+    if parsed is None or parsed[:2] != (SZL_MODE_TRANSITION, 0):
+        return False
+    _, offset, plen, dlen = _s7_header(resp)
+    data = resp[offset + plen:offset + plen + dlen]
+    if (resp[offset + 9] != 0 or dlen != 32
+            or struct.unpack_from(">H", data, 2)[0] != 28
+            or struct.unpack_from(">HH", data, 8) != (20, 1)
+            or len(parsed[2]) != 1):
+        return False
+    record = parsed[2][0]
+    mode = record[3]
+    requested, previous = mode & 0x0F, mode >> 4
+    res["operating_mode_transition"] = {
+        "szl_id": "0x0424", "request_index": "0x0000",
+        "event_id": f"0x{int.from_bytes(record[:2], 'big'):04X}",
+        "mode_byte": f"0x{mode:02X}",
+        "requested_mode": {"code": f"0x{requested:X}", "label": _MODE_LABELS.get(requested)},
+        "previous_mode": {"code": f"0x{previous:X}", "label": _MODE_LABELS.get(previous)},
+    }
+    return True
+
+
+SZL_CURRENT_PROTECTION = 0x0232
+SZL_CURRENT_PROTECTION_INDEX = 4
+
+
+def _parse_current_protection(resp: bytes, res: dict) -> bool:
+    """Accept one complete 40-byte standard-CPU record; do not infer rights."""
+    parsed = _szl_records(resp, SZL_CURRENT_PROTECTION)
+    if parsed is None or parsed[:2] != (SZL_CURRENT_PROTECTION, SZL_CURRENT_PROTECTION_INDEX):
+        return False
+    _, offset, plen, dlen = _s7_header(resp)
+    data = resp[offset + plen:offset + plen + dlen]
+    if (resp[offset + 9] != 0 or dlen != 52
+            or struct.unpack_from(">H", data, 2)[0] != 48
+            or struct.unpack_from(">HH", data, 8) != (40, 1)
+            or len(parsed[2]) != 1):
+        return False
+    rec = parsed[2][0]
+    index, _, _, current = struct.unpack_from(">4H", rec)
+    if index != SZL_CURRENT_PROTECTION_INDEX:
+        return False
+    res["current_protection"] = {
+        "szl_id": "0x0232", "request_index": "0x0004", "field": "sch_rel",
+        "raw_code": current, "status": "reported" if current else "indeterminate",
+    }
     return True
 
 
@@ -383,7 +459,23 @@ def _try_query_s7(ip: str, port: int, timeout: float, rack: int, slot: int) -> d
                 "szl_diagnostics": {},
             }
 
-            for szl_id, index, pdu_ref, parser in _SZL_READS:
+            # One extra fixed read; the model gate below runs after discovery
+            # of the catalog order number from the module-identification reply.
+            reads = _SZL_READS + ((SZL_CURRENT_PROTECTION, SZL_CURRENT_PROTECTION_INDEX,
+                                   5, _parse_current_protection),)
+            for szl_id, index, pdu_ref, parser in reads:
+                if szl_id == SZL_CURRENT_PROTECTION:
+                    order = (res.get("mlfb") or "").replace(" ", "").upper()
+                    if order != _BENCH_1515_ORDER_NUMBER or res.get("mlfb_record_id") != "0x0001":
+                        continue
+                if szl_id == SZL_PROTECTION:
+                    order = (res.get("mlfb") or "").replace(" ", "").upper()
+                    if order == _BENCH_1515_ORDER_NUMBER and res.get("mlfb_record_id") == "0x0001":
+                        res["szl_status"]["0x0132"] = "not_attempted"
+                        szl_id, index, parser = SZL_MODE_TRANSITION, 0, _parse_szl_0424
+                    elif res.get("model_family") not in {"S7-300", "S7-400"}:
+                        res["szl_status"]["0x0132"] = "not_attempted"
+                        continue
                 key = f"0x{szl_id:04X}"
                 try:
                     s.sendall(_build_s7_read_szl(szl_id, index, pdu_ref))

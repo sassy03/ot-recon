@@ -19,6 +19,7 @@ from collections import Counter
 from datetime import datetime, timezone
 
 from ot_recon import __version__
+from ot_recon.core.coverage import s7_bench_live_state, s7_protection_reply_detail
 from ot_recon.core.risk import (
     DETECTION_LEVELS, SEVERITY_ORDER, SEVERITY_WEIGHTS, ASSET_MULTIPLIERS,
 )
@@ -136,8 +137,8 @@ def _compute_iec62443_matrix(data):
             "name": "Use Control & Mode Authorization (UC)",
             "standard": "IEC 62443-3-3 SR 2.1 / 2.3",
             "condition": lambda h: False,
-            "risk": "This scan does not verify whether users are authorized to perform controller operations.",
-            "recommendation": "Review configured access rights and supporting evidence with plant engineering. Do not infer authorization from CPU operating state or selector position."
+            "risk": "These checks do not establish who is authorized to operate the controller.",
+            "recommendation": "Verify access rights with plant engineering. Do not infer authorization from CPU state or selector position."
         },
         {
             "id": "FR 3",
@@ -729,9 +730,49 @@ def _render_host(h):
         out.append(f'<p class="muted">{_e(h["summary"])}</p>')
 
     if h.get("s7_szl_status") is not None:
-        out.append('<p class="muted"><b>CPU operating state:</b> Not verified by OT-Recon.</p>')
-        if h.get("protection_level") is None:
-            out.append('<p class="muted"><b>Access protection:</b> Not assessed.</p>')
+        state = s7_bench_live_state(h)
+        rows = [
+            ("Installed firmware", h.get("s7_installed_firmware") or "Not verified", h.get("s7_firmware_source")),
+            ("Bootloader", h.get("s7_bootloader") or "Not verified", h.get("s7_bootloader_source")),
+            ("Basic hardware order number", h.get("s7_basic_hardware_order_number") or "Not reported", None),
+            ("CPU live operating state", f"{state} (scan-time S7 indication)" if state else "Not established",
+             {"szl_id": "0x0424"} if state else None),
+            ("Physical selector", h.get("keyswitch_mode") or "Not assessed", None),
+            ("Access protection", h.get("protection_level") or "Not assessed", None),
+            ("TIA project name", "Not queried by the S7 diagnostic probe", None),
+        ]
+        protection_status = h["s7_szl_status"].get("0x0232")
+        if protection_status is not None:
+            protection = h.get("s7_current_protection") or {}
+            if protection.get("status") == "reported":
+                protection_value = f"Raw sch_rel code {protection['raw_code']} (meaning not independently verified)"
+            elif protection.get("status") == "indeterminate":
+                protection_value = "Indeterminate (sch_rel returned zero)"
+            else:
+                detail = s7_protection_reply_detail(h, str(protection_status).replace('_', ' '))
+                protection_value = f"Unavailable: {detail}"
+            rows.insert(6, ("Controller-reported protection (index 0x0004)",
+                            protection_value, {"szl_id": "0x0232"}))
+        transition = h.get("s7_operating_mode_transition") or {}
+        if transition:
+            requested = transition.get("requested_mode") or {}
+            previous = transition.get("previous_mode") or {}
+            detail = (f'{requested.get("label") or "Unrecognized"} (requested); '
+                      f'previous: {previous.get("label") or "not decoded"}; '
+                      f'mode byte: {transition.get("mode_byte")}; event: {transition.get("event_id")}')
+            rows.insert(4, ("Operating-mode transition (protocol evidence)",
+                            f"Mode byte: {transition.get('mode_byte')}; event: {transition.get('event_id')}" if state else detail,
+                            transition))
+        out.append('<h3>Siemens S7 diagnostic evidence</h3><table class="data kv">')
+        for label, value, source in rows:
+            source_text = ""
+            if source and source.get("szl_id"):
+                source_text = f' (SZL {source["szl_id"]}'
+                if source.get("record_id"):
+                    source_text += f', record {source["record_id"]}'
+                source_text += ')'
+            out.append(f'<tr><td>{_e(label)}</td><td>{_e(value)}{_e(source_text)}</td></tr>')
+        out.append('</table>')
 
     # High-Impact Operational Alerts
     alerts = []

@@ -164,6 +164,11 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
     host["firmware"] = None
     host["fingerprint_method"] = "none"
     host["mlfb"] = None
+    host.pop("s7_current_protection", None)
+    for name in ("szl_status", "szl_diagnostics", "installed_firmware", "firmware_source",
+                 "bootloader", "bootloader_source", "basic_hardware_order_number",
+                 "memory_card_serial_number", "operating_mode_transition"):
+        host.pop(f"s7_{name}", None)
     host["component_name"] = None
     host["serial_number"] = None
     host["keyswitch_mode"] = None
@@ -219,12 +224,21 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
 
                     host["s7_szl_status"] = dict(s7_data.get("szl_status") or {})
                     host["s7_szl_diagnostics"] = dict(s7_data.get("szl_diagnostics") or {})
+                    host["s7_installed_firmware"] = s7_data.get("firmware")
+                    if s7_data.get("current_protection") is not None:
+                        host["s7_current_protection"] = s7_data["current_protection"]
+                    for key in ("bootloader", "bootloader_source", "firmware_source",
+                                "basic_hardware_order_number", "memory_card_serial_number",
+                                "operating_mode_transition"):
+                        if s7_data.get(key) is not None:
+                            host[f"s7_{key}"] = s7_data[key]
+
                     host["evidence"].append("S7comm response confirmed (PLC/CPU)")
                     host.setdefault("probes", []).append({
                         "probe": "native-s7-szl",
                         "ports": "102",
                         "command": (
-                            f"native s7comm SZL read 0x0011, 0x001C, 0x0132/idx 4 {ip}:102 "
+                            f"native s7comm SZL diagnostics {ip}:102 "
                             f"(rack {s7_data.get('rack', 0)}, slot {s7_data.get('slot', 1)}, "
                             f"{s7_data.get('requests', '?')} request(s))"
                         ),

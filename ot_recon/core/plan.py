@@ -37,8 +37,8 @@ def build_plan(target, settings, config, exclude, udp, local_ips, cve_live, tcp_
 
     if deep_inspection:
         steps.append({
-            "step": "Native OT Protocol: Siemens S7comm SZL inspection (0x0011, 0x001C, 0x0132)",
-            "when": "against live hosts with TCP 102 open (reads keyswitch mode & protection level)",
+            "step": "Native Siemens S7 diagnostics: identity and model-specific diagnostics where applicable",
+            "when": "TCP 102 open; mode transition and protection-code read for 6ES7 515-2AM01-0AB0; legacy diagnostic for S7-300/400",
             "command": None,
         })
         steps.append({
