@@ -6,11 +6,13 @@
 # (0-100) taking into account device criticality weighting.
 
 from ot_recon.core import cve as cve_engine
+from ot_recon.core import vendors
 
 # How a finding was established - shown on every finding and in the report
 # so a reader can tell "we saw this" from "this may apply, check it".
 DETECTION_LEVELS = {
     "observed": "Directly observed on the device (open port / service / response).",
+    "port_only": "Inferred from an open port number only; the service itself was not identified - verify.",
     "product_matched": "Product positively identified; the advisory applies to it regardless of version.",
     "version_matched": "Product and firmware identified; the firmware is in the affected range.",
     "inconclusive": "Product matches but the firmware version could not be read - verify manually.",
@@ -137,6 +139,87 @@ def _generate_host_summary(host, findings, risk_score):
     )
 
 
+def _br_findings(host, ot_ports, open_ports, open_by_protocol):
+    """B&R-specific findings. Port numbers alone never establish B&R: these
+    need the vendor to be B&R - confirmed by a probe, or "unconfirmed" from
+    the B&R-specific PVI/ANSL ports - and say which one applies."""
+
+    findings = []
+    br = vendors.br_status(host)
+    evidence = host.get("evidence", [])
+
+    if br is None:
+        return findings
+
+    confirmed = br == "confirmed"
+    detection = "observed" if confirmed else "port_only"
+    note = "" if confirmed else " - identified by port number only, verify"
+
+    br_eng_ports = sorted(open_ports & vendors.BR_DISTINCTIVE_PORTS)
+    if br_eng_ports:
+        findings.append(_finding(
+            "B&R Automation Studio/PVI engineering port exposed "
+            "(proprietary protocol, weak/no built-in authentication)" + note,
+            "High",
+            impact="Critical",
+            likelihood="High",
+            recommendation="Filter ports 11159, 11160, and 11169 at network boundary; restrict access strictly to authorized Automation Studio engineering workstations.",
+            remediation_priority="P2",
+            related_ports=br_eng_ports,
+            detection=detection,
+        ))
+
+    br_safe_ports = sorted(open_ports & vendors.BR_SAFETY_PORTS)
+    if br_safe_ports:
+        if confirmed:
+            findings.append(_finding(
+                "B&R SafeDESIGNER exposed (safety-PLC programming access \u2014 high impact if reachable)",
+                "Critical",
+                impact="Critical",
+                likelihood="Medium",
+                recommendation="IMMEDIATELY isolate safety network; block ports 50000/51000 from all general networks; enforce physical/key-switch lockout on safety controller.",
+                remediation_priority="P1",
+                related_ports=br_safe_ports,
+                detection=detection,
+            ))
+        else:
+            findings.append(_finding(
+                "Possible B&R SafeDESIGNER port open (safety-PLC programming access)" + note,
+                "High",
+                impact="Critical",
+                likelihood="Low",
+                recommendation="Confirm whether ports 50000/51000 belong to a B&R safety controller (SafeDESIGNER); if so, isolate the safety network and block these ports from all general networks.",
+                remediation_priority="P2",
+                related_ports=br_safe_ports,
+                detection=detection,
+            ))
+
+    if any("System Diagnostics Manager" in e for e in evidence):
+        findings.append(_finding(
+            "B&R SDM diagnostics interface exposed (can leak system/firmware info)",
+            "Medium",
+            impact="Medium",
+            likelihood="High",
+            recommendation="Disable or password-protect System Diagnostics Manager (SDM) in Automation Studio configuration if not required for operations.",
+            remediation_priority="P3",
+            related_ports=sorted(open_ports & {80, 81, 8084}) or [80],
+        ))
+
+    mapp_view_seen = any("mapp View" in e for e in evidence)
+    if "B&R mapp View" in open_by_protocol and (confirmed or mapp_view_seen):
+        findings.append(_finding(
+            "B&R mapp View HMI exposed over plain HTTP",
+            "Medium",
+            impact="Medium",
+            likelihood="High",
+            recommendation="Enable HTTPS (TLS) for mapp View web applications and redirect all HTTP requests to HTTPS.",
+            remediation_priority="P3",
+            related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "B&R mapp View" and p.get("state") == "open"],
+        ))
+
+    return findings
+
+
 def assess_risk(data, cve_config=None, verbose=False):
     for host in data:
         findings = []
@@ -148,7 +231,7 @@ def assess_risk(data, cve_config=None, verbose=False):
         }
         open_ports = {p["port"] for p in ot_ports if p["state"] == "open"}
 
-        # 🔸 OT protocol risks
+        # \U0001f538 OT protocol risks
         if "Modbus" in open_by_protocol:
             findings.append(_finding(
                 "Modbus exposed (no authentication)",
@@ -215,55 +298,10 @@ def assess_risk(data, cve_config=None, verbose=False):
                 related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "OPC UA" and p.get("state") == "open"],
             ))
 
-        # 🔸 B&R Automation risks
-        br_eng_ports = sorted(open_ports & {11159, 11160, 11169})
-        if br_eng_ports:
-            findings.append(_finding(
-                "B&R Automation Studio/PVI engineering port exposed "
-                "(proprietary protocol, weak/no built-in authentication)",
-                "High",
-                impact="Critical",
-                likelihood="High",
-                recommendation="Filter ports 11159, 11160, and 11169 at network boundary; restrict access strictly to authorized Automation Studio engineering workstations.",
-                remediation_priority="P2",
-                related_ports=br_eng_ports,
-            ))
+        # \U0001f538 B&R Automation risks (vendor-gated, see _br_findings)
+        findings.extend(_br_findings(host, ot_ports, open_ports, open_by_protocol))
 
-        br_safe_ports = sorted(open_ports & {50000, 51000})
-        if br_safe_ports:
-            findings.append(_finding(
-                "B&R SafeDESIGNER exposed (safety-PLC programming access — high impact if reachable)",
-                "Critical",
-                impact="Critical",
-                likelihood="Medium",
-                recommendation="IMMEDIATELY isolate safety network; block ports 50000/51000 from all general networks; enforce physical/key-switch lockout on safety controller.",
-                remediation_priority="P1",
-                related_ports=br_safe_ports,
-            ))
-
-        if any("System Diagnostics Manager" in e for e in host.get("evidence", [])):
-            findings.append(_finding(
-                "B&R SDM diagnostics interface exposed (can leak system/firmware info)",
-                "Medium",
-                impact="Medium",
-                likelihood="High",
-                recommendation="Disable or password-protect System Diagnostics Manager (SDM) in Automation Studio configuration if not required for operations.",
-                remediation_priority="P3",
-                related_ports=sorted(open_ports & {80, 81, 8084}) or [80],
-            ))
-
-        if "B&R mapp View" in open_by_protocol:
-            findings.append(_finding(
-                "B&R mapp View HMI exposed over plain HTTP",
-                "Medium",
-                impact="Medium",
-                likelihood="High",
-                recommendation="Enable HTTPS (TLS) for mapp View web applications and redirect all HTTP requests to HTTPS.",
-                remediation_priority="P3",
-                related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "B&R mapp View" and p.get("state") == "open"],
-            ))
-
-        # 🔸 IT/Access risks
+        # \U0001f538 IT/Access risks
         if "FTP" in open_by_protocol:
             findings.append(_finding(
                 "FTP open (insecure protocol)",
@@ -319,7 +357,7 @@ def assess_risk(data, cve_config=None, verbose=False):
                 related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "SNMP" and p.get("state") == "open"],
             ))
 
-        # 🔸 Contextual risk
+        # \U0001f538 Contextual risk
         if len(open_ports) > 2:
             findings.append(_finding(
                 "Multiple services exposed (larger attack surface)",
@@ -331,7 +369,7 @@ def assess_risk(data, cve_config=None, verbose=False):
                 related_ports=sorted(open_ports),
             ))
 
-        # 🔸 Known-CVE correlation (model/firmware/evidence-aware)
+        # \U0001f538 Known-CVE correlation (model/firmware/evidence-aware)
         findings.extend(cve_engine.correlate(host, cve_config=cve_config, verbose=verbose))
 
         host["risks"] = findings

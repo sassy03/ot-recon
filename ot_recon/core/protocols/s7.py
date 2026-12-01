@@ -1,118 +1,347 @@
 # ot_recon/core/protocols/s7.py
 #
-# Native, read-only Siemens S7comm protocol implementation over RFC 1006 (ISO-on-TCP).
-# Queries SZL (System Status Lists) to extract exact MLFB hardware catalog numbers,
-# component names, firmware revisions, CPU keyswitch states (RUN/STOP/REM-RUN),
-# and protection security levels.
+# Native, read-only Siemens S7comm client over RFC 1006 (ISO-on-TCP).
+#
+# Sends exactly: COTP Connection Request -> S7 Setup Communication -> up to
+# three "Read SZL" userdata requests. No writes, no PLC control functions.
+#
+#   SZL 0x0011 / index 0x0000  module identification    -> MLFB, firmware
+#   SZL 0x001C / index 0x0000  component identification -> AS name, serial
+#   SZL 0x0132 / index 0x0004  protection & mode selector (classic S7-300/400)
+#
+# Replies are decoded structurally (S7 header -> userdata parameters -> SZL
+# header -> fixed-length records). If a reply is refused, truncated or
+# malformed, the affected fields stay None. This module never guesses a
+# protection level or mode-selector position from loose bytes.
 
 import socket
 import struct
+import time
+
+S7_PROTOCOL_ID = 0x32
+ROSCTR_ACK_DATA = 0x03
+ROSCTR_USERDATA = 0x07
+
+# High byte of the called TSAP: 0x01 = PG, 0x02 = OP, 0x03 = S7 basic.
+CONNECTION_TYPE_PG = 0x01
+
+SZL_MODULE_ID = 0x0011
+SZL_COMPONENT_ID = 0x001C
+SZL_PROTECTION = 0x0132
+SZL_PROTECTION_INDEX = 0x0004
+
+# SZL 0x0132 / 0x0004 field "bart_sch" (mode selector position).
+MODE_SELECTOR = {1: "RUN", 2: "RUN-P", 3: "STOP", 4: "MRES"}
+
+# Mode-selector positions in which a programming device may change the
+# program or CPU state over the network (subject to password protection).
+REMOTE_PROGRAMMABLE_MODES = frozenset({"RUN-P"})
+
+# SZL 0x0132 / 0x0004 field "sch_rel" (protection level in effect).
+PROTECTION_TEXT = {
+    1: "Level 1 (No Protection / Open)",
+    2: "Level 2 (Write Protected)",
+    3: "Level 3 (Read/Write Protected)",
+}
+
+# SZL 0x001C record index -> result key.
+COMPONENT_FIELDS = {
+    0x0001: "as_name",        # automation system name
+    0x0002: "module_name",
+    0x0003: "plant_id",
+    0x0004: "copyright",
+    0x0005: "serial_number",
+    0x0007: "module_type",
+}
+
+# 5th character of a compact 6ES7 order number -> CPU family.
+MLFB_FAMILY = {"5": "S7-1500", "2": "S7-1200", "3": "S7-300", "4": "S7-400"}
 
 
-def _build_tpkt_cotp_cr(rack: int = 0, slot: int = 1) -> bytes:
-    """Build RFC 1006 TPKT + ISO 8073 COTP Connection Request (CR)."""
-    # Called TSAP: connection type 0x01 (PG), rack/slot encoded as (rack * 32) + slot
-    called_tsap = bytes([0x01, (rack * 32) + slot])
-    calling_tsap = bytes([0x01, 0x00])
+def is_remote_programmable(mode) -> bool:
+    """True when the reported mode lets a programming device change the
+    program / CPU state over the network. Also accepts the pre-1.4
+    "REMOTE RUN ..." wording so old snapshots still render correctly."""
+    m = str(mode or "").strip().upper()
+    return m in REMOTE_PROGRAMMABLE_MODES or "REMOTE" in m
 
-    cotp_body = bytes([
-        0x11,        # Length indicator (17 bytes follow)
-        0xE0,        # PDU Type: CR (Connection Request)
-        0x00, 0x00,  # Destination reference
-        0x00, 0x01,  # Source reference
-        0x00,        # Class 0
-        0xC1, 0x02, calling_tsap[0], calling_tsap[1],  # Parameter C1: Calling TSAP
-        0xC2, 0x02, called_tsap[0], called_tsap[1],    # Parameter C2: Called TSAP
-        0xC0, 0x01, 0x0A                               # Parameter C0: TPDU size (1024)
+
+# --------------------------------------------------------------------------
+# Frame builders
+# --------------------------------------------------------------------------
+
+_COTP_DT = bytes([0x02, 0xF0, 0x80])   # COTP Data TPDU, EOT set
+
+
+def _tpkt(payload: bytes) -> bytes:
+    return struct.pack(">BBH", 0x03, 0x00, 4 + len(payload)) + payload
+
+
+def _build_tpkt_cotp_cr(rack: int = 0, slot: int = 1, conn_type: int = CONNECTION_TYPE_PG) -> bytes:
+    """RFC 1006 TPKT + ISO 8073 COTP Connection Request (CR)."""
+    cotp = bytes([
+        0x11,                                        # length indicator (17 bytes follow)
+        0xE0,                                        # CR
+        0x00, 0x00,                                  # destination reference
+        0x00, 0x01,                                  # source reference
+        0x00,                                        # class 0
+        0xC1, 0x02, 0x01, 0x00,                      # calling TSAP
+        0xC2, 0x02, conn_type, (rack * 32) + slot,   # called TSAP
+        0xC0, 0x01, 0x0A,                            # TPDU size 1024
     ])
-
-    tpkt_len = 4 + len(cotp_body)
-    tpkt_hdr = struct.pack(">BBH", 0x03, 0x00, tpkt_len)
-    return tpkt_hdr + cotp_body
+    return _tpkt(cotp)
 
 
 def _build_s7_setup_comm(pdu_size: int = 480) -> bytes:
-    """Build S7comm Setup Communication Job packet."""
-    s7_header = struct.pack(
-        ">BBHHHH",
-        0x32,        # Protocol ID (S7comm)
-        0x01,        # Message Type: Job
-        0x0000,      # Reserved
-        0x0001,      # PDU Reference
-        0x0008,      # Parameter Length (8 bytes)
-        0x0000,      # Data Length (0 bytes)
-    )
-    s7_params = struct.pack(
-        ">BBHHH",
-        0xF0,        # Function: Setup Communication
-        0x00,        # Reserved
-        0x0001,      # Max AMQ Caller
-        0x0001,      # Max AMQ Callee
-        pdu_size,    # Negotiated PDU Length
-    )
-    s7_pdu = s7_header + s7_params
-
-    # COTP DT (Data Transfer): Len 2, Type 0xF0, EOT=0x80
-    cotp_dt = bytes([0x02, 0xF0, 0x80])
-    tpkt_hdr = struct.pack(">BBH", 0x03, 0x00, 4 + len(cotp_dt) + len(s7_pdu))
-    return tpkt_hdr + cotp_dt + s7_pdu
+    """S7comm Setup Communication job."""
+    header = struct.pack(">BBHHHH", S7_PROTOCOL_ID, 0x01, 0x0000, 0x0001, 8, 0)
+    params = struct.pack(">BBHHH", 0xF0, 0x00, 1, 1, pdu_size)
+    return _tpkt(_COTP_DT + header + params)
 
 
 def _build_s7_read_szl(szl_id: int, szl_index: int = 0x0000, pdu_ref: int = 0x0002) -> bytes:
-    """Build S7comm Read SZL (Userdata) Job packet."""
-    s7_header = struct.pack(
-        ">BBHHHH",
-        0x32,        # S7comm Protocol ID
-        0x07,        # Message Type: Userdata
-        0x0000,      # Reserved
-        pdu_ref,     # PDU Reference
-        0x0008,      # Parameter Length
-        0x0008,      # Data Length
-    )
-    s7_params = bytes([
-        0x00, 0x01, 0x12,  # Header (type 0x12)
-        0x04,              # Parameter length
-        0x11,              # Request method: Read
-        0x44,              # Function: SZL request
-        0x01, 0x00         # Subfunction: Read SZL
+    """S7comm userdata job: CPU functions / Read SZL."""
+    header = struct.pack(">BBHHHH", S7_PROTOCOL_ID, ROSCTR_USERDATA, 0x0000, pdu_ref, 8, 8)
+    params = bytes([
+        0x00, 0x01, 0x12,   # parameter head
+        0x04,               # parameter length
+        0x11,               # method: request
+        0x44,               # type 4 (request) / group 4 (CPU functions)
+        0x01,               # subfunction: Read SZL
+        0x00,               # sequence number
     ])
-    s7_data = struct.pack(
-        ">BBHHH",
-        0xFF,              # Return code: Success
-        0x09,              # Transport size: Octet string
-        0x0004,            # Data length (4 bytes)
-        szl_id,            # SZL-ID (e.g. 0x0011, 0x001C, 0x0132)
-        szl_index,         # SZL-Index
-    )
-    s7_pdu = s7_header + s7_params + s7_data
-    cotp_dt = bytes([0x02, 0xF0, 0x80])
-    tpkt_hdr = struct.pack(">BBH", 0x03, 0x00, 4 + len(cotp_dt) + len(s7_pdu))
-    return tpkt_hdr + cotp_dt + s7_pdu
+    data = struct.pack(">BBHHH", 0xFF, 0x09, 4, szl_id, szl_index)
+    return _tpkt(_COTP_DT + header + params + data)
+
+
+# --------------------------------------------------------------------------
+# Receiving and decoding
+# --------------------------------------------------------------------------
+
+def _recv_exact(sock: socket.socket, n: int) -> bytes:
+    buf = b""
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            break
+        buf += chunk
+    return buf
 
 
 def _recv_tpkt(sock: socket.socket) -> bytes:
-    """Read a complete RFC 1006 TPKT frame."""
-    hdr = sock.recv(4)
+    """Read one complete TPKT frame, or b"" if it is short or malformed."""
+    hdr = _recv_exact(sock, 4)
     if len(hdr) < 4 or hdr[0] != 0x03:
         return b""
-    total_len = struct.unpack(">H", hdr[2:4])[0]
-    payload = b""
-    remaining = total_len - 4
-    while remaining > 0:
-        chunk = sock.recv(remaining)
-        if not chunk:
-            break
-        payload += chunk
-        remaining -= len(chunk)
-    return hdr + payload
+    total = struct.unpack(">H", hdr[2:4])[0]
+    if total < 7:
+        return b""
+    body = _recv_exact(sock, total - 4)
+    if len(body) < total - 4:
+        return b""
+    return hdr + body
 
 
-def query_s7_info(ip: str, port: int = 102, timeout: float = 3.0) -> dict:
-    """Connect to Siemens S7 controller on TCP port 102 and query SZL metadata.
-    Tries Rack 0 / Slot 1 (S7-1200 / S7-1500) then Slot 2 (S7-300 / S7-400).
-    Returns structured dictionary with exact MLFB, firmware, component name,
-    keyswitch operating state, and security protection level."""
-    for slot in (1, 2):
+def _s7_header(resp: bytes):
+    """Decode the S7 header of a COTP DT frame.
+    Returns (rosctr, param_offset, param_len, data_len) or None."""
+    if len(resp) < 17 or resp[5] != 0xF0 or resp[7] != S7_PROTOCOL_ID:
+        return None
+    rosctr = resp[8]
+    par_len, data_len = struct.unpack_from(">HH", resp, 13)
+    header_len = 12 if rosctr in (0x02, ROSCTR_ACK_DATA) else 10
+    par_off = 7 + header_len
+    if len(resp) < par_off + par_len:
+        return None
+    return rosctr, par_off, par_len, data_len
+
+
+def _setup_comm_ok(resp: bytes) -> bool:
+    h = _s7_header(resp)
+    if h is None or h[0] != ROSCTR_ACK_DATA:
+        return False
+    return resp[17] == 0 and resp[18] == 0   # error class / error code
+
+
+def _szl_records(resp: bytes, expected_id: int = None):
+    """Decode a Read-SZL reply.
+
+    Returns (szl_id, szl_index, [record, ...]) or None when the reply is not
+    a successful SZL answer. Only records fully present in this PDU are
+    returned (a long list may be fragmented; later fragments are not
+    requested, which keeps the probe to one request per list)."""
+
+    h = _s7_header(resp)
+    if h is None or h[0] != ROSCTR_USERDATA:
+        return None
+    _, par_off, par_len, _ = h
+
+    # Userdata response parameters:
+    #   00 01 12 | plen | method | type/group | subfunc | seq | dur | last | error(2)
+    if par_len < 12:
+        return None
+    if resp[par_off + 4] != 0x12:              # not a response
+        return None
+    if (resp[par_off + 5] & 0x0F) != 0x04 or resp[par_off + 6] != 0x01:
+        return None                            # not CPU functions / Read SZL
+    if struct.unpack_from(">H", resp, par_off + 10)[0] != 0:
+        return None                            # CPU reported an error
+
+    d = par_off + par_len
+    if len(resp) < d + 12 or resp[d] != 0xFF:  # return code != success
+        return None
+
+    szl_id, szl_index, rec_len, count = struct.unpack_from(">HHHH", resp, d + 4)
+    if expected_id is not None and (szl_id & 0x0FFF) != (expected_id & 0x0FFF):
+        return None
+    if rec_len == 0:
+        return szl_id, szl_index, []
+
+    base = d + 12
+    available = (len(resp) - base) // rec_len
+    records = [resp[base + i * rec_len: base + (i + 1) * rec_len] for i in range(min(count, available))]
+    return szl_id, szl_index, records
+
+
+def _szl_reply_diagnostic(resp: bytes) -> dict:
+    """Explain a reply the field decoder could not use; never infer state."""
+    h = _s7_header(resp)
+    if h is None or h[0] != ROSCTR_USERDATA:
+        return {"status": "unrecognized_reply"}
+    _, par_off, par_len, data_len = h
+    param = resp[par_off:par_off + par_len]
+    if (len(param) < 12 or param[:3] != b"\x00\x01\x12"
+            or param[4] != 0x12 or (param[5] & 0x0F) != 0x04
+            or param[6] != 0x01):
+        return {"status": "unrecognized_reply"}
+    error = struct.unpack_from(">H", param, 10)[0]
+    if error:
+        return {"status": "refused", "userdata_error": f"0x{error:04X}"}
+    data_off = par_off + par_len
+    if data_len < 4 or len(resp) < data_off + data_len:
+        return {"status": "unrecognized_reply"}
+    return_code = resp[data_off]
+    if return_code != 0xFF:
+        return {"status": "refused", "return_code": f"0x{return_code:02X}"}
+    return {"status": "unrecognized_reply"}
+
+
+def _text(raw: bytes):
+    value = raw.split(b"\x00", 1)[0].decode("latin-1", errors="replace").strip()
+    return value or None
+
+
+def _model_family(mlfb):
+    compact = (mlfb or "").replace(" ", "").upper()
+    if compact.startswith("6ES7") and len(compact) > 4:
+        return MLFB_FAMILY.get(compact[4])
+    return None
+
+
+# --------------------------------------------------------------------------
+# SZL parsers - each returns True if the reply was a valid answer
+# --------------------------------------------------------------------------
+
+def _parse_szl_0011(resp: bytes, res: dict) -> bool:
+    """Module identification. 28-byte records:
+    index(2) | MLFB(20) | BGTyp(2) | Ausbg(2) | Ausbe(2)."""
+
+    parsed = _szl_records(resp, SZL_MODULE_ID)
+    if parsed is None:
+        return False
+
+    for rec in parsed[2]:
+        if len(rec) < 28:
+            continue
+        index = struct.unpack_from(">H", rec, 0)[0]
+
+        if index in (0x0001, 0x0006) and not res.get("mlfb"):
+            mlfb = _text(rec[2:22])
+            if mlfb:
+                res["mlfb"] = mlfb
+                res["model"] = mlfb
+                res["model_family"] = _model_family(mlfb)
+
+        elif index == 0x0007 and rec[24] == ord("V"):
+            # Firmware record: Ausbg = 'V' + major, Ausbe = minor + patch
+            # (the same trailing bytes snap7's GetOrderCode reads).
+            res["firmware"] = f"V{rec[25]}.{rec[26]}.{rec[27]}"
+
+    return True
+
+
+def _parse_szl_001c(resp: bytes, res: dict) -> bool:
+    """Component identification. Records: index(2) | text(32)."""
+
+    parsed = _szl_records(resp, SZL_COMPONENT_ID)
+    if parsed is None:
+        return False
+
+    for rec in parsed[2]:
+        if len(rec) < 4:
+            continue
+        key = COMPONENT_FIELDS.get(struct.unpack_from(">H", rec, 0)[0])
+        if key:
+            value = _text(rec[2:])
+            if value:
+                res[key] = value
+
+    res["component_name"] = res.get("as_name") or res.get("module_name")
+    return True
+
+
+def _parse_szl_0132(resp: bytes, res: dict) -> bool:
+    """Protection / mode selector (SZL 0x0132, index 0x0004). Record:
+    index | sch_schal | sch_par | sch_rel | bart_sch | anl_sch | ...
+    Only set when the CPU actually returns this record; CPUs that do not
+    support it leave both fields None."""
+
+    parsed = _szl_records(resp, SZL_PROTECTION)
+    if parsed is None or parsed[1] != SZL_PROTECTION_INDEX:
+        return False
+    # Do not interpret a newer family with the classic selector/access map.
+    if res.get("model_family") in {"S7-1200", "S7-1500"}:
+        return False
+
+    for rec in parsed[2]:
+        if len(rec) < 10:
+            continue
+        index, sch_schal, sch_par, sch_rel, bart_sch = struct.unpack_from(">HHHHH", rec, 0)
+        if index != SZL_PROTECTION_INDEX:
+            continue
+
+        res["protection_raw"] = {
+            "sch_schal": sch_schal,   # protection level set by the mode selector
+            "sch_par": sch_par,       # password protection level (0 = none)
+            "sch_rel": sch_rel,       # protection level in effect
+            "bart_sch": bart_sch,     # mode selector position
+        }
+        if sch_rel in PROTECTION_TEXT:
+            res["protection_level"] = PROTECTION_TEXT[sch_rel]
+            res["protection_level_num"] = sch_rel
+        mode = MODE_SELECTOR.get(bart_sch)
+        if mode:
+            res["keyswitch_mode"] = mode
+        return True
+
+    return False
+
+
+# --------------------------------------------------------------------------
+# Public API
+# --------------------------------------------------------------------------
+
+_SZL_READS = (
+    (SZL_MODULE_ID, 0x0000, 2, _parse_szl_0011),
+    (SZL_COMPONENT_ID, 0x0000, 3, _parse_szl_001c),
+    (SZL_PROTECTION, SZL_PROTECTION_INDEX, 4, _parse_szl_0132),
+)
+
+
+def query_s7_info(ip: str, port: int = 102, timeout: float = 3.0, slots=(1, 2)) -> dict:
+    """Identify a Siemens CPU on TCP 102. Tries rack 0 / slot 1 (S7-1200/1500)
+    then slot 2 (S7-300/400). Returns {} if the device cannot be identified."""
+    for slot in slots:
         info = _try_query_s7(ip, port, timeout=timeout, rack=0, slot=slot)
         if info:
             info["rack"] = 0
@@ -122,148 +351,70 @@ def query_s7_info(ip: str, port: int = 102, timeout: float = 3.0) -> dict:
 
 
 def _try_query_s7(ip: str, port: int, timeout: float, rack: int, slot: int) -> dict:
+    started = time.monotonic()
+    requests = 0
+
     try:
         with socket.create_connection((ip, port), timeout=timeout) as s:
             s.settimeout(timeout)
 
-            # 1. COTP Connection Request
             s.sendall(_build_tpkt_cotp_cr(rack=rack, slot=slot))
+            requests += 1
             resp = _recv_tpkt(s)
-            # Response must have COTP CC (0xD0) at byte 5
-            if len(resp) < 6 or resp[5] != 0xD0:
+            if len(resp) < 6 or resp[5] != 0xD0:      # COTP Connection Confirm
                 return {}
 
-            # 2. S7 Setup Communication
             s.sendall(_build_s7_setup_comm())
-            resp = _recv_tpkt(s)
-            if len(resp) < 17:
+            requests += 1
+            if not _setup_comm_ok(_recv_tpkt(s)):
                 return {}
-
-            # 3. Read SZL 0x0011 (Module Identification)
-            s.sendall(_build_s7_read_szl(0x0011, pdu_ref=2))
-            resp = _recv_tpkt(s)
 
             res = {
                 "vendor": "Siemens",
                 "type": "PLC",
                 "mlfb": None,
                 "model": None,
+                "model_family": None,
                 "firmware": None,
                 "component_name": None,
                 "keyswitch_mode": None,
                 "protection_level": None,
+                "szl_status": {},
+                "szl_diagnostics": {},
             }
 
-            if len(resp) > 30:
-                _parse_szl_0011(resp, res)
+            for szl_id, index, pdu_ref, parser in _SZL_READS:
+                key = f"0x{szl_id:04X}"
+                try:
+                    s.sendall(_build_s7_read_szl(szl_id, index, pdu_ref))
+                    requests += 1
+                    reply = _recv_tpkt(s)
+                except OSError:
+                    res["szl_status"][key] = "no_reply"
+                    break
 
-            # 4. Read SZL 0x001C (Component Identification - Project Name)
-            try:
-                s.sendall(_build_s7_read_szl(0x001C, pdu_ref=3))
-                resp_1c = _recv_tpkt(s)
-                if len(resp_1c) > 30:
-                    _parse_szl_001c(resp_1c, res)
-            except OSError:
-                pass
+                if not reply:
+                    res["szl_status"][key] = "no_reply"
+                    break
 
-            # 5. Read SZL 0x0132 (Protection Level & Keyswitch State)
-            try:
-                s.sendall(_build_s7_read_szl(0x0132, pdu_ref=4))
-                resp_132 = _recv_tpkt(s)
-                if len(resp_132) > 30:
-                    _parse_szl_0132(resp_132, res)
-            except OSError:
-                pass
+                try:
+                    ok = parser(reply, res)
+                except (struct.error, IndexError):
+                    ok = False
+                if ok:
+                    res["szl_status"][key] = "ok"
+                else:
+                    diagnostic = _szl_reply_diagnostic(reply)
+                    res["szl_status"][key] = diagnostic["status"]
+                    res["szl_diagnostics"][key] = diagnostic
 
-            if res.get("mlfb") or res.get("model"):
-                return res
+                # Not identifiable -> stop rather than send more requests.
+                if szl_id == SZL_MODULE_ID and not res["mlfb"]:
+                    break
 
-    except (socket.timeout, ConnectionRefusedError, OSError):
-        pass
+            res["requests"] = requests
+            res["duration_s"] = round(time.monotonic() - started, 3)
+            return res if res["mlfb"] else {}
 
-    return {}
-
-
-def _parse_szl_0011(data: bytes, res: dict):
-    """Extract MLFB order code and firmware revision from SZL 0x0011 data."""
-    # Look for standard 6ES7 MLFB order codes inside the SZL payload
-    mlfb_pos = data.find(b"6ES7")
-    if mlfb_pos == -1:
-        mlfb_pos = data.find(b"6GK7")
-    if mlfb_pos == -1:
-        mlfb_pos = data.find(b"6AV6")
-
-    if mlfb_pos != -1:
-        mlfb = data[mlfb_pos : mlfb_pos + 20].decode("latin-1", errors="replace").strip()
-        # Clean trailing non-alphanumeric chars
-        res["mlfb"] = mlfb
-        res["model"] = mlfb
-
-        # Model family resolution
-        if "6ES7 5" in mlfb or "6ES75" in mlfb:
-            res["model_family"] = "S7-1500"
-        elif "6ES7 2" in mlfb or "6ES72" in mlfb:
-            res["model_family"] = "S7-1200"
-        elif "6ES7 3" in mlfb or "6ES73" in mlfb:
-            res["model_family"] = "S7-300"
-        elif "6ES7 4" in mlfb or "6ES74" in mlfb:
-            res["model_family"] = "S7-400"
-
-        # Firmware version bytes typically follow at offset +20 or +22
-        # (3 bytes: major, minor, build)
-        if len(data) >= mlfb_pos + 24:
-            fw_bytes = data[mlfb_pos + 20 : mlfb_pos + 24]
-            if any(b != 0 for b in fw_bytes[:3]):
-                res["firmware"] = f"V{fw_bytes[0]}.{fw_bytes[1]}.{fw_bytes[2]}"
-
-
-def _parse_szl_001c(data: bytes, res: dict):
-    """Extract component/plant name from SZL 0x001C."""
-    # Look for printable strings of reasonable length in SZL 0x001C data
-    # Last chunk of SZL 0x001C contains the text name
-    text_data = data[32:]
-    for length in (24, 32):
-        for i in range(0, len(text_data) - 8, 4):
-            candidate = text_data[i : i + length]
-            printable = "".join(chr(c) for c in candidate if 32 <= c <= 126).strip()
-            if len(printable) >= 4 and not printable.startswith("6ES7"):
-                res["component_name"] = printable
-                return
-
-
-def _apply_s7_security(prot_level: int, state_byte: int, res: dict):
-    if prot_level == 1:
-        res["protection_level"] = "Level 1 (No Protection / Open)"
-    elif prot_level == 2:
-        res["protection_level"] = "Level 2 (Write Protected)"
-    elif prot_level == 3:
-        res["protection_level"] = "Level 3 (Read/Write Protected)"
-
-    if state_byte == 1:
-        res["keyswitch_mode"] = "RUN"
-    elif state_byte == 2:
-        res["keyswitch_mode"] = "STOP"
-    elif state_byte in (3, 4):
-        res["keyswitch_mode"] = "REMOTE RUN (Logic download allowed across network)"
-
-
-def _parse_szl_0132(data: bytes, res: dict):
-    """Extract protection level and keyswitch operating state from SZL 0x0132."""
-    pos = data.find(b"\x01\x32")
-    if pos != -1 and len(data) >= pos + 12:
-        # SZL header: 2 (ID) + 2 (Index) + 2 (Item Len) + 2 (Count) = 8 bytes
-        rec = data[pos + 8 :]
-        if len(rec) >= 6:
-            prot_level = rec[3] if rec[2] == 0 else rec[2]
-            state_byte = rec[5] if rec[4] == 0 else rec[4]
-            if prot_level in (1, 2, 3):
-                _apply_s7_security(prot_level, state_byte, res)
-                return
-
-    # Fallback to scanning payload for protection and keyswitch bytes
-    for i in range(20, len(data) - 1):
-        if data[i] in (1, 2, 3) and data[i + 1] in (1, 2, 3, 4):
-            _apply_s7_security(data[i], data[i + 1], res)
-            return
-
-
+    except OSError:   # includes socket.timeout and ConnectionRefusedError
+        return {}

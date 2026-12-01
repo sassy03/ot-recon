@@ -1,12 +1,50 @@
 # ot_recon/core/protocols/cip.py
 #
-# Native, read-only EtherNet/IP (CIP) protocol implementation.
-# Provides deep, active identification of industrial controllers, communication
-# adapters, drives, and backplane chassis modules without spawning external processes.
+# Native, read-only EtherNet/IP (CIP) client.
+#
+#   ListIdentity (0x0063)   one request; identifies the device.
+#   Backplane walk          RegisterSession, then for each slot an
+#                           Unconnected_Send (0x52) to the Connection Manager
+#                           (class 0x06, instance 1) carrying Get_Attributes_All
+#                           for the Identity object (class 0x01, instance 1),
+#                           routed through port 1 (backplane) to that slot.
+#                           Only run for Rockwell PLCs / communication adapters
+#                           (see should_walk_backplane).
+#
+# No writes, no connected (Class 3) messaging, no other CIP services.
 
 import socket
 import struct
+import time
 
+# Encapsulation commands
+CMD_LIST_IDENTITY = 0x0063
+CMD_REGISTER_SESSION = 0x0065
+CMD_UNREGISTER_SESSION = 0x0066
+CMD_SEND_RR_DATA = 0x006F
+
+# Common Packet Format item types
+ITEM_NULL_ADDRESS = 0x0000
+ITEM_IDENTITY = 0x000C
+ITEM_UNCONNECTED_DATA = 0x00B2
+
+# CIP services
+SVC_GET_ATTRIBUTES_ALL = 0x01
+SVC_UNCONNECTED_SEND = 0x52
+REPLY_BIT = 0x80
+
+BACKPLANE_PORT = 1
+ROCKWELL_VENDOR_ID = 1
+DEFAULT_MAX_SLOTS = 17            # 1756-A17 chassis: slots 0..16
+
+# Unconnected_Send timing: tick = 2^7 ms = 128 ms, 14 ticks ~= 1.8 s
+PRIORITY_TIME_TICK = 0x07
+TIMEOUT_TICKS = 0x0E
+
+SENDER_CONTEXT = b"OT-RECON"
+
+# NOTE: only vendor 1 is relied on by the tool (CVE rules, backplane walk).
+# Verify the other IDs against the ODVA vendor list before depending on them.
 CIP_VENDORS = {
     1: "Rockwell Automation/Allen-Bradley",
     40: "Phoenix Contact",
@@ -30,17 +68,24 @@ CIP_DEVICE_TYPES = {
     0x2C: "Managed Ethernet Switch",
 }
 
+# Device types that sit in / front a chassis worth walking.
+BACKPLANE_DEVICE_TYPES = frozenset({0x0C, 0x0E})
 
-def parse_identity_item(data: bytes) -> dict:
-    """Parse a CIP Identity Object buffer (as returned by ListIdentity or Get_Attributes_All)."""
-    if len(data) < 18:
-        return {}
 
-    # Header in ListIdentity item includes encap version (2) + sockaddr (16) = 18 bytes
-    offset = 0
-    if len(data) >= 34 and data[0:2] == b"\x01\x00":  # encap version 1
-        offset = 18  # skip encap version + sockaddr
+# --------------------------------------------------------------------------
+# Identity object parsing
+# --------------------------------------------------------------------------
 
+def parse_identity_item(data: bytes, has_encap_header: bool = False) -> dict:
+    """Parse Identity object attributes.
+
+    has_encap_header=True for a ListIdentity item, which starts with the
+    encapsulation protocol version (2) and a sockaddr (16). A
+    Get_Attributes_All reply starts directly with the vendor ID - and vendor
+    ID 1 (Rockwell) encodes as b"\\x01\\x00", exactly like encap version 1,
+    so this must never be guessed from the bytes."""
+
+    offset = 18 if has_encap_header else 0
     if len(data) < offset + 14:
         return {}
 
@@ -54,19 +99,16 @@ def parse_identity_item(data: bytes) -> dict:
         name_len = data[offset]
         offset += 1
         if len(data) >= offset + name_len:
-            product_name = data[offset : offset + name_len].decode("utf-8", errors="replace").strip()
+            product_name = data[offset: offset + name_len].decode("utf-8", errors="replace").strip()
             offset += name_len
 
     state = data[offset] if len(data) > offset else None
 
-    vendor_name = CIP_VENDORS.get(vendor_id, f"Vendor {vendor_id}")
-    device_type_name = CIP_DEVICE_TYPES.get(device_type_id, f"Type {device_type_id}")
-
     return {
         "vendor_id": vendor_id,
-        "vendor": vendor_name,
+        "vendor": CIP_VENDORS.get(vendor_id, f"Vendor {vendor_id}"),
         "device_type_id": device_type_id,
-        "device_type": device_type_name,
+        "device_type": CIP_DEVICE_TYPES.get(device_type_id, f"Type {device_type_id}"),
         "product_code": product_code,
         "firmware": f"{rev_maj}.{rev_min:02d}",
         "revision": {"major": rev_maj, "minor": rev_min},
@@ -78,136 +120,232 @@ def parse_identity_item(data: bytes) -> dict:
     }
 
 
+def should_walk_backplane(identity: dict) -> bool:
+    """Only Rockwell PLCs and communication adapters get a backplane walk.
+    Falls back to the text fields when numeric IDs are absent (e.g. data
+    that came from the enip-info NSE script)."""
+
+    if not identity:
+        return False
+
+    vendor_id = identity.get("vendor_id")
+    if vendor_id is not None:
+        rockwell = vendor_id == ROCKWELL_VENDOR_ID
+    else:
+        vendor = str(identity.get("vendor") or "").lower()
+        rockwell = "rockwell" in vendor or "allen-bradley" in vendor
+
+    type_id = identity.get("device_type_id")
+    if type_id is not None:
+        chassis_type = type_id in BACKPLANE_DEVICE_TYPES
+    else:
+        dtype = str(identity.get("device_type") or "")
+        chassis_type = "Programmable Logic Controller" in dtype or "Communications Adapter" in dtype
+
+    return rockwell and chassis_type
+
+
+# --------------------------------------------------------------------------
+# Encapsulation / CPF helpers
+# --------------------------------------------------------------------------
+
+def _encap(command: int, data: bytes = b"", session: int = 0) -> bytes:
+    return struct.pack("<HHII8sI", command, len(data), session, 0, SENDER_CONTEXT, 0) + data
+
+
+def _recv_exact(sock: socket.socket, n: int) -> bytes:
+    buf = b""
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            break
+        buf += chunk
+    return buf
+
+
+def _recv_encap(sock: socket.socket) -> bytes:
+    """Read one complete encapsulation message (24-byte header + data)."""
+    hdr = _recv_exact(sock, 24)
+    if len(hdr) < 24:
+        return b""
+    length = struct.unpack_from("<H", hdr, 2)[0]
+    body = _recv_exact(sock, length)
+    if len(body) < length:
+        return b""
+    return hdr + body
+
+
+def _encap_header(resp: bytes):
+    """(command, length, session, status) or None."""
+    if len(resp) < 24:
+        return None
+    return struct.unpack_from("<HHII", resp, 0)
+
+
+def _cpf_unconnected(cip_request: bytes) -> bytes:
+    """SendRRData body: interface handle, timeout, 2 items (null address +
+    unconnected data)."""
+    return (
+        struct.pack("<IHH", 0, 10, 2)
+        + struct.pack("<HH", ITEM_NULL_ADDRESS, 0)
+        + struct.pack("<HH", ITEM_UNCONNECTED_DATA, len(cip_request))
+        + cip_request
+    )
+
+
+def _cpf_unconnected_payload(resp: bytes):
+    """Return the CIP reply inside a SendRRData response, or None."""
+    h = _encap_header(resp)
+    if h is None or h[0] != CMD_SEND_RR_DATA or h[3] != 0 or len(resp) < 32:
+        return None
+
+    count = struct.unpack_from("<H", resp, 30)[0]
+    offset = 32
+    for _ in range(count):
+        if len(resp) < offset + 4:
+            return None
+        item_type, item_len = struct.unpack_from("<HH", resp, offset)
+        offset += 4
+        if item_type == ITEM_UNCONNECTED_DATA:
+            return resp[offset: offset + item_len]
+        offset += item_len
+    return None
+
+
+def _build_unconnected_send_identity(slot: int, port: int = BACKPLANE_PORT) -> bytes:
+    """Unconnected_Send to the Connection Manager, embedding
+    Get_Attributes_All(Identity class 1, instance 1), routed to port/slot."""
+
+    embedded = bytes([
+        SVC_GET_ATTRIBUTES_ALL, 0x02,     # service, path size (words)
+        0x20, 0x01,                       # class 0x01 (Identity)
+        0x24, 0x01,                       # instance 1
+    ])
+    route = bytes([port & 0x0F, slot & 0xFF])  # port segment, 1-byte link address
+
+    request = bytes([
+        SVC_UNCONNECTED_SEND, 0x02,       # service, path size (words)
+        0x20, 0x06,                       # class 0x06 (Connection Manager)
+        0x24, 0x01,                       # instance 1
+        PRIORITY_TIME_TICK, TIMEOUT_TICKS,
+    ])
+    request += struct.pack("<H", len(embedded)) + embedded
+    if len(embedded) % 2:
+        request += b"\x00"                # pad to word boundary
+    request += bytes([len(route) // 2, 0x00]) + route
+    return request
+
+
+def _parse_identity_reply(cip_reply):
+    """Get_Attributes_All reply (as returned through Unconnected_Send) ->
+    identity dict, or {} for a routing/service error."""
+    if not cip_reply or len(cip_reply) < 4:
+        return {}, None
+    service, _, general_status, add_words = cip_reply[0], cip_reply[1], cip_reply[2], cip_reply[3]
+    if service != (SVC_GET_ATTRIBUTES_ALL | REPLY_BIT) or general_status != 0:
+        return {}, general_status
+    return parse_identity_item(cip_reply[4 + 2 * add_words:], has_encap_header=False), 0
+
+
+# --------------------------------------------------------------------------
+# Public API
+# --------------------------------------------------------------------------
+
 def query_cip_identity(ip: str, port: int = 44818, timeout: float = 3.0) -> dict:
-    """Send a read-only EtherNet/IP ListIdentity command (0x0004) directly to port 44818.
-    Returns structured device metadata dictionary or empty dict if unreachable."""
-    # ListIdentity Encapsulation Header (24 bytes)
-    # Command: 0x0004 (ListIdentity), Length: 0, Session: 0, Status: 0, SenderContext: 8 bytes, Options: 0
-    req = struct.pack("<HHII8sI", 0x0004, 0, 0, 0, b"OT-RECON", 0)
+    """Send one ListIdentity (0x0063) over TCP 44818. Returns the identity
+    dict (plus "requests" / "duration_s"), or {} if nothing usable came back."""
+
+    started = time.monotonic()
 
     try:
         with socket.create_connection((ip, port), timeout=timeout) as s:
             s.settimeout(timeout)
-            s.sendall(req)
-            resp = s.recv(4096)
-    except (socket.timeout, ConnectionRefusedError, OSError):
+            s.sendall(_encap(CMD_LIST_IDENTITY))
+            resp = _recv_encap(s)
+    except OSError:
         return {}
 
-    if len(resp) < 24:
-        return {}
-
-    cmd, length, session, status = struct.unpack_from("<HHII", resp, 0)
-    if cmd != 0x0004 or status != 0 or len(resp) < 26:
+    h = _encap_header(resp)
+    if h is None or h[0] != CMD_LIST_IDENTITY or h[3] != 0 or len(resp) < 26:
         return {}
 
     item_count = struct.unpack_from("<H", resp, 24)[0]
     offset = 26
-
     for _ in range(item_count):
         if len(resp) < offset + 4:
             break
         item_type, item_len = struct.unpack_from("<HH", resp, offset)
         offset += 4
-        if item_type == 0x000C:  # Identity item
-            item_data = resp[offset : offset + item_len]
-            parsed = parse_identity_item(item_data)
+        if item_type == ITEM_IDENTITY:
+            parsed = parse_identity_item(resp[offset: offset + item_len], has_encap_header=True)
             if parsed:
+                parsed["requests"] = 1
+                parsed["duration_s"] = round(time.monotonic() - started, 3)
                 return parsed
         offset += item_len
 
     return {}
 
 
-def scan_cip_backplane(ip: str, port: int = 44818, max_slots: int = 8, timeout: float = 2.0) -> list[dict]:
-    """Inspect modules installed in a modular chassis backplane (e.g. Allen-Bradley ControlLogix 1756
-    or CompactLogix). Probes slots 0 through max_slots-1 using read-only CIP Get_Attributes_All routing.
-    Returns list of discovered module dicts with slot numbers."""
-    modules = []
+def walk_backplane(ip: str, port: int = 44818, max_slots: int = DEFAULT_MAX_SLOTS,
+                   timeout: float = 2.0, delay_s: float = 0.0) -> dict:
+    """Identify the module in each backplane slot (0 .. max_slots-1).
+
+    Returns {"modules": [...], "requests": n, "duration_s": s,
+             "slot_status": {slot: "module" | "no module (0xNN)" | "no reply"}}.
+    `delay_s` is waited between slot requests (scan-profile pacing)."""
+
+    started = time.monotonic()
+    result = {"modules": [], "requests": 0, "duration_s": 0.0, "slot_status": {}}
 
     try:
         with socket.create_connection((ip, port), timeout=timeout) as s:
             s.settimeout(timeout)
 
-            # Step 1: RegisterSession (0x0065)
-            reg_req = struct.pack("<HHII8sIHH", 0x0065, 4, 0, 0, b"OT-RECON", 0, 1, 0)
-            s.sendall(reg_req)
-            reg_resp = s.recv(1024)
-            if len(reg_resp) < 24:
-                return []
-            _, _, session_handle, status = struct.unpack_from("<HHII", reg_resp, 0)
-            if status != 0:
-                return []
+            s.sendall(_encap(CMD_REGISTER_SESSION, struct.pack("<HH", 1, 0)))
+            result["requests"] += 1
+            reg = _recv_encap(s)
+            h = _encap_header(reg)
+            if h is None or h[0] != CMD_REGISTER_SESSION or h[3] != 0:
+                return result
+            session = h[2]
 
             try:
                 for slot in range(max_slots):
-                    # Step 2: SendRRData (0x006F) with backplane route to Slot
-                    # Route path: Port 1 (Backplane), Link Address = slot, Class 0x01, Instance 0x01
-                    # Path bytes: [0x01, slot, 0x20, 0x01, 0x24, 0x01] (3 words = 6 bytes)
-                    cip_payload = bytes([
-                        0x01,              # Service: Get_Attributes_All
-                        0x03,              # Request path size: 3 16-bit words
-                        0x01, slot,        # Port segment: Port 1 (Backplane), Address = slot
-                        0x20, 0x01,        # Logical segment: Class 0x01 (Identity)
-                        0x24, 0x01,        # Logical segment: Instance 0x01
-                    ])
+                    if slot and delay_s > 0:
+                        time.sleep(delay_s)
 
-                    # Encapsulation SendRRData data frame:
-                    # Interface handle (4) = 0, Timeout (2) = 10, Item count (2) = 2
-                    # Item 1: Null Address (type 0, len 0)
-                    # Item 2: Connected/Unconnected Data (type 0x00B2, len = len(cip_payload))
-                    encap_body = struct.pack(
-                        "<IHHHHHH",
-                        0, 10, 2,
-                        0x0000, 0,
-                        0x00B2, len(cip_payload)
-                    ) + cip_payload
+                    request = _cpf_unconnected(_build_unconnected_send_identity(slot))
+                    s.sendall(_encap(CMD_SEND_RR_DATA, request, session))
+                    result["requests"] += 1
+                    resp = _recv_encap(s)
 
-                    encap_hdr = struct.pack(
-                        "<HHII8sI",
-                        0x006F, len(encap_body), session_handle, 0, b"OT-RECON", 0
-                    )
-                    s.sendall(encap_hdr + encap_body)
-                    resp = s.recv(2048)
+                    if not resp:
+                        result["slot_status"][slot] = "no reply"
+                        break
 
-                    if len(resp) < 24:
-                        continue
-
-                    r_cmd, r_len, _, r_status = struct.unpack_from("<HHII", resp, 0)
-                    if r_status != 0 or len(resp) < 40:
-                        continue
-
-                    # Parse items in SendRRData response (offset 30 is where items start)
-                    # 24 encap hdr + 4 interface + 2 timeout + 2 item count = 32
-                    if len(resp) >= 36:
-                        item_offset = 32
-                        num_items = struct.unpack_from("<H", resp, 30)[0] if len(resp) >= 32 else 0
-                        for _ in range(num_items):
-                            if len(resp) < item_offset + 4:
-                                break
-                            itype, ilen = struct.unpack_from("<HH", resp, item_offset)
-                            item_offset += 4
-                            if itype == 0x00B2 and ilen >= 4:
-                                cip_resp = resp[item_offset : item_offset + ilen]
-                                reply_service = cip_resp[0]
-                                gen_status = cip_resp[2]
-                                if reply_service == 0x81 and gen_status == 0x00:
-                                    # Success: Attributes follow from byte 4 (or 2+add_status_len)
-                                    add_stat_words = cip_resp[3]
-                                    attr_offset = 4 + (add_stat_words * 2)
-                                    parsed = parse_identity_item(cip_resp[attr_offset:])
-                                    if parsed:
-                                        parsed["slot"] = slot
-                                        modules.append(parsed)
-                            item_offset += ilen
+                    module, status = _parse_identity_reply(_cpf_unconnected_payload(resp))
+                    if module:
+                        module["slot"] = slot
+                        result["modules"].append(module)
+                        result["slot_status"][slot] = "module"
+                    else:
+                        code = f"0x{status:02X}" if status is not None else "malformed"
+                        result["slot_status"][slot] = f"no module ({code})"
             finally:
-                # Step 3: UnRegisterSession (0x0066)
-                unreg_req = struct.pack("<HHII8sI", 0x0066, 0, session_handle, 0, b"OT-RECON", 0)
                 try:
-                    s.sendall(unreg_req)
+                    s.sendall(_encap(CMD_UNREGISTER_SESSION, b"", session))
                 except OSError:
                     pass
 
-    except (socket.timeout, ConnectionRefusedError, OSError):
+    except OSError:
         pass
 
-    return modules
+    result["duration_s"] = round(time.monotonic() - started, 3)
+    return result
+
+
+def scan_cip_backplane(ip: str, port: int = 44818, max_slots: int = DEFAULT_MAX_SLOTS,
+                       timeout: float = 2.0, delay_s: float = 0.0) -> list:
+    """Backwards-compatible wrapper: just the list of modules."""
+    return walk_backplane(ip, port=port, max_slots=max_slots, timeout=timeout, delay_s=delay_s)["modules"]

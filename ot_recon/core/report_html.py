@@ -22,6 +22,7 @@ from ot_recon import __version__
 from ot_recon.core.risk import (
     DETECTION_LEVELS, SEVERITY_ORDER, SEVERITY_WEIGHTS, ASSET_MULTIPLIERS,
 )
+from ot_recon.core.protocols.s7 import is_remote_programmable
 
 SEV_CLASS = {
     "Critical": "sev-critical", "High": "sev-high", "Medium": "sev-medium",
@@ -134,9 +135,9 @@ def _compute_iec62443_matrix(data):
             "id": "FR 2",
             "name": "Use Control & Mode Authorization (UC)",
             "standard": "IEC 62443-3-3 SR 2.1 / 2.3",
-            "condition": lambda h: "REMOTE" in str(h.get("keyswitch_mode") or "").upper() or "LEVEL 1" in str(h.get("protection_level") or "").upper() or str(h.get("protection_level")) == "1",
-            "risk": "Controllers operating in REMOTE mode or Protection Level 1 allow over-the-network ladder logic overwrites, diagnostic force-coils, and CPU halt commands.",
-            "recommendation": "Enforce physical keyswitch position in RUN (Hard Lock) during active plant production. Configure memory block and DB read/write protection passwords."
+            "condition": lambda h: False,
+            "risk": "This scan does not verify whether users are authorized to perform controller operations.",
+            "recommendation": "Review configured access rights and supporting evidence with plant engineering. Do not infer authorization from CPU operating state or selector position."
         },
         {
             "id": "FR 3",
@@ -170,7 +171,10 @@ def _compute_iec62443_matrix(data):
     matrix = []
     for r in reqs:
         affected = [h["ip"] for h in data if r["condition"](h)]
-        if not data:
+        if r["id"] == "FR 2":
+            status = "Not assessed"
+            status_css = "muted"
+        elif not data:
             status = "Compliant"
             status_css = "iec-status-compliant"
         elif affected:
@@ -724,24 +728,28 @@ def _render_host(h):
     if h.get("summary"):
         out.append(f'<p class="muted">{_e(h["summary"])}</p>')
 
+    if h.get("s7_szl_status") is not None:
+        out.append('<p class="muted"><b>CPU operating state:</b> Not verified by OT-Recon.</p>')
+        if h.get("protection_level") is None:
+            out.append('<p class="muted"><b>Access protection:</b> Not assessed.</p>')
+
     # High-Impact Operational Alerts
     alerts = []
     if h.get("keyswitch_mode"):
-        kw = str(h["keyswitch_mode"])
-        if "REMOTE" in kw.upper():
+        mode = str(h["keyswitch_mode"])
+        if is_remote_programmable(mode):
             alerts.append(
                 '<div class="op-alert op-alert-danger">'
-                '<div class="op-alert-title">⚠️ Operational Risk: CPU Keyswitch in REMOTE RUN Mode</div>'
-                'The controller keyswitch is set to <b>REMOTE RUN</b>, allowing unauthenticated ladder logic overwrites, '
-                'program downloads, and remote CPU state transitions (STOP/PAUSE) over the network without physical cabinet access. '
-                'Per <b>NIST SP 800-82 / IEC 62443</b>, rotate physical keyswitch to <b>RUN (Hard Lock)</b> during normal plant operation.'
+                f'<div class="op-alert-title">⚠️ Operational Risk: Mode Selector in {_e(mode)}</div>'
+                'A programming device on the network can download or change the program and switch the CPU '
+                'between RUN and STOP, unless password protection (level 2 or 3) is configured.'
                 '</div>'
             )
-        elif kw.upper() == "RUN":
+        elif mode.upper() == "RUN":
             alerts.append(
                 '<div class="op-alert op-alert-info">'
-                '<div class="op-alert-title">🔒 Physical Lock: CPU Keyswitch in RUN (Hard Lock)</div>'
-                'The controller keyswitch is physically set to RUN mode. Remote logic uploads and program modifications across the network are hardware-inhibited.'
+                '<div class="op-alert-title">🔒 Mode Selector in RUN</div>'
+                'Program changes from programming devices are blocked by the mode selector (S7-300/400).'
                 '</div>'
             )
 
@@ -763,8 +771,8 @@ def _render_host(h):
         sp = ['<div class="security-posture"><b>Deep Protocol Inspection &amp; Security Posture:</b><br>']
         if h.get("keyswitch_mode"):
             kw = str(h["keyswitch_mode"])
-            kw_badge = "sev-critical" if "REMOTE" in kw else ("sev-low" if kw == "RUN" else "sev-medium")
-            sp.append(f'Keyswitch Mode: {_badge(kw, kw_badge)} ')
+            kw_badge = "sev-critical" if is_remote_programmable(kw) else ("sev-low" if kw.upper() == "RUN" else "sev-medium")
+            sp.append(f'Mode selector: {_badge(kw, kw_badge)} ')
         if h.get("protection_level") is not None:
             prot = str(h["protection_level"])
             prot_badge = "sev-critical" if ("Level 1" in prot or prot == "1") else ("sev-medium" if ("Level 2" in prot or prot == "2") else "sev-low")

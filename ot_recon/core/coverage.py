@@ -104,6 +104,18 @@ def build_host_coverage(host, scan_ctx=None):
         checks.append({"check": "Firmware identification", "status": "completed",
                        "detail": f"firmware {host['firmware']}"})
 
+    # A successful identity reply is not evidence of CPU state or access protection.
+    szl_status = host.get("s7_szl_status")
+    if szl_status is not None:
+        checks.append({"check": "CPU operating state", "status": "not_assessed",
+                       "detail": "not verified by this probe; selector position is not CPU state"})
+        gaps.append("S7 CPU operating state was not verified by OT-Recon.")
+        if host.get("protection_level") is None:
+            detail = (szl_status.get("0x0132") or "not attempted").replace("_", " ")
+            checks.append({"check": "S7 access protection", "status": "not_assessed",
+                           "detail": f"no verified protection value (SZL 0x0132: {detail})"})
+            gaps.append(f"S7 access protection was not assessed (SZL 0x0132: {detail}).")
+
     # --- protocols with no identification probe -------------------------------
     for proto in ot_protocols:
         if proto in UNPROBED_OT_PROTOCOLS:

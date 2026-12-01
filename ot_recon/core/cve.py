@@ -100,7 +100,10 @@ def _correlate_local(host):
                     reason="vendor not identified" if not host.get("vendor")
                     else "no local CVE rules for this vendor")
         return []
-
+    
+    # Vendor inferred from port numbers only (e.g. "B&R Automation
+    # (unconfirmed - port signature only)"): never report a confirmed hit.
+    vendor_unconfirmed = "unconfirmed" in (host.get("vendor") or "").lower()
     model = host.get("model") or ""
     firmware = host.get("firmware")
     evidence = host.get("evidence", [])
@@ -177,6 +180,11 @@ def _correlate_local(host):
                     f"verify manually if < {firmware_lt})"
                 )
 
+        if vendor_unconfirmed:
+            confirmed = False
+            detection = "inconclusive"
+            note += " (vendor inferred from port numbers only - verify)"
+
         cve_ids = [entry["id"]] + entry.get("also", [])
         severity = entry["severity"] if confirmed else "Info"
 
@@ -195,10 +203,16 @@ def _correlate_local(host):
                 recommendation = "Apply vendor security patch or isolate affected controller from untrusted subnets."
             likelihood = "High" if (requires_port and requires_port in open_ports) else "Medium"
         else:
-            recommendation = (
-                f"Verify installed firmware version manually against vendor threshold (< {firmware_lt}); "
-                f"apply patch if vulnerable."
-            )
+            if firmware_lt:
+                recommendation = (
+                    f"Verify installed firmware version manually against vendor threshold (< {firmware_lt}); "
+                    f"apply patch if vulnerable."
+                )
+            else:
+                recommendation = (
+                    f"Confirm this device's vendor, model and firmware, then review the advisory "
+                    f"({advisory_url or 'vendor PSIRT'}) to see whether it applies."
+                )
             likelihood = "Low"
 
         related_ports = [requires_port] if requires_port else []

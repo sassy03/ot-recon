@@ -314,7 +314,7 @@ def test_html_renders_security_posture_and_chassis_modules():
     )
     out = render_html([host], scan_ctx=_ctx())
     assert "Deep Protocol Inspection &amp; Security Posture" in out
-    assert "Keyswitch Mode:" in out
+    assert "Mode selector:" in out
     assert "REMOTE RUN" in out
     assert "Level 1 (No Protection / Open)" in out
     assert "Plant_Line_1" in out
@@ -393,7 +393,7 @@ def test_html_renders_operational_risk_alerts():
     )
     out = render_html([host], scan_ctx=_ctx())
     assert "op-alert op-alert-danger" in out
-    assert "CPU Keyswitch in REMOTE RUN Mode" in out
+    assert "Mode Selector in REMOTE RUN" in out
     assert "Hard Lock" in out
     assert "Controller Protection Level 1" in out
 
@@ -410,5 +410,13 @@ def test_html_renders_executive_header_and_navigation():
     assert "#section-iec62443" in out
     assert "#section-remediation" in out
 
+def test_html_run_p_mode_raises_danger_alert():
+    out = render_html([_host(ip="10.0.0.6", keyswitch_mode="RUN-P")], scan_ctx=_ctx())
+    assert "op-alert op-alert-danger" in out
+    assert "Mode Selector in RUN-P" in out
 
 
+def test_html_run_mode_is_info_not_danger():
+    out = render_html([_host(ip="10.0.0.7", keyswitch_mode="RUN")], scan_ctx=_ctx())
+    assert "op-alert op-alert-danger" not in out
+    assert "Mode Selector in RUN</div>" in out

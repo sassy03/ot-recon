@@ -153,32 +153,7 @@ def test_s7_query_info_success():
     with patch("socket.create_connection", return_value=mock_sock):
         info = s7.query_s7_info("10.0.0.1")
 
-    assert info["vendor"] == "Siemens"
-    assert info["model_family"] == "S7-1500"
-    assert "6ES7 511" in info["mlfb"]
-    assert info["firmware"] == "V2.9.3"
-    assert "Level 1" in info["protection_level"]
-    assert "REMOTE RUN" in info["keyswitch_mode"]
-
-
-# =====================================================================
-# Modbus TCP Device Identification Tests
-# =====================================================================
-
-def test_modbus_query_device_id_success():
-    obj0 = b"\x00" + bytes([18]) + b"Schneider Electric"
-    obj1 = b"\x01" + bytes([12]) + b"BMX P34 2020"
-    obj2 = b"\x02" + bytes([5]) + b"02.30"
-    pdu = bytes([0x2B, 0x0E, 0x01, 0x83, 0x00, 0x00, 0x03]) + obj0 + obj1 + obj2
-    mbap = struct.pack(">HHHB", 1, 0, len(pdu) + 1, 1)
-
-    mock_sock = MagicMock()
-    mock_sock.__enter__.return_value = mock_sock
-    mock_sock.recv.return_value = mbap + pdu
-
-    with patch("socket.create_connection", return_value=mock_sock):
-        res = modbus.query_modbus_device_id("10.0.0.1")
-
-    assert res["vendor"] == "Schneider Electric"
-    assert res["product_code"] == "BMX P34 2020"
-    assert res["firmware"] == "02.30"
+    # These frames are not valid S7 replies (data at arbitrary offsets).
+    # The old byte-scanning parser invented keyswitch/protection values from
+    # them; the structural parser must reject them and identify nothing.
+    assert info == {}

@@ -5,7 +5,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from ot_recon.core.paths import DATA_DIR
-from ot_recon.core import runner
+from ot_recon.core import runner, vendors
 from ot_recon.core.protocols import cip, s7, modbus
 
 # Fingerprinting is I/O/subprocess-bound (nmap scripts + HTTP probes), so a
@@ -22,10 +22,34 @@ _print_lock = threading.Lock()
 # Raw probe output kept as evidence is capped so snapshots/reports stay small.
 MAX_EVIDENCE_CHARS = 4000
 
+# Upper bound on the pause between native-probe requests derived from the
+# profile's --scan-delay, so a typo like "10m" cannot stall a scan.
+MAX_NATIVE_DELAY_S = 2.0
+_DURATION_UNITS = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
+
 
 def _log(msg):
     with _print_lock:
         print(msg)
+
+
+def _pacing_delay_s(pacing):
+    """Seconds to wait between native-protocol requests, taken from the
+    profile's nmap pacing flags (e.g. ['-T2', '--scan-delay', '200ms']).
+    nmap treats a bare number as seconds. 0.0 when absent or unparsable."""
+
+    args = list(pacing or [])
+    try:
+        value = args[args.index("--scan-delay") + 1]
+    except (ValueError, IndexError):
+        return 0.0
+
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(ms|s|m|h)?\s*", str(value))
+    if not m:
+        return 0.0
+
+    seconds = float(m.group(1)) * _DURATION_UNITS[m.group(2) or "s"]
+    return min(seconds, MAX_NATIVE_DELAY_S)
 
 
 # Every active probe the tool can send, in one place. Shared by the real
@@ -141,8 +165,10 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
     host["fingerprint_method"] = "none"
     host["mlfb"] = None
     host["component_name"] = None
+    host["serial_number"] = None
     host["keyswitch_mode"] = None
     host["protection_level"] = None
+    host["protection_raw"] = None
     host["chassis_modules"] = []
     host["controller_cpu"] = None
 
@@ -161,7 +187,8 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
         s7_handled = False
         if deep_inspection:
             try:
-                # 1. Primary: Native read-only S7comm SZL inspection (0x0011, 0x001C, 0x0132)
+                # 1. Primary: Native read-only S7comm SZL inspection
+                #    (0x0011 module id, 0x001C component id, 0x0132/idx 4 protection)
                 s7_data = s7.query_s7_info(ip, timeout=min(script_timeout, 1.5))
                 if s7_data and (s7_data.get("mlfb") or s7_data.get("model") or s7_data.get("vendor")):
                     host["vendor"] = s7_data.get("vendor", "Siemens")
@@ -178,22 +205,39 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
                     if s7_data.get("component_name"):
                         host["component_name"] = s7_data["component_name"]
                         host["evidence"].append(f"Component Name: {s7_data['component_name']}")
+                    if s7_data.get("serial_number"):
+                        host["serial_number"] = s7_data["serial_number"]
+                        host["evidence"].append(f"Serial Number: {s7_data['serial_number']}")
                     if s7_data.get("keyswitch_mode"):
                         host["keyswitch_mode"] = s7_data["keyswitch_mode"]
-                        host["evidence"].append(f"Keyswitch: {s7_data['keyswitch_mode']}")
+                        host["evidence"].append(f"Mode selector: {s7_data['keyswitch_mode']}")
                     if s7_data.get("protection_level"):
                         host["protection_level"] = s7_data["protection_level"]
                         host["evidence"].append(f"Protection: {s7_data['protection_level']}")
+                    if s7_data.get("protection_raw"):
+                        host["protection_raw"] = s7_data["protection_raw"]
 
+                    host["s7_szl_status"] = dict(s7_data.get("szl_status") or {})
+                    host["s7_szl_diagnostics"] = dict(s7_data.get("szl_diagnostics") or {})
                     host["evidence"].append("S7comm response confirmed (PLC/CPU)")
                     host.setdefault("probes", []).append({
                         "probe": "native-s7-szl",
                         "ports": "102",
-                        "command": f"native s7comm SZL inspection {ip}:102 (rack {s7_data.get('rack', 0)}, slot {s7_data.get('slot', 1)})",
+                        "command": (
+                            f"native s7comm SZL read 0x0011, 0x001C, 0x0132/idx 4 {ip}:102 "
+                            f"(rack {s7_data.get('rack', 0)}, slot {s7_data.get('slot', 1)}, "
+                            f"{s7_data.get('requests', '?')} request(s))"
+                        ),
                         "status": "data",
                         "returncode": 0,
-                        "duration_s": 0.05,
-                        "output": f"MLFB: {s7_data.get('mlfb')}, FW: {s7_data.get('firmware')}, Keyswitch: {s7_data.get('keyswitch_mode')}, Protection: {s7_data.get('protection_level')}",
+                        "duration_s": s7_data.get("duration_s"),
+                        "output": (
+                            f"MLFB: {s7_data.get('mlfb')}, FW: {s7_data.get('firmware')}, "
+                            f"Mode selector: {s7_data.get('keyswitch_mode')}, "
+                            f"Protection: {s7_data.get('protection_level')}, "
+                            f"SZL: {host['s7_szl_status']}, "
+                            f"SZL diagnostics: {host['s7_szl_diagnostics']}"
+                        ),
                         "error": None,
                     })
                     s7_handled = True
@@ -310,7 +354,9 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
         cip_handled = False
         if deep_inspection:
             try:
-                # 1. Primary: Native read-only CIP ListIdentity + Backplane Chassis Scan
+                # 1. Primary: native read-only ListIdentity (0x0063), then -
+                #    only for Rockwell PLCs / communication adapters - a
+                #    backplane walk via Unconnected_Send.
                 cip_data = cip.query_cip_identity(ip, timeout=min(script_timeout, 1.5))
                 if cip_data and (cip_data.get("vendor") or cip_data.get("model")):
                     host["vendor"] = cip_data.get("vendor")
@@ -325,8 +371,17 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
                     if cip_data.get("device_type"):
                         host["evidence"].append(f"Device Type: {cip_data['device_type']}")
 
-                    # Backplane chassis scan
-                    chassis = cip.scan_cip_backplane(ip, timeout=min(script_timeout, 1.5))
+                    # Backplane chassis walk (Rockwell PLC / comms adapter only)
+                    chassis = []
+                    walk = None
+                    if cip.should_walk_backplane(cip_data):
+                        walk = cip.walk_backplane(
+                            ip,
+                            timeout=min(script_timeout, 1.5),
+                            delay_s=_pacing_delay_s(pacing),
+                        )
+                        chassis = walk.get("modules") or []
+
                     if chassis:
                         host["chassis_modules"] = chassis
                         for m in chassis:
@@ -336,14 +391,31 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
                             if "Programmable Logic Controller" in m.get("device_type", "") and not host.get("controller_cpu"):
                                 host["controller_cpu"] = m
 
+                    requests = (cip_data.get("requests") or 1) + (walk.get("requests", 0) if walk else 0)
+                    duration = (cip_data.get("duration_s") or 0.0) + (walk.get("duration_s", 0.0) if walk else 0.0)
+                    last_slot = cip.DEFAULT_MAX_SLOTS - 1
+
+                    if walk is None:
+                        walk_note = "skipped (not a Rockwell PLC / communications adapter)"
+                        command = f"native EtherNet/IP ListIdentity {ip}:44818 ({requests} request(s))"
+                    else:
+                        walk_note = f"{len(chassis)} module(s) in slots 0-{last_slot}"
+                        command = (
+                            f"native EtherNet/IP ListIdentity + backplane walk "
+                            f"(Unconnected_Send, slots 0-{last_slot}) {ip}:44818 ({requests} request(s))"
+                        )
+
                     host.setdefault("probes", []).append({
                         "probe": "native-cip-identity",
                         "ports": "44818",
-                        "command": f"native EtherNet/IP ListIdentity + Backplane Scan {ip}:44818",
+                        "command": command,
                         "status": "data",
                         "returncode": 0,
-                        "duration_s": 0.05,
-                        "output": f"Vendor: {host.get('vendor')}, Model: {host.get('model')}, FW: {host.get('firmware')}, Chassis Modules: {len(chassis) if chassis else 0}",
+                        "duration_s": round(duration, 3),
+                        "output": (
+                            f"Vendor: {host.get('vendor')}, Model: {host.get('model')}, "
+                            f"FW: {host.get('firmware')}, Backplane walk: {walk_note}"
+                        ),
                         "error": None,
                     })
                     cip_handled = True
@@ -452,15 +524,18 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
     # Raw PVI/ANSL/SafeDESIGNER ports are still handled via port-signature
     # evidence only (no public protocol spec exists).
     #
+        # B&R web components (SDM / mapp View / mapp Cockpit) are confirmed by the
+    # br-info NSE script. Raw engineering ports have no public protocol spec
+    # and are recorded by port number only (see core/vendors.py):
+    #   - PVI/ANSL (11159, 11160, 11169) mark the vendor as "unconfirmed" B&R;
+    #   - 50000/51000/8084/81 are shared with other products: evidence only.
     br_ports = {p["port"] for p in host.get("ot_ports", []) if p.get("state", "open") == "open"}
-    br_signature_ports = {11159, 11160, 11169, 50000, 51000, 8084, 81}
     br_http_ports = br_ports & {80, 81, 8084}
 
-    if br_ports & br_signature_ports or "HTTP" in protocols:
+    if br_ports & (vendors.BR_DISTINCTIVE_PORTS | vendors.BR_SHARED_PORTS) or "HTTP" in protocols:
 
         br_confirmed = False
 
-        # --- NSE-based confirmation (replaces old requests-based probe) ---
         if br_http_ports or "HTTP" in protocols:
 
             scan_ports = ",".join(str(p) for p in sorted(
@@ -474,54 +549,44 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
                     script_timeout, verbose, ports=scan_ports,
                 )
 
-                # Parse br-info NSE output:
-                #   Vendor: B&R Automation
-                #   Component: System Diagnostics Manager (SDM) on port 80
-                #   Title (/sdm): System Diagnostics Manager
                 if "Vendor: B&R" in output:
-                    host["vendor"] = "B&R Automation"
+                    host["vendor"] = vendors.BR_CONFIRMED
                     host["fingerprint_method"] = "nse_script"
                     br_confirmed = True
 
-                component = re.search(
-                    r"Component:\s*(.+)", output, re.IGNORECASE
-                )
-                if component:
-                    cname = component.group(1).strip()
-                    host["evidence"].append(cname)
+                # One line per component actually matched in the page body.
+                components = [c.strip() for c in re.findall(r"Component:\s*(.+)", output, re.IGNORECASE)]
+                if components:
+                    host["evidence"].extend(components)
                     host["fingerprint_method"] = "nse_script"
                     br_confirmed = True
-                    if not host.get("model"):
-                        host["model"] = cname
+                    if not host.get("vendor"):
+                        host["vendor"] = vendors.BR_CONFIRMED
 
-                title = re.search(
-                    r"Title\s*\([^)]*\):\s*(.+)", output
-                )
+                title = re.search(r"Title\s*\([^)]*\):\s*(.+)", output)
                 if title:
-                    host["evidence"].append(
-                        f"BR-Info Title: {title.group(1).strip()}"
-                    )
+                    host["evidence"].append(f"BR-Info Title: {title.group(1).strip()}")
 
             except Exception as e:
                 if verbose:
                     _log(f"[-] {ip}: B&R NSE probe failed ({e})")
 
-        # --- Port-signature fallback evidence ---
         port_signatures = {
             11169: "B&R Automation Studio/ANSL port open (11169)",
             11159: "B&R PVI legacy port open (11159)",
             11160: "B&R PVI fast-transfer port open (11160)",
-            50000: "B&R SafeDESIGNER port open (50000)",
-            51000: "B&R SafeDESIGNER secondary port open (51000)",
-            8084: "B&R mapp Cockpit port open (8084)",
+            50000: "Port 50000 open (B&R SafeDESIGNER uses it; also common on other products)",
+            51000: "Port 51000 open (B&R SafeDESIGNER secondary; also used by other products)",
+            8084: "Port 8084 open (B&R mapp Cockpit default; also used by other products)",
         }
-
         for port_num, desc in port_signatures.items():
             if port_num in br_ports:
                 host["evidence"].append(desc)
-                if not br_confirmed and host.get("vendor") is None:
-                    host["vendor"] = "B&R Automation (unconfirmed - port signature only)"
-                    host["fingerprint_method"] = "port_signature"
+
+        if (not br_confirmed and host.get("vendor") is None
+                and br_ports & vendors.BR_DISTINCTIVE_PORTS):
+            host["vendor"] = vendors.BR_UNCONFIRMED
+            host["fingerprint_method"] = "port_signature"
 
     return host
 
