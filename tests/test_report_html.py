@@ -394,7 +394,7 @@ def test_html_renders_operational_risk_alerts():
     out = render_html([host], scan_ctx=_ctx())
     assert "op-alert op-alert-danger" in out
     assert "Mode Selector in REMOTE RUN" in out
-    assert "Hard Lock" in out
+    assert "password protection (level 2 or 3)" in out
     assert "Controller Protection Level 1" in out
 
 

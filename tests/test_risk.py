@@ -1,13 +1,14 @@
 from ot_recon.core.risk import assess_risk, _highest_severity, SEVERITY_ORDER
+from ot_recon.core.vendors import BR_CONFIRMED, BR_UNCONFIRMED
 import pytest
 
 
-def _host(ports, evidence=None):
+def _host(ports, evidence=None, vendor=None):
     return {
         "ip": "10.0.0.1",
         "ot_ports": ports,
         "evidence": evidence or [],
-        "vendor": None,
+        "vendor": vendor,
         "model": None,
         "firmware": None,
     }
@@ -35,11 +36,15 @@ def test_filtered_ports_do_not_trigger_open_risk():
 
 
 def test_br_safedesigner_is_critical():
-    host = _host([{"port": 50000, "state": "open", "protocol": "B&R SafeDESIGNER"}])
+    host = _host(
+        [{"port": 50000, "state": "open", "protocol": "B&R SafeDESIGNER"}],
+        vendor=BR_CONFIRMED,
+    )
     result = assess_risk([host])[0]
 
     finding = next(f for f in result["risks"] if "SafeDESIGNER" in f["finding"])
     assert finding["severity"] == "Critical"
+    assert finding["detection"] == "observed"
 
 
 def test_br_multiple_safedesigner_ports_dont_collapse():
@@ -51,17 +56,32 @@ def test_br_multiple_safedesigner_ports_dont_collapse():
     host = _host([
         {"port": 50000, "state": "open", "protocol": "B&R SafeDESIGNER"},
         {"port": 51000, "state": "filtered", "protocol": "B&R SafeDESIGNER"},
-    ])
+    ], vendor=BR_CONFIRMED)
     result = assess_risk([host])[0]
 
     finding = next(f for f in result["risks"] if "SafeDESIGNER" in f["finding"])
     assert finding["severity"] == "Critical"
 
 
+def test_br_unconfirmed_safedesigner_is_high_and_port_only():
+    """A shared B&R port without probe confirmation must never report the
+    same certainty as a confirmed device."""
+    host = _host(
+        [{"port": 50000, "state": "open", "protocol": "B&R SafeDESIGNER"}],
+        vendor=BR_UNCONFIRMED,
+    )
+    result = assess_risk([host])[0]
+
+    finding = next(f for f in result["risks"] if "SafeDESIGNER" in f["finding"])
+    assert finding["severity"] == "High"
+    assert finding["detection"] == "port_only"
+
+
 def test_br_sdm_evidence_triggers_finding():
     host = _host(
         ports=[{"port": 80, "state": "open", "protocol": "HTTP"}],
         evidence=["System Diagnostics Manager (SDM) confirmed on port 80"],
+        vendor=BR_CONFIRMED,
     )
     result = assess_risk([host])[0]
 
@@ -121,7 +141,6 @@ def test_severity_order_is_well_formed():
     ("VNC", "VNC open", "High"),
     ("SNMP", "SNMP open", "Medium"),
     ("S7", "Siemens S7 exposed", "High"),
-    ("B&R mapp View", "mapp View HMI exposed", "Medium"),
 ])
 def test_protocol_risk_flags(protocol, expected_substring, expected_severity):
     host = _host([{"port": 1, "state": "open", "protocol": protocol}])
@@ -134,14 +153,35 @@ def test_protocol_risk_flags(protocol, expected_substring, expected_severity):
     assert match["severity"] == expected_severity
 
 
-def test_br_engineering_port_risk():
-    host = _host([{"port": 11169, "state": "open", "protocol": "B&R ANSL"}])
+def test_br_mapp_view_risk_requires_br_identification():
+    """The 'B&R mapp View' service label alone is a port inference; the
+    finding is only emitted once the fingerprinter has identified B&R."""
+    host = _host(
+        [{"port": 81, "state": "open", "protocol": "B&R mapp View"}],
+        vendor=BR_CONFIRMED,
+    )
     result = assess_risk([host])[0]
 
-    assert any(
-        "Automation Studio/PVI engineering port exposed" in f["finding"]
-        for f in result["risks"]
+    match = next(
+        (f for f in result["risks"] if "mapp View HMI exposed" in f["finding"]), None
     )
+    assert match is not None
+    assert match["severity"] == "Medium"
+
+
+def test_br_engineering_port_risk():
+    host = _host(
+        [{"port": 11169, "state": "open", "protocol": "B&R ANSL"}],
+        vendor=BR_UNCONFIRMED,
+    )
+    result = assess_risk([host])[0]
+
+    finding = next(
+        f for f in result["risks"]
+        if "Automation Studio/PVI engineering port exposed" in f["finding"]
+    )
+    assert finding["severity"] == "High"
+    assert finding["detection"] == "port_only"
 
 
 def test_finding_schema_has_all_phase1_fields():
@@ -211,6 +251,7 @@ def test_exposure_findings_default_to_observed_detection():
 
 def test_detection_levels_are_all_defined_and_described():
     from ot_recon.core.risk import DETECTION_LEVELS
-    assert set(DETECTION_LEVELS) == {"observed", "product_matched", "version_matched",
-                                     "inconclusive", "external_unverified"}
+    assert set(DETECTION_LEVELS) == {"observed", "port_only", "product_matched",
+                                     "version_matched", "inconclusive",
+                                     "external_unverified"}
     assert all(len(v) > 20 for v in DETECTION_LEVELS.values())

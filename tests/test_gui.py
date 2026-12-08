@@ -10,6 +10,10 @@
 from unittest.mock import patch, MagicMock
 import argparse
 
+import pytest
+
+pytest.importorskip("gooey", reason="GUI tests require the optional 'gui' extra")
+
 from ot_recon import gui
 
 
@@ -97,8 +101,6 @@ def test_gui_main_no_command_calls_nothing():
 # updated, and every GUI scan then crashed with AttributeError inside
 # run_scan - invisible to the dispatch tests above because they mock
 # run_scan entirely. These tests compare the real parsers instead.
-
-import pytest
 
 from ot_recon.main import build_parser
 

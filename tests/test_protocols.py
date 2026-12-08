@@ -8,6 +8,29 @@ from unittest.mock import patch, MagicMock
 from ot_recon.core.protocols import cip, s7, modbus
 
 
+class _StreamSock:
+    """Minimal socket double that hands out a byte stream in recv(n) slices."""
+
+    def __init__(self, data):
+        self._data = bytes(data)
+
+    def settimeout(self, timeout):
+        pass
+
+    def sendall(self, data):
+        pass
+
+    def recv(self, n):
+        chunk, self._data = self._data[:n], self._data[n:]
+        return chunk
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
 # =====================================================================
 # CIP / EtherNet/IP Tests
 # =====================================================================
@@ -28,7 +51,7 @@ def test_cip_parse_identity_item_valid():
         0x12345678,
     ) + bytes([len(name_bytes)]) + name_bytes + bytes([0x03])  # State 0x03
 
-    parsed = cip.parse_identity_item(encap_sockaddr + ident_body)
+    parsed = cip.parse_identity_item(encap_sockaddr + ident_body, has_encap_header=True)
     assert parsed["vendor"] == "Rockwell Automation/Allen-Bradley"
     assert parsed["device_type"] == "Programmable Logic Controller"
     assert parsed["model"] == "1756-L73"
@@ -48,17 +71,13 @@ def test_cip_query_identity_success():
         1, 0x0C, 50, 5, 8, 0x0020, 0xAABBCCDD
     ) + bytes([len(name_bytes)]) + name_bytes
 
-    # Encapsulation ListIdentity response: 24 bytes header + item_count (2) + item type (2) + item len (2) + item body
+    # Encapsulation ListIdentity response: 24 bytes header + item_count (1) + item type (2) + item len (2) + item body
     item_payload = b"\x01\x00" + (b"\x00" * 16) + ident_body
     resp_body = struct.pack("<HHH", 1, 0x000C, len(item_payload)) + item_payload
-    encap_hdr = struct.pack("<HHII8sI", 0x0004, len(resp_body), 0, 0, b"OT-RECON", 0)
+    encap_hdr = struct.pack("<HHII8sI", 0x0063, len(resp_body), 0, 0, b"OT-RECON", 0)
     fake_socket_data = encap_hdr + resp_body
 
-    mock_sock = MagicMock()
-    mock_sock.__enter__.return_value = mock_sock
-    mock_sock.recv.return_value = fake_socket_data
-
-    with patch("socket.create_connection", return_value=mock_sock):
+    with patch("socket.create_connection", return_value=_StreamSock(fake_socket_data)):
         res = cip.query_cip_identity("10.0.0.1")
 
     assert res["vendor"] == "Rockwell Automation/Allen-Bradley"
@@ -68,9 +87,6 @@ def test_cip_query_identity_success():
 
 
 def test_cip_scan_backplane_discovers_slots():
-    mock_sock = MagicMock()
-    mock_sock.__enter__.return_value = mock_sock
-
     # 1. RegisterSession response
     reg_resp = struct.pack("<HHII8sI", 0x0065, 4, 0x1234, 0, b"OT-RECON", 0) + struct.pack("<HH", 1, 0)
 
@@ -88,9 +104,8 @@ def test_cip_scan_backplane_discovers_slots():
     encap_hdr1 = struct.pack("<HHII8sI", 0x006F, len(encap_body1), 0x1234, 0, b"OT-RECON", 0)
     slot1_resp = encap_hdr1 + encap_body1
 
-    mock_sock.recv.side_effect = [reg_resp, slot0_resp, slot1_resp] + [slot1_resp] * 10
-
-    with patch("socket.create_connection", return_value=mock_sock):
+    stream = reg_resp + slot0_resp + slot1_resp
+    with patch("socket.create_connection", return_value=_StreamSock(stream)):
         modules = cip.scan_cip_backplane("10.0.0.1", max_slots=2)
 
     assert len(modules) == 1

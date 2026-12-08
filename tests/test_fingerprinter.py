@@ -388,8 +388,14 @@ def test_fingerprint_native_cip_with_backplane():
         {"slot": 0, "model": "1756-L72", "device_type": "Programmable Logic Controller", "firmware": "32.11"},
         {"slot": 1, "model": "1756-EN2T", "device_type": "Communications Adapter", "firmware": "5.08"},
     ]
+    fake_walk = {
+        "modules": fake_chassis,
+        "requests": 3,
+        "duration_s": 0.1,
+        "slot_status": {0: "module", 1: "module"},
+    }
     with patch("ot_recon.core.protocols.cip.query_cip_identity", return_value=fake_cip):
-        with patch("ot_recon.core.protocols.cip.scan_cip_backplane", return_value=fake_chassis):
+        with patch("ot_recon.core.protocols.cip.walk_backplane", return_value=fake_walk):
             res = fingerprinter._fingerprint_host(host, deep_inspection=True)
 
     assert res["vendor"] == "Rockwell Automation/Allen-Bradley"

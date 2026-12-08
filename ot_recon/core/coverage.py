@@ -17,13 +17,13 @@
 
 from collections import Counter
 
+from ot_recon.core.vendors import BR_RAW_PORTS
+
 # Protocols for which OT-Recon sends an identification probe.
 PROBED_PROTOCOLS = {"S7", "EtherNet/IP"}      # HTTP/B&R handled via web probes
 
 # OT protocols detected by port/service but never actively identified.
 UNPROBED_OT_PROTOCOLS = {"Modbus", "DNP3", "OPC UA"}
-
-BR_RAW_PORTS = {11159, 11160, 11169, 50000, 51000}
 
 _PROBE_STATUS = {
     "data": ("completed", "returned identifying data"),

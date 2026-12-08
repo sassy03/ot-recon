@@ -38,6 +38,16 @@ def test_fully_assessed_host_has_no_gaps():
     host = _host(
         services=[_svc(102, "S7")], vendor="Siemens", model="S7-1500", firmware="2.9.3",
         type="PLC", evidence_based=True, probes=[_probe("s7-info", "data")],
+        mlfb="6ES7515-2AM01-0AB0",
+        s7_szl_status={"0x0424": "ok"},
+        s7_operating_mode_transition={
+            "szl_id": "0x0424",
+            "request_index": "0x0000",
+            "event_id": "0x5102",
+            "mode_byte": "0x08",
+            "requested_mode": {"label": "STOP -> RUN"},
+        },
+        protection_level="Level 2 (Write Protection)",
         cve_status={"local": {"state": "evaluated", "rules": 4, "matched": 0},
                     "live": {"state": "queried", "results": 0}},
     )

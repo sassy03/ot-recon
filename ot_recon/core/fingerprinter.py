@@ -544,7 +544,7 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
     #   - PVI/ANSL (11159, 11160, 11169) mark the vendor as "unconfirmed" B&R;
     #   - 50000/51000/8084/81 are shared with other products: evidence only.
     br_ports = {p["port"] for p in host.get("ot_ports", []) if p.get("state", "open") == "open"}
-    br_http_ports = br_ports & {80, 81, 8084}
+    br_http_ports = br_ports & vendors.BR_HTTP_PORTS
 
     if br_ports & (vendors.BR_DISTINCTIVE_PORTS | vendors.BR_SHARED_PORTS) or "HTTP" in protocols:
 
