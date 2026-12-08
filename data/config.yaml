@@ -110,3 +110,22 @@ cve:
   # Per-request timeout, in seconds, for the live NVD HTTP call.
   # NVD API 2.0 responses can take 15-30+ seconds during peak load.
   request_timeout: 30
+
+poc:
+  # Lab-gated CVE PoC development harness (`ot-recon poc ...`).
+  #
+  # This is NOT an exploit runner: it scaffolds and executes *your own*
+  # read-only verification modules against one explicitly authorised
+  # private lab host. Both --lab and --authorized are always required;
+  # there is no --force override and subnets/public addresses are refused.
+  #
+  # Set enabled: false to remove the subcommands for locked-down sites.
+  enabled: true
+
+  # Directory for user-authored modules (relative paths resolve against
+  # the project root). Created by `ot-recon poc scaffold`.
+  directory: "pocs"
+
+  # Default per-module execution timeout. A module's own
+  # META.safety.timeout_s can lower this, never exceed it.
+  default_timeout_s: 30

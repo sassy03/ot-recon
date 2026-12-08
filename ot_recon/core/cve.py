@@ -76,6 +76,27 @@ def _vendor_key(vendor):
     return None
 
 
+def _model_search_space(host):
+    """Lower-cased blob of model + evidence strings, with Siemens catalog
+    numbers expanded to their S7 family keywords. Shared with the
+    applicability engine so a rule matches identically in both places."""
+
+    model = host.get("model") or ""
+    evidence = host.get("evidence", []) or []
+    space = " ".join([str(model)] + [str(e) for e in evidence]).lower()
+
+    if "6es7 5" in space or "6es75" in space or "6es7-5" in space:
+        space += " s7-1500 1500"
+    elif "6es7 2" in space or "6es72" in space or "6es7-2" in space:
+        space += " s7-1200 1200"
+    elif "6es7 3" in space or "6es73" in space or "6es7-3" in space:
+        space += " s7-300 300"
+    elif "6es7 4" in space or "6es74" in space or "6es7-4" in space:
+        space += " s7-400 400"
+
+    return space
+
+
 def _set_status(host, which, **status):
     """Record what the CVE stage did for this host ("local" / "live"), so
     the coverage report can say 'not checked' instead of implying 'clean'."""
@@ -114,16 +135,7 @@ def _correlate_local(host):
     findings = []
 
     # Build comprehensive search space from model and all evidence strings
-    model_clues = [model] + [str(e) for e in evidence]
-    model_search_space = " ".join(model_clues).lower()
-    if "6es7 5" in model_search_space or "6es75" in model_search_space or "6es7-5" in model_search_space:
-        model_search_space += " s7-1500 1500"
-    elif "6es7 2" in model_search_space or "6es72" in model_search_space or "6es7-2" in model_search_space:
-        model_search_space += " s7-1200 1200"
-    elif "6es7 3" in model_search_space or "6es73" in model_search_space or "6es7-3" in model_search_space:
-        model_search_space += " s7-300 300"
-    elif "6es7 4" in model_search_space or "6es74" in model_search_space or "6es7-4" in model_search_space:
-        model_search_space += " s7-400 400"
+    model_search_space = _model_search_space(host)
 
     for entry in db[vendor_key]:
 
@@ -176,7 +188,7 @@ def _correlate_local(host):
                 confirmed = False
                 detection = "inconclusive"
                 note = (
-                    f" (firmware not read or unparsable — "
+                    f" (firmware not read or unparsable - "
                     f"verify manually if < {firmware_lt})"
                 )
 

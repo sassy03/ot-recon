@@ -12,6 +12,10 @@ PORTS_YAML = DATA_DIR / "ports.yaml"
 CVE_DB_YAML = DATA_DIR / "cve_db.yaml"
 HISTORY_DIR = OUTPUT_DIR / "history"
 
+# Where user-authored, lab-gated CVE PoC modules live. Created by
+# `ot-recon poc scaffold`; never imported by the normal scan pipeline.
+POC_DIR = PROJECT_ROOT / "pocs"
+
 # Auto-populated by live NVD lookups (see core/nvd_client.py). Separate
 # from the hand-curated CVE_DB_YAML on purpose: the curated file is a
 # trusted, version-controlled seed; this is a generated, growing cache.

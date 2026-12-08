@@ -163,7 +163,7 @@ Modbus TCP communicates in cleartext using standard Function Codes.
 
 ## 4. Safety Guardrails & Defensive Controls
 
-To guarantee that OT-Recon can be deployed on sensitive live production networks without incident, five concentric rings of safety guardrails are permanently enforced in the core engine:
+To guarantee that OT-Recon can be deployed on sensitive live production networks without incident, six concentric rings of safety guardrails are permanently enforced in the core engine:
 
 | Guardrail Ring | Implementation | Operational Mechanism | Override Policy |
 | :--- | :--- | :--- | :--- |
@@ -172,6 +172,7 @@ To guarantee that OT-Recon can be deployed on sensitive live production networks
 | **Ring 3: Do-Not-Scan Exclusion** | `--exclude` & auto-exclusion | Hard exclusion list for delicate SIS controllers, turbine governors, or fragile legacy RTUs. Scanner's own host IP is automatically excluded. | Overrideable via `--include-self`. |
 | **Ring 4: Paced Timing Profiles** | `--profile safe` | Restricts Nmap timing to `T2` (polite), inserts 200ms inter-probe delays, caps max retries to 1, and limits concurrent workers to 2. | Selectable profiles: `safe` (default), `standard`, `fast`. |
 | **Ring 5: Mandatory Audit Log** | `output/audit/` | Every executed command line, argument list, probe timestamp, and target IP is written to a JSONL audit log before execution. | **Fail-Closed**: If audit disk path is unwritable, scan aborts. |
+| **Ring 6: PoC Lab Gate** | `poc validate` | Requires `--lab` + `--authorized`, exactly one private/loopback IPv4 target, and non-destructive module metadata. | **CANNOT be overridden.** No `--force`; `--allow-destructive` only relaxes the metadata flag. |
 
 ---
 
@@ -381,6 +382,44 @@ ot-recon gui
 
 ---
 
+### 10.6 `ot-recon poc`
+Lab-gated CVE applicability assessment and PoC development harness. It ships
+no exploit payloads; it scaffolds and runs **your own** read-only verification
+modules against one explicitly authorised private host.
+
+```bash
+# Static applicability against a host dict (no traffic)
+ot-recon poc assess --cve CVE-2025-11044 --host host.json
+
+# Generate a module skeleton
+ot-recon poc scaffold --cve CVE-2025-11044 --vendor "B&R Automation"
+
+# Validate module metadata without executing it
+ot-recon poc list
+
+# Run a module against one authorised private lab host
+ot-recon poc validate \
+  --module pocs/CVE-2025-11044.py \
+  --target 10.20.0.15 \
+  --lab --authorized \
+  --context host.json
+```
+
+| Flag | Description |
+| :--- | :--- |
+| `--lab` | **Required.** Confirms the target is an isolated lab / maintenance-window device. |
+| `--authorized` | **Required.** Confirms you are authorised to test the target. |
+| `--allow-destructive` | Allows a module that declares `safety.destructive = True` (disposable lab only). |
+| `--context <json>` | Host dict passed to the module's `check(target, context)`. |
+| `--cve <id>` | Expected CVE; must match the module's `META["cve"]`. |
+
+There is no `--force` override: the target must be exactly one private or
+loopback IPv4 address. Every accepted or refused run is written to
+`output/audit/poc_*.jsonl`. See [`pocs/README.md`](../pocs/README.md) for the
+module contract.
+
+---
+
 ## 11. Desktop GUI Guide
 
 The OT-Recon graphical interface provides an industrial-themed control dashboard:
@@ -454,6 +493,12 @@ profiles:
     version_intensity: 5
     workers: 8
     nmap_script_timeout: 30
+
+# Lab-gated CVE PoC development harness (`ot-recon poc ...`)
+poc:
+  enabled: true                   # false removes the poc subcommands
+  directory: "pocs"               # user-authored modules
+  default_timeout_s: 30           # per-module hard timeout (max 300)
 
 # Industrial Port Groups
 ports:

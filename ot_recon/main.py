@@ -17,9 +17,9 @@ from ot_recon.core.risk import assess_risk
 from ot_recon.core.fingerprinter import fingerprint
 from ot_recon.core.exporter import export_json, export_csv
 from ot_recon.core.report_html import export_html
-from ot_recon.core.paths import OUTPUT_DIR, AUDIT_DIR
+from ot_recon.core.paths import OUTPUT_DIR, AUDIT_DIR, PROJECT_ROOT
 from ot_recon.core.config import load_config
-from ot_recon.core import history, runner, profiles, guardrails, coverage, plan
+from ot_recon.core import history, runner, profiles, guardrails, coverage, plan, applicability
 
 
 def banner():
@@ -173,6 +173,66 @@ def build_parser():
         help="Don't include the 'changes since the previous scan' section."
     )
 
+    # --- poc: lab-gated CVE PoC development harness ---
+    poc_p = subparsers.add_parser(
+        "poc",
+        help="Scaffold and lab-run your own read-only CVE verification modules",
+        description=(
+            "Develop and validate CVE PoC checks in an isolated lab. This "
+            "harness ships no exploit payloads; it runs YOUR module against "
+            "one explicitly authorised private host, with hard safety gates "
+            "and an audit trail."
+        ),
+    )
+    poc_sub = poc_p.add_subparsers(dest="poc_command")
+
+    poc_list = poc_sub.add_parser("list", help="List modules and validate their metadata")
+    poc_list.add_argument("--dir", default=None, help="Module directory (default: from config)")
+    poc_list.add_argument("--config", default=None, help="Site config YAML")
+
+    poc_scaffold = poc_sub.add_parser("scaffold", help="Generate a module skeleton for a CVE")
+    poc_scaffold.add_argument("--cve", required=True, help="CVE/advisory ID, e.g. CVE-2025-11044")
+    poc_scaffold.add_argument("--out", default=None, help="Output directory (default: from config)")
+    poc_scaffold.add_argument("--vendor", default=None, help="Vendor for the module metadata")
+    poc_scaffold.add_argument("--title", default=None, help="Human-readable module name")
+    poc_scaffold.add_argument("--config", default=None, help="Site config YAML")
+
+    poc_assess = poc_sub.add_parser(
+        "assess", help="Statically assess a CVE against a host JSON (no traffic)"
+    )
+    poc_assess.add_argument("--cve", required=True, help="CVE/advisory ID")
+    poc_assess.add_argument(
+        "--host", required=True,
+        help="Path to a host JSON object, a scan snapshot, or inline JSON"
+    )
+    poc_assess.add_argument(
+        "--ip", default=None,
+        help="When --host is a multi-host snapshot, select this host IP"
+    )
+    poc_assess.add_argument("--config", default=None, help="Site config YAML")
+
+    poc_validate = poc_sub.add_parser(
+        "validate", help="Run a module against one authorised private lab host"
+    )
+    poc_validate.add_argument("--module", required=True, help="Path to the module .py")
+    poc_validate.add_argument("--target", required=True, help="Single private lab IPv4 address")
+    poc_validate.add_argument("--cve", default=None, help="Expected CVE (must match META)")
+    poc_validate.add_argument("--context", default=None, help="Host JSON file passed to check()")
+    poc_validate.add_argument("--timeout", type=int, default=None, help="Override the module timeout")
+    poc_validate.add_argument("--config", default=None, help="Site config YAML")
+    poc_validate.add_argument(
+        "--lab", action="store_true",
+        help="Confirm the target is an isolated lab / maintenance-window device"
+    )
+    poc_validate.add_argument(
+        "--authorized", action="store_true",
+        help="Confirm you are authorised to test the target"
+    )
+    poc_validate.add_argument(
+        "--allow-destructive", action="store_true",
+        help="Allow a module that declares safety.destructive = True (disposable lab only)"
+    )
+
     return parser
 
 
@@ -217,7 +277,7 @@ def _resolve_output_base(base: Path, extensions: tuple[str, ...]) -> Path:
         counter += 1
 
 
-def _open_audit(config):
+def _open_audit(config, prefix="scan"):
     """Start the per-scan audit log. Returns its path, or None if disabled.
 
     If auditing is enabled but the log can't be created, the scan is
@@ -228,7 +288,7 @@ def _open_audit(config):
         return None
 
     ts = datetime.now().astimezone().strftime("%Y%m%d_%H%M%S")
-    path = AUDIT_DIR / f"scan_{ts}.jsonl"
+    path = AUDIT_DIR / f"{prefix}_{ts}.jsonl"
 
     try:
         runner.configure(path)
@@ -369,6 +429,10 @@ def run_scan(args):
         )
         data = classify(data)
         data = assess_risk(data, cve_config=cve_config, verbose=args.verbose)
+        # Static, traffic-free applicability verdicts for every curated CVE
+        # rule that mentions this host's vendor. Attached to the host so it
+        # lands in JSON/HTML/history without changing the risk engine.
+        data = applicability.annotate(data)
 
         scan_ctx = {
             "tool_version": __version__,
@@ -540,6 +604,166 @@ def run_history(args):
         print(f"  {ts}  |  {count} host(s)  |  {high_sev_hosts} Critical/High  |  {path}")
 
 
+def _poc_dir(config):
+    from pathlib import Path
+
+    raw = (config.get("poc") or {}).get("directory") or "pocs"
+    path = Path(raw)
+    return path if path.is_absolute() else PROJECT_ROOT / path
+
+
+def _load_json_arg(value):
+    """Accept either a path to a JSON file or an inline JSON value."""
+    import json
+    from pathlib import Path
+
+    text = str(value).strip()
+
+    if text.startswith("{") or text.startswith("["):
+        return json.loads(text)
+
+    path = Path(text)
+    if not path.is_file():
+        raise FileNotFoundError(text)
+
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _select_host(loaded, ip=None):
+    """Normalize a host object, a scan snapshot, or a list of hosts into one
+    host dict. Raises ValueError when the choice is ambiguous or missing."""
+
+    if isinstance(loaded, dict) and isinstance(loaded.get("hosts"), list):
+        hosts = loaded["hosts"]
+    elif isinstance(loaded, list):
+        hosts = loaded
+    elif isinstance(loaded, dict):
+        return loaded
+    else:
+        raise ValueError("expected a host object, snapshot, or list of hosts")
+
+    if ip:
+        matches = [
+            h for h in hosts
+            if isinstance(h, dict) and str(h.get("ip")) == str(ip)
+        ]
+        if not matches:
+            raise ValueError(f"no host with ip {ip!r} in the supplied snapshot/list")
+        return matches[0]
+
+    if len(hosts) == 1 and isinstance(hosts[0], dict):
+        return hosts[0]
+
+    raise ValueError("multiple hosts found; pass --ip to choose one")
+
+
+def run_poc_command(args):
+    """Dispatch `ot-recon poc ...` (list / scaffold / assess / validate)."""
+
+    import json
+
+    from ot_recon.core import poc
+
+    config = load_config(getattr(args, "config", None))
+
+    if not (config.get("poc") or {}).get("enabled", True):
+        print("[-] The PoC harness is disabled (poc.enabled: false in config).")
+        return
+
+    cmd = getattr(args, "poc_command", None)
+
+    if cmd == "list":
+        directory = args.dir or _poc_dir(config)
+        entries = poc.list_pocs(directory)
+
+        if not entries:
+            print(f"[*] No PoC modules found in {directory}")
+            return
+
+        for entry in entries:
+            meta = entry["meta"] or {}
+            cve = meta.get("cve", "?")
+            name = meta.get("name") or entry["name"]
+            destructive = (meta.get("safety") or {}).get("destructive", False)
+            flag = "  [DESTRUCTIVE]" if destructive else ""
+            status = "ok" if not entry["errors"] else "INVALID"
+            print(f"  {str(cve):<20} {name}{flag}  [{status}]  {entry['path']}")
+            for err in entry["errors"]:
+                print(f"      ! {err}")
+        return
+
+    if cmd == "scaffold":
+        out = args.out or _poc_dir(config)
+
+        try:
+            path = poc.scaffold(args.cve, out_dir=out,
+                                vendor=args.vendor, title=args.title)
+        except FileExistsError as e:
+            print(f"[-] {e}")
+            raise SystemExit(2)
+
+        print(f"[+] Wrote module scaffold: {path}")
+        print("    Implement check(target, context), then run it against a lab host:")
+        print(f"      ot-recon poc validate --module {path} "
+              f"--target 10.0.0.5 --lab --authorized")
+        return
+
+    if cmd == "assess":
+        try:
+            loaded = _load_json_arg(args.host)
+            host = _select_host(loaded, getattr(args, "ip", None))
+        except (OSError, ValueError) as e:
+            print(f"[-] {e}")
+            raise SystemExit(2)
+
+        results = applicability.assess_cve(host, args.cve)
+
+        if not results:
+            print(f"[?] No curated rule for {args.cve} in the local CVE DB.")
+            return
+
+        print(json.dumps(results, indent=2, default=str))
+        for result in results:
+            print(applicability.summarize(result))
+        return
+
+    if cmd == "validate":
+        try:
+            context = (_load_json_arg(args.context)
+                       if args.context else {"target": args.target})
+        except (OSError, ValueError) as e:
+            print(f"[-] Could not read --context JSON: {e}")
+            raise SystemExit(2)
+
+        if not isinstance(context, dict):
+            print("[-] --context JSON must be an object.")
+            raise SystemExit(2)
+
+        _open_audit(config, prefix="poc")
+
+        try:
+            result = poc.run_poc(
+                args.module, args.target,
+                context=context,
+                timeout=args.timeout,
+                lab=args.lab,
+                authorized=args.authorized,
+                allow_destructive=args.allow_destructive,
+                expected_cve=args.cve,
+            )
+        finally:
+            runner.reset()
+
+        print(poc.format_result(result))
+
+        if result.get("ok"):
+            return
+
+        raise SystemExit(2 if result.get("refused") else 1)
+
+    print("[-] Use: ot-recon poc {list|scaffold|assess|validate} ...")
+
+
 def main():
     banner()
 
@@ -554,6 +778,8 @@ def main():
         run_history(args)
     elif args.command == "report":
         run_report(args)
+    elif args.command == "poc":
+        run_poc_command(args)
     else:
         parser.print_help()
 

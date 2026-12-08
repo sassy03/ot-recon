@@ -69,6 +69,16 @@ _DEFAULTS = {
         "cache_ttl_days": 7,
         "request_timeout": 30,
     },
+    "poc": {
+        # Lab-gated CVE PoC development harness. Disable to remove the
+        # `ot-recon poc` subcommands entirely for locked-down deployments.
+        "enabled": True,
+        # Where user-authored modules live (relative paths resolve against
+        # the project root).
+        "directory": "pocs",
+        # Upper bound a module can set for its own safety.timeout_s.
+        "default_timeout_s": 30,
+    },
 }
 
 

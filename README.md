@@ -91,6 +91,37 @@ Start-Process "output\demonstration_ot_recon_report.html"
 
 ---
 
+## CVE Applicability & PoC Development (lab-gated)
+
+`ot-recon` can tell you whether a curated CVE is actually *applicable* to a
+scanned device (vendor, model, firmware, exposed service, and identification
+evidence), and gives researchers a safe harness to develop and test their own
+read-only verification modules.
+
+```bash
+# Static applicability for a scanned host - no traffic, no new probes
+python -m ot_recon.main poc assess --cve CVE-2025-11044 --host host.json
+
+# Generate a contract-validated module skeleton for a CVE
+python -m ot_recon.main poc scaffold --cve CVE-2025-11044 --vendor "B&R Automation"
+
+# Inspect module metadata statically (nothing is executed)
+python -m ot_recon.main poc list
+
+# Run YOUR check against one explicitly authorised private lab host
+python -m ot_recon.main poc validate \
+  --module pocs/CVE-2025-11044.py --target 10.20.0.15 --lab --authorized
+```
+
+The harness ships **no exploit payloads** and is not an exploitation tool. It
+refuses to run unless `--lab` and `--authorized` are both supplied, the target
+is a single private/loopback IPv4 address, and the module declares
+`safety.destructive = False`. Every accepted or refused run is written to
+`output/audit/poc_*.jsonl`. See [`pocs/README.md`](pocs/README.md) for the
+module contract and workflow.
+
+---
+
 ## Safety Guardrails Summary
 
 | Guardrail | Enforcement | Purpose | Override |
@@ -100,6 +131,7 @@ Start-Process "output\demonstration_ot_recon_report.html"
 | **Exclude List** | `--exclude` | Hard exclusion for sensitive SIS controllers / governors. | Scanner auto-excluded. |
 | **Safe Profile** | `--profile safe` | Restricts timing to `T2`, 200ms delay, 1 retry, 2 concurrent workers. | Selectable profiles. |
 | **Audit Log** | `output/audit/` | Records every command, argument, probe timestamp, and target IP. | Fail-closed policy. |
+| **PoC Lab Gate** | `poc validate` | Requires `--lab --authorized`, one private IPv4 target, and non-destructive metadata. | **No `--force` override.** |
 
 ---
 
