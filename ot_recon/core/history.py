@@ -68,6 +68,23 @@ def load_snapshot(path):
     return payload
 
 
+def find_snapshot(argument, history_dir=None):
+    """Resolve a snapshot argument: a path, a file name, or a bare timestamp."""
+
+    path = Path(argument)
+
+    if path.is_file():
+        return path
+
+    history_dir = Path(history_dir) if history_dir else HISTORY_DIR
+
+    for candidate in (history_dir / path.name, history_dir / f"{path.name}.json"):
+        if candidate.is_file():
+            return candidate
+
+    raise FileNotFoundError(f"snapshot not found: {argument}")
+
+
 def _index_by_ip(hosts):
     return {h["ip"]: h for h in hosts}
 

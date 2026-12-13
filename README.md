@@ -60,6 +60,26 @@ required when running from an installed copy rather than a checkout - with the
 export OT_RECON_OUTPUT_ROOT=/var/lib/ot-recon   # PowerShell: $env:OT_RECON_OUTPUT_ROOT="D:\ot-recon-data"
 ```
 
+### Change Detection (drift)
+
+Snapshots are saved on every run. Ask for the changes only, worst first:
+
+```bash
+# What changed between the two most recent snapshots
+python -m ot_recon.main drift
+
+# Compare a specific baseline against the latest, machine-readable, exiting 3 on high drift
+python -m ot_recon.main drift --baseline 20261120_090000 --format json --fail-on high
+
+# Compare a fresh scan against a known-good baseline, feeding the HTML delta view
+python -m ot_recon.main scan 192.168.10.0/24 --compare 20261120_090000 --fail-on-drift high
+```
+
+Drift events are graded the way an operator triages them: new OT device, firmware
+change, identity change, new OT port, new KEV-listed finding (critical) rank above
+a closed port or a resolved finding. `--fail-on-drift`/`--fail-on` exit **3** when
+the threshold is reached, so a scheduled run or CI job can gate on it.
+
 ### Basic Commands
 
 ```bash

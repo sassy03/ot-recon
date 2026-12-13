@@ -1,6 +1,7 @@
 # main.py
 
 import argparse
+import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -20,7 +21,7 @@ from ot_recon.core.report_html import export_html
 from ot_recon.core.paths import OUTPUT_DIR, AUDIT_DIR, PROJECT_ROOT
 from ot_recon.core.config import load_config
 from ot_recon.core import history, runner, profiles, guardrails, coverage, plan, applicability
-from ot_recon.core import pcap, passive
+from ot_recon.core import pcap, passive, drift
 
 
 def banner():
@@ -91,6 +92,16 @@ def build_parser():
     scan_p.add_argument(
         "--no-history", action="store_true",
         help="Don't save this run as a history snapshot (skips output/history/*.json)."
+    )
+    scan_p.add_argument(
+        "--compare", type=str, default=None, metavar="SNAPSHOT",
+        help="Report only what changed against this snapshot (a path, a file name in "
+             "output/history/, or a bare timestamp). Also feeds the HTML delta view."
+    )
+    scan_p.add_argument(
+        "--fail-on-drift", type=str, default="none",
+        choices=["none", "low", "medium", "high", "critical"],
+        help="Exit 3 when drift against --compare reaches this severity (for scheduled runs)."
     )
     scan_p.add_argument(
         "--cve-live", action="store_true", default=None,
@@ -172,6 +183,39 @@ def build_parser():
     passive_p.add_argument(
         "--verbose", action="store_true",
         help="Show detailed CVE correlation output."
+    )
+    passive_p.add_argument(
+        "--compare", type=str, default=None, metavar="SNAPSHOT",
+        help="Report only what changed against this snapshot (a path, a file name in "
+             "output/history/, or a bare timestamp). Also feeds the HTML delta view."
+    )
+    passive_p.add_argument(
+        "--fail-on-drift", type=str, default="none",
+        choices=["none", "low", "medium", "high", "critical"],
+        help="Exit 3 when drift against --compare reaches this severity (for scheduled runs)."
+    )
+
+    # --- drift ---
+    drift_p = subparsers.add_parser(
+        "drift",
+        help="Prioritised changes between two snapshots (new devices, firmware changes, new findings)",
+    )
+    drift_p.add_argument(
+        "--baseline", type=str, default=None,
+        help="Older snapshot to compare from (path, file name, or timestamp; default: second-most-recent)"
+    )
+    drift_p.add_argument(
+        "--latest", type=str, default=None,
+        help="Newer snapshot to compare to (default: most recent)"
+    )
+    drift_p.add_argument(
+        "--format", type=str, default="text", choices=["text", "json"],
+        help="Output as text lines (default) or as JSON events."
+    )
+    drift_p.add_argument(
+        "--fail-on", type=str, default="none",
+        choices=["none", "low", "medium", "high", "critical"],
+        help="Exit 3 when drift reaches this severity (for scheduled runs / CI gates)."
     )
 
     # --- diff ---
@@ -515,6 +559,88 @@ def run_scan(args):
         runner.reset()
 
 
+def _diff_against(path, data):
+    """(diff, baseline timestamp) against one saved snapshot."""
+
+    snapshot = history.load_snapshot(path)
+
+    return history.diff_snapshots(snapshot.get("hosts", []), data), snapshot.get("timestamp")
+
+
+def _report_drift(baseline_path, data, args):
+    """Print what changed against an explicit baseline, and honour --fail-on-drift."""
+
+    try:
+        diff, baseline_ts = _diff_against(baseline_path, data)
+    except (OSError, ValueError) as e:
+        print(f"[-] Could not compare against {baseline_path}: {e}")
+        return
+
+    result = drift.analyse(diff, data)
+
+    print(f"[+] Drift since {baseline_ts or baseline_path.name}:")
+
+    for line in drift.format_lines(result):
+        print(line)
+
+    if drift.at_least(result, getattr(args, "fail_on_drift", "none")):
+        raise SystemExit(3)
+
+
+def run_drift(args):
+    """Show only what changed between two snapshots, worst change first."""
+
+    snapshots = history.list_snapshots()
+
+    try:
+        if args.baseline:
+            baseline_path = history.find_snapshot(args.baseline)
+        elif len(snapshots) >= 2:
+            baseline_path = snapshots[-2]
+        else:
+            print(
+                "[-] Need at least 2 saved snapshots to compare "
+                f"(found {len(snapshots)}). Run 'ot-recon scan' twice, or pass --baseline."
+            )
+            raise SystemExit(1)
+
+        latest_path = history.find_snapshot(args.latest) if args.latest else snapshots[-1]
+    except FileNotFoundError as e:
+        print(f"[-] {e}")
+        raise SystemExit(2)
+
+    try:
+        old_snapshot = history.load_snapshot(baseline_path)
+        new_snapshot = history.load_snapshot(latest_path)
+    except (OSError, ValueError) as e:
+        print(f"[-] Could not read snapshot: {e}")
+        raise SystemExit(2)
+
+    old_hosts = old_snapshot.get("hosts", [])
+    new_hosts = new_snapshot.get("hosts", [])
+
+    diff = history.diff_snapshots(old_hosts, new_hosts)
+    result = drift.analyse(diff, new_hosts)
+
+    print(
+        f"[+] Baseline: {old_snapshot.get('timestamp', baseline_path.name)} "
+        f"({len(old_hosts)} host(s))"
+    )
+    print(
+        f"[+] Latest:   {new_snapshot.get('timestamp', latest_path.name)} "
+        f"({len(new_hosts)} host(s))"
+    )
+
+    if args.format == "json":
+        print(json.dumps(result, indent=2, default=str))
+    else:
+        for line in drift.format_lines(result):
+            print(line)
+
+    if drift.at_least(result, args.fail_on):
+        raise SystemExit(3)
+
+
 def _export(data, scan_ctx, out_format, args, outfile=None):
     """Write JSON/CSV/HTML and the history snapshot, for any pipeline source."""
 
@@ -548,13 +674,28 @@ def _export(data, scan_ctx, out_format, args, outfile=None):
     if out_format in ("csv", "all"):
         export_csv(data, base.with_suffix(".csv"))
 
+    baseline_path = None
+    compare = getattr(args, "compare", None)
+
+    if compare:
+        try:
+            baseline_path = history.find_snapshot(compare)
+        except FileNotFoundError as e:
+            print(f"[-] {e}")
+
     if out_format in ("html", "all"):
-        diff, prev_ts = _diff_against_previous(data)
+        if baseline_path:
+            diff, prev_ts = _diff_against(baseline_path, data)
+        else:
+            diff, prev_ts = _diff_against_previous(data)
         export_html(data, base.with_suffix(".html"), scan_ctx=scan_ctx,
                     diff=diff, previous_timestamp=prev_ts)
 
     if not getattr(args, "no_history", False):
         history.save_snapshot(data, meta=scan_ctx)
+
+    if baseline_path:
+        _report_drift(baseline_path, data, args)
 
     return report_ts
 
@@ -906,6 +1047,8 @@ def main():
         run_scan(args)
     elif args.command == "passive":
         run_passive(args)
+    elif args.command == "drift":
+        run_drift(args)
     elif args.command == "diff":
         run_diff(args)
     elif args.command == "history":

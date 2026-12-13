@@ -65,6 +65,16 @@ def make_gui_parser():
         help="Don't save this run as a history snapshot."
     )
     scan_p.add_argument(
+        "--compare", type=str, default=None, metavar="SNAPSHOT",
+        help="Report only what changed against this snapshot (path, history file name, "
+             "or timestamp). Also feeds the HTML delta view."
+    )
+    scan_p.add_argument(
+        "--fail-on-drift", type=str, default="none",
+        choices=["none", "low", "medium", "high", "critical"],
+        help="Exit 3 when drift against --compare reaches this severity."
+    )
+    scan_p.add_argument(
         "--cve-live", action="store_true", default=None,
         help="Supplement local CVE correlation with a live NVD lookup (needs internet "
              "and the cve-live extra). Set the NVD_API_KEY env var for higher rate limits."
