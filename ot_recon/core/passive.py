@@ -1,0 +1,422 @@
+# ot_recon/core/passive.py
+#
+# Passive OT discovery: build the same host model the active pipeline uses,
+# from captured traffic alone. Not a single packet is sent, so this is the mode
+# to use on a live plant where an active scan has not been authorised yet.
+#
+# The output is deliberately identical in shape to what parser.parse_results()
+# returns, so enrich -> classify -> risk -> CVE -> coverage -> report run
+# unchanged. What differs is the evidence: every field here comes from
+# something observed on the wire, never from a probe.
+#
+# Roles are inferred per host port. A packet whose source port is a known
+# service port, a privileged port, or one that carried a protocol *reply* is
+# treated as that host offering a service; the ephemeral source ports a device
+# uses as a client are counted but not reported as services, which is what
+# keeps a SCADA server's short-lived connections out of the asset list.
+
+import ipaddress
+from collections import Counter
+from datetime import datetime, timezone
+
+from ot_recon.core import pcap
+from ot_recon.core.enricher import load_port_map
+from ot_recon.core.protocols import cip
+
+
+# Nmap-style service names, so enricher.SERVICE_MAP resolves them to the same
+# protocols - at the same "High" confidence - an active probe would give.
+_SERVICE_BY_PORT = {
+    22: "ssh",
+    80: "http",
+    161: "snmp",
+    162: "snmp",
+    443: "https",
+    102: "iso-tsap",
+    502: "mbap",
+    2222: "enip",
+    4840: "opcua",
+    20000: "dnp3",
+    44818: "enip",
+}
+
+_PROTOCOL_BY_SERVICE = {
+    "ssh": "SSH",
+    "http": "HTTP",
+    "https": "HTTPS",
+    "snmp": "SNMP",
+    "iso-tsap": "S7",
+    "mbap": "Modbus",
+    "enip": "EtherNet/IP",
+    "opcua": "OPC UA",
+    "dnp3": "DNP3",
+}
+
+_PRIVILEGED_MAX = 1023
+
+_MODBUS_DEVICE_ID_OBJECTS = {
+    0x00: "vendor",
+    0x01: "product_code",
+    0x02: "firmware",
+    0x04: "product_name",
+    0x05: "model",
+    0x06: "application",
+}
+
+
+def analyse(packets, scope=None):
+    """Turn captured packets into the host dicts the rest of the pipeline uses.
+
+    `scope` is an optional iterable of networks; hosts outside all of them are
+    left out of the result.
+    """
+
+    port_map = load_port_map()
+    known_ports = set(port_map) | set(_SERVICE_BY_PORT)
+    networks = _networks(scope)
+
+    hosts = {}
+    profinet_sources = Counter()
+
+    for packet in packets:
+
+        if packet.get("ethertype") == pcap.ETHERTYPE_PROFINET and packet.get("src_mac"):
+            profinet_sources[packet["src_mac"]] += 1
+
+        arp = packet.get("arp")
+        if arp and arp.get("ip"):
+            if not _in_scope(arp["ip"], networks):
+                continue
+            host = _host(hosts, arp["ip"], packet.get("ts"))
+            if arp.get("mac") and not host["mac"]:
+                host["mac"] = arp["mac"]
+                _note(host, f"ARP from {arp['mac']}")
+
+        src = packet.get("src")
+        port = packet.get("sport")
+        transport = packet.get("transport")
+
+        if not src or port is None or transport is None:
+            continue
+
+        if not _in_scope(src, networks):
+            continue
+
+        host = _host(hosts, src, packet.get("ts"))
+        host["packets_observed"] += 1
+
+        observed = _infer(packet)
+
+        if observed["protocol"] and observed["protocol"] not in host["passive_protocols"]:
+            host["passive_protocols"].append(observed["protocol"])
+
+        if observed.get("note"):
+            _note(host, observed["note"])
+
+        if observed.get("identity"):
+            _apply_identity(host, observed["identity"])
+
+        # A reply or a well-known/privileged source port means the host offers
+        # this service. Ephemeral source ports without either are client-side
+        # chatter and stay out of the service list.
+        if not (observed.get("reply") or port in known_ports or port <= _PRIVILEGED_MAX):
+            continue
+
+        service = observed.get("service") or _SERVICE_BY_PORT.get(port) or _service_from_port_map(port_map, port)
+
+        entry = host["_ports"].setdefault((port, transport), {"packets": 0, "service": service, "protocol": observed["protocol"]})
+        entry["packets"] += 1
+        if service:
+            entry["service"] = service
+        if observed["protocol"]:
+            entry["protocol"] = observed["protocol"]
+
+    data = [_finish(host) for host in hosts.values()]
+
+    for host in data:
+        if host["mac"] and host["mac"] in profinet_sources:
+            host["passive_protocols"] = sorted(set(host["passive_protocols"]) | {"PROFINET"})
+            host["evidence"].append(f"PROFINET DCP frames observed from {host['mac']}")
+
+    data.sort(key=lambda h: ipaddress.ip_address(h["ip"]))
+    return data
+
+
+def capture_summary(packets_seen, data):
+    """Counts the console summary and the scan context share."""
+
+    protocols = Counter()
+    for host in data:
+        for protocol in host["passive_protocols"]:
+            protocols[protocol] += 1
+
+    return {
+        "packets_analysed": packets_seen,
+        "hosts_seen": len(data),
+        "ot_hosts": sum(1 for h in data if h.get("ot_ports")),
+        "protocols": dict(protocols),
+    }
+
+
+def _infer(packet):
+    """Label one packet from its payload, then fall back to its port."""
+
+    payload = packet.get("payload") or b""
+    port = packet["sport"]
+
+    if packet["transport"] == "udp" and len(payload) >= 26 and payload[0:2] == b"\x63\x00":
+        identity = _enip_identity(payload)
+        if identity:
+            return {
+                "service": "enip",
+                "protocol": "EtherNet/IP",
+                "identity": identity,
+                "reply": True,
+                "note": _identity_note("EtherNet/IP ListIdentity reply", identity),
+            }
+
+    if port == 502 and len(payload) >= 10 and payload[2:4] == b"\x00\x00":
+        identity = _modbus_device_id(payload)
+        if identity:
+            return {
+                "service": "mbap",
+                "protocol": "Modbus",
+                "identity": identity,
+                "reply": True,
+                "note": _identity_note("Modbus device identification reply", identity),
+            }
+        return {
+            "service": "mbap",
+            "protocol": "Modbus",
+            "identity": None,
+            "reply": False,
+            "note": None,
+        }
+
+    if port == 102 and payload[:1] == b"\x03":
+        return {"service": "iso-tsap", "protocol": "S7", "identity": None, "reply": False, "note": "S7comm traffic observed"}
+
+    if payload[:2] == b"\x05\x64":
+        return {"service": None, "protocol": "DNP3", "identity": None, "reply": False, "note": "DNP3 traffic observed"}
+
+    if port == 2404 and payload[:1] == b"\x68":
+        return {"service": None, "protocol": "IEC 60870-5-104", "identity": None, "reply": False, "note": "IEC 60870-5-104 traffic observed"}
+
+    if port == 47808 and payload[:1] == b"\x81":
+        return {"service": None, "protocol": "BACnet", "identity": None, "reply": False, "note": "BACnet/IP traffic observed"}
+
+    if payload.startswith(b"SSH-"):
+        banner = payload.split(b"\r\n")[0].decode("utf-8", errors="replace").strip()
+        return {"service": "ssh", "protocol": "SSH", "identity": None, "reply": True, "note": f"SSH banner: {banner}"}
+
+    if payload.startswith((b"HTTP/1.", b"GET ", b"HEAD ", b"POST ")):
+        return {"service": "http", "protocol": "HTTP", "identity": None, "reply": payload.startswith(b"HTTP/1."), "note": None}
+
+    return {"service": None, "protocol": None, "identity": None, "reply": False, "note": None}
+
+
+def _enip_identity(payload):
+    """Parse an EtherNet/IP ListIdentity reply into identity attributes."""
+
+    item_count = int.from_bytes(payload[24:26], "little")
+    if item_count < 1:
+        return None
+
+    item_type = int.from_bytes(payload[26:28], "little")
+    item_len = int.from_bytes(payload[28:30], "little")
+
+    if item_type != 0x000C:
+        return None
+
+    value = payload[30: 30 + item_len]
+
+    try:
+        return cip.parse_identity_item(value, has_encap_header=True)
+    except (IndexError, ValueError):
+        return None
+
+
+def _modbus_device_id(payload):
+    """Parse a Modbus/TCP Read Device Identification (0x2B / 0x0E) reply."""
+
+    if len(payload) < 15 or payload[7] != 0x2B or payload[8] != 0x0E:
+        return None
+
+    try:
+        object_count = payload[13]
+        offset = 14
+        fields = {}
+
+        for _ in range(object_count):
+            object_id = payload[offset]
+            length = payload[offset + 1]
+            value = payload[offset + 2: offset + 2 + length].decode("utf-8", errors="replace").strip()
+            offset += 2 + length
+
+            name = _MODBUS_DEVICE_ID_OBJECTS.get(object_id)
+            if name and value:
+                fields[name] = value
+    except IndexError:
+        return None
+
+    if not fields:
+        return None
+
+    return {
+        "vendor": fields.get("vendor"),
+        "model": fields.get("model") or fields.get("product_name") or fields.get("product_code"),
+        "product_name": fields.get("product_name"),
+        "firmware": fields.get("firmware"),
+        "serial_number": None,
+        "device_type": None,
+    }
+
+
+def _identity_note(label, identity):
+
+    parts = [identity.get("vendor"), identity.get("model") or identity.get("product_name")]
+
+    if identity.get("firmware"):
+        parts.append(f"firmware {identity['firmware']}")
+
+    detail = " ".join(str(p) for p in parts if p)
+
+    return f"{label}: {detail}" if detail else label
+
+
+def _apply_identity(host, identity):
+
+    for field in ("vendor", "model", "firmware", "serial_number", "device_type"):
+        value = identity.get(field)
+        if value and not host.get(field):
+            host[field] = value
+
+    if identity.get("product_name") and not host.get("component_name"):
+        host["component_name"] = identity["product_name"]
+
+
+def _host(hosts, ip, ts):
+
+    host = hosts.get(ip)
+
+    if host is not None:
+        if ts:
+            host["_last_seen"] = max(host["_last_seen"], ts)
+        return host
+
+    host = {
+        "ip": ip,
+        "mac": None,
+        "vendor": None,
+        "model": None,
+        "firmware": None,
+        "serial_number": None,
+        "device_type": None,
+        "component_name": None,
+        "mlfb": None,
+        "keyswitch_mode": None,
+        "protection_level": None,
+        "protection_raw": None,
+        "chassis_modules": [],
+        "controller_cpu": None,
+        "fingerprint_method": "passive capture",
+        "evidence": [],
+        "probes": [],
+        "passive_protocols": [],
+        "packets_observed": 0,
+        "_ports": {},
+        "_first_seen": ts,
+        "_last_seen": ts,
+    }
+    hosts[ip] = host
+
+    return host
+
+
+def _finish(host):
+
+    ports = []
+    for (port, transport), entry in sorted(host["_ports"].items()):
+        ports.append({
+            "port": port,
+            "transport": transport,
+            "state": "open",
+            "service": entry.get("service") or "unknown",
+            "version": None,
+            "observed_packets": entry["packets"],
+        })
+
+    finished = {
+        "ip": host["ip"],
+        "mac": host["mac"],
+        "ports": ports,
+        "vendor": host["vendor"],
+        "model": host["model"],
+        "firmware": host["firmware"],
+        "serial_number": host["serial_number"],
+        "device_type": host["device_type"],
+        "component_name": host["component_name"],
+        "mlfb": host["mlfb"],
+        "keyswitch_mode": host["keyswitch_mode"],
+        "protection_level": host["protection_level"],
+        "protection_raw": host["protection_raw"],
+        "chassis_modules": host["chassis_modules"],
+        "controller_cpu": host["controller_cpu"],
+        "fingerprint_method": host["fingerprint_method"],
+        "evidence": host["evidence"],
+        "probes": host["probes"],
+        "passive_protocols": sorted(host["passive_protocols"]),
+        "packets_observed": host["packets_observed"],
+        "first_seen": _iso(host["_first_seen"]),
+        "last_seen": _iso(host["_last_seen"]),
+        "discovery": "passive",
+    }
+
+    return finished
+
+
+def _note(host, message):
+
+    if message and message not in host["evidence"]:
+        host["evidence"].append(message)
+
+
+def _iso(ts):
+
+    if not ts:
+        return None
+
+    return datetime.fromtimestamp(ts, tz=timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def _service_from_port_map(port_map, port):
+
+    entry = port_map.get(port)
+
+    return entry.get("protocol") if entry else None
+
+
+def _networks(scope):
+
+    networks = []
+
+    for item in scope or []:
+        try:
+            networks.append(ipaddress.ip_network(str(item), strict=False))
+        except ValueError:
+            continue
+
+    return networks
+
+
+def _in_scope(ip, networks):
+
+    if not networks:
+        return True
+
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+
+    return any(address in network for network in networks if network.version == address.version)

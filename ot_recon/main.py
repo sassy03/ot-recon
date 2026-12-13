@@ -20,6 +20,7 @@ from ot_recon.core.report_html import export_html
 from ot_recon.core.paths import OUTPUT_DIR, AUDIT_DIR, PROJECT_ROOT
 from ot_recon.core.config import load_config
 from ot_recon.core import history, runner, profiles, guardrails, coverage, plan, applicability
+from ot_recon.core import pcap, passive
 
 
 def banner():
@@ -136,6 +137,41 @@ def build_parser():
         help="Enable deep active OT protocol inspection (CIP Backplane Chassis enumeration, "
              "Siemens S7comm keyswitch & SZL security levels, Modbus TCP MEI device identification). "
              "Default: from config (false by default for standard/gentle operation)."
+    )
+
+    # --- passive ---
+    passive_p = subparsers.add_parser(
+        "passive",
+        help="Discover OT assets from a capture file (sends no packets)",
+    )
+    passive_p.add_argument(
+        "--pcap", type=str, required=True,
+        help="pcap or pcapng capture to analyse, e.g. one taken on a mirror/SPAN port."
+    )
+    passive_p.add_argument(
+        "--config", type=str, default=None,
+        help="Path to a site config.yaml overriding the bundled defaults."
+    )
+    passive_p.add_argument(
+        "--format", type=str, default=None,
+        choices=["table", "json", "csv", "html", "all"],
+        help="Export format. 'table' (default) prints to the console only."
+    )
+    passive_p.add_argument(
+        "--outfile", type=str, default=None,
+        help="Base output path for exports (extension is added per format)."
+    )
+    passive_p.add_argument(
+        "--report-name", type=str, default=None,
+        help="Name the report run; written into the output directory unless a path is given."
+    )
+    passive_p.add_argument(
+        "--no-history", action="store_true",
+        help="Do not save a history snapshot for this run."
+    )
+    passive_p.add_argument(
+        "--verbose", action="store_true",
+        help="Show detailed CVE correlation output."
     )
 
     # --- diff ---
@@ -467,42 +503,7 @@ def run_scan(args):
         generate_report(data)
         print_coverage_summary(data, scan_ctx)
 
-        report_ts = datetime.now().astimezone().strftime("%Y%m%d_%H%M%S")
-        report_name = getattr(args, "report_name", None)
-        if report_name:
-            r_path = Path(report_name)
-            base = r_path if r_path.parent != Path(".") else OUTPUT_DIR / r_path.name
-        elif outfile:
-            base = Path(outfile)
-        else:
-            base = OUTPUT_DIR / f"report_{report_ts}"
-
-        active_exts = []
-        if out_format in ("json", "all"):
-            active_exts.append(".json")
-        if out_format in ("csv", "all"):
-            active_exts.append(".csv")
-        if out_format in ("html", "all"):
-            active_exts.append(".html")
-
-        if active_exts:
-            base = _resolve_output_base(base, tuple(active_exts))
-
-        base.parent.mkdir(parents=True, exist_ok=True)
-
-        if out_format in ("json", "all"):
-            export_json(data, base.with_suffix(".json"), scan=scan_ctx)
-
-        if out_format in ("csv", "all"):
-            export_csv(data, base.with_suffix(".csv"))
-
-        if out_format in ("html", "all"):
-            diff, prev_ts = _diff_against_previous(data)
-            export_html(data, base.with_suffix(".html"), scan_ctx=scan_ctx,
-                        diff=diff, previous_timestamp=prev_ts)
-
-        if not args.no_history:
-            history.save_snapshot(data, meta=scan_ctx)
+        report_ts = _export(data, scan_ctx, out_format, args, outfile)
 
         runner.log_event(
             "scan_end", hosts_discovered=len(hosts), hosts_reported=len(data),
@@ -512,6 +513,137 @@ def run_scan(args):
             print(f"[+] Audit log: {audit_path}")
     finally:
         runner.reset()
+
+
+def _export(data, scan_ctx, out_format, args, outfile=None):
+    """Write JSON/CSV/HTML and the history snapshot, for any pipeline source."""
+
+    report_ts = datetime.now().astimezone().strftime("%Y%m%d_%H%M%S")
+    report_name = getattr(args, "report_name", None)
+
+    if report_name:
+        r_path = Path(report_name)
+        base = r_path if r_path.parent != Path(".") else OUTPUT_DIR / r_path.name
+    elif outfile:
+        base = Path(outfile)
+    else:
+        base = OUTPUT_DIR / f"report_{report_ts}"
+
+    active_exts = []
+    if out_format in ("json", "all"):
+        active_exts.append(".json")
+    if out_format in ("csv", "all"):
+        active_exts.append(".csv")
+    if out_format in ("html", "all"):
+        active_exts.append(".html")
+
+    if active_exts:
+        base = _resolve_output_base(base, tuple(active_exts))
+
+    base.parent.mkdir(parents=True, exist_ok=True)
+
+    if out_format in ("json", "all"):
+        export_json(data, base.with_suffix(".json"), scan=scan_ctx)
+
+    if out_format in ("csv", "all"):
+        export_csv(data, base.with_suffix(".csv"))
+
+    if out_format in ("html", "all"):
+        diff, prev_ts = _diff_against_previous(data)
+        export_html(data, base.with_suffix(".html"), scan_ctx=scan_ctx,
+                    diff=diff, previous_timestamp=prev_ts)
+
+    if not getattr(args, "no_history", False):
+        history.save_snapshot(data, meta=scan_ctx)
+
+    return report_ts
+
+
+def run_passive(args):
+    """Analyse a capture file. Sends nothing; the active scan is untouched."""
+
+    config = load_config(args.config)
+    cve_config = config.get("cve", {})
+    scope = config.get("scope", {}).get("allowed") or None
+
+    capture = Path(args.pcap)
+
+    if not capture.is_file():
+        print(f"[-] Capture file not found: {capture}")
+        raise SystemExit(2)
+
+    started = _local_iso()
+    print(f"[+] Passive discovery: {capture}")
+    print("[+] No packets are sent - this reads traffic that was already captured")
+
+    counted = 0
+
+    def _counting_packets():
+        nonlocal counted
+        for packet in packets:
+            counted += 1
+            yield packet
+
+    try:
+        packets = pcap.read_packets(capture)
+        data = passive.analyse(_counting_packets(), scope=scope)
+    except pcap.PcapError as e:
+        print(f"[-] {e}")
+        raise SystemExit(2)
+
+    if not data:
+        print(f"[-] {counted} packet(s) read, no hosts found.")
+        print("    Passive mode needs a copy of segment traffic (mirror/SPAN port "
+              "or a tap); a capture taken on the analysis host only shows itself.")
+        raise SystemExit(1)
+
+    print(f"[+] {counted} packet(s) analysed, {len(data)} host(s) observed")
+
+    data = enrich(data)
+    data = classify(data)
+    data = assess_risk(data, cve_config=cve_config, verbose=getattr(args, "verbose", False))
+    data = applicability.annotate(data)
+
+    summary = passive.capture_summary(counted, data)
+    tcp_ports = sorted({p["port"] for h in data for p in h["ports"] if p.get("transport") == "tcp"})
+    udp_ports = sorted({p["port"] for h in data for p in h["ports"] if p.get("transport") == "udp"})
+
+    scan_ctx = {
+        "tool_version": __version__,
+        "nmap_version": None,
+        "operator": runner.current_user(),
+        "target": str(capture),
+        "mode": "passive",
+        "started": started,
+        "finished": _local_iso(),
+        "deep_inspection": False,
+        "profile": {
+            "name": "passive",
+            "description": "Read-only analysis of captured traffic",
+            "settings": {},
+        },
+        "tcp_ports": tcp_ports,
+        "udp_ports": udp_ports,
+        "udp_scanned": True,
+        "cve_live": bool(cve_config.get("live_lookup")),
+        "exclude_self": False,
+        "excluded": [],
+        "scope": {"allowed": scope} if scope else None,
+        "hosts_discovered": len(data),
+        "commands_run": 0,
+        "audit_log": None,
+        "passive": summary,
+    }
+
+    coverage.annotate(data, scan_ctx)
+
+    generate_report(data)
+    print_coverage_summary(data, scan_ctx)
+
+    out_format = args.format or config["output"]["format"]
+    outfile = args.outfile or config["output"]["outfile"]
+
+    _export(data, scan_ctx, out_format, args, outfile)
 
 
 def run_report(args):
@@ -772,6 +904,8 @@ def main():
 
     if args.command == "scan":
         run_scan(args)
+    elif args.command == "passive":
+        run_passive(args)
     elif args.command == "diff":
         run_diff(args)
     elif args.command == "history":
