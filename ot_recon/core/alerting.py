@@ -1,0 +1,98 @@
+# ot_recon/core/alerting.py
+#
+# Drift alert delivery: hand the drift verdict to something that can act on it
+# (a ticketing webhook, Slack-compatible endpoint, ...).
+#
+# Delivery is deliberately best-effort: a dead webhook prints a loud failure
+# but never changes the exit code, because gating belongs to --fail-on /
+# --fail-on-drift. An alert that silently "succeeds" is worse than a loud one
+# that fails.
+
+import csv
+import io
+import json
+import urllib.error
+import urllib.request
+
+USER_AGENT = "ot-recon"
+
+
+def drift_payload(result, baseline_ts=None, host_count=None):
+    """The JSON body posted for a drift verdict."""
+
+    return {
+        "tool": USER_AGENT,
+        "kind": "drift",
+        "baseline": baseline_ts,
+        "hosts": host_count,
+        "worst": result.get("worst"),
+        "counts": result.get("counts", {}),
+        "events": result.get("events", []),
+    }
+
+
+def post_json(url, payload, timeout=5.0):
+    """POST payload as JSON; return (ok, detail). Never raises."""
+
+    url = str(url or "").strip()
+
+    if not url.lower().startswith(("http://", "https://")):
+        return False, "webhook URL must be http(s)"
+
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload, default=str).encode(),
+        headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
+        method="POST",
+    )
+
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            status = getattr(response, "status", None) or response.getcode()
+            if 200 <= status < 300:
+                return True, f"HTTP {status}"
+            return False, f"unexpected HTTP status {status}"
+    except urllib.error.HTTPError as e:
+        return False, f"HTTP {e.code} from webhook"
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        reason = getattr(e, "reason", None) or e
+        return False, str(reason)
+
+
+def deliver_drift(url, result, baseline_ts=None, host_count=None, timeout=5.0):
+    """Post a drift verdict, but only when there is something to say.
+
+    Returns (sent, detail); (False, reason) when there were no events, so the
+    caller can decide whether silence is worth mentioning.
+    """
+
+    events = result.get("events") or []
+
+    if not events:
+        return False, "no drift events"
+
+    return post_json(url, drift_payload(result, baseline_ts, host_count), timeout=timeout)
+
+
+def events_csv(events):
+    """Drift events as CSV text: one row per event, worst first."""
+
+    events = sorted(events or [], key=_severity_key)
+
+    buffer = io.StringIO()
+    writer = csv.DictWriter(
+        buffer, fieldnames=["severity", "kind", "ip", "summary"], extrasaction="ignore",
+    )
+    writer.writeheader()
+    writer.writerows(events)
+
+    return buffer.getvalue()
+
+
+def _severity_key(event):
+    order = ("critical", "high", "medium", "low", "info")
+
+    try:
+        return order.index(str(event.get("severity", "")).lower())
+    except ValueError:
+        return len(order)

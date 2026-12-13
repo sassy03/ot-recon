@@ -75,6 +75,15 @@ def make_gui_parser():
         help="Exit 3 when drift against --compare reaches this severity."
     )
     scan_p.add_argument(
+        "--webhook", type=str, default=None, metavar="URL",
+        help="POST the --compare drift verdict as JSON to this http(s) endpoint when "
+             "there is any drift."
+    )
+    scan_p.add_argument(
+        "--webhook-timeout", type=float, default=5.0, metavar="SECONDS",
+        help="Timeout for the webhook POST (default: 5s)."
+    )
+    scan_p.add_argument(
         "--cve-live", action="store_true", default=None,
         help="Supplement local CVE correlation with a live NVD lookup (needs internet "
              "and the cve-live extra). Set the NVD_API_KEY env var for higher rate limits."

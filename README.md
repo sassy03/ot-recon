@@ -80,6 +80,25 @@ change, identity change, new OT port, new KEV-listed finding (critical) rank abo
 a closed port or a resolved finding. `--fail-on-drift`/`--fail-on` exit **3** when
 the threshold is reached, so a scheduled run or CI job can gate on it.
 
+Push those deltas somewhere a human will see them instead of leaving them in a
+log file:
+
+```bash
+# Ticketing / chat / SOAR webhook: POSTs the verdict as JSON when there is any drift
+python -m ot_recon.main drift --baseline 20261120_090000 --fail-on high \
+  --webhook https://hooks.example.com/ot-drift
+
+# CSV event rows for a spreadsheet or a downstream importer
+python -m ot_recon.main drift --baseline 20261120_090000 --format csv > drift.csv
+```
+
+The webhook payload is `{tool, kind, baseline, hosts, worst, counts, events}` and
+is only sent when at least one event exists (`--webhook-timeout`, default 5s).
+Delivery is best-effort by design: a dead endpoint prints `[-] Drift webhook
+failed: ...` on stderr and leaves the exit code alone, because gating belongs to
+`--fail-on`. `--format json`/`--format csv` write only the payload to stdout (the
+human context lines move to stderr) so the output can be piped as is.
+
 ### Basic Commands
 
 ```bash

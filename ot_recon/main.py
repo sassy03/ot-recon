@@ -25,7 +25,7 @@ from ot_recon.core.paths import OUTPUT_DIR, AUDIT_DIR, PROJECT_ROOT
 from ot_recon.core.netutils import get_local_ips
 from ot_recon.core.config import load_config
 from ot_recon.core import history, runner, profiles, guardrails, coverage, plan, applicability
-from ot_recon.core import pcap, passive, drift, zones
+from ot_recon.core import pcap, passive, drift, zones, alerting
 
 
 def banner():
@@ -106,6 +106,15 @@ def build_parser():
         "--fail-on-drift", type=str, default="none",
         choices=["none", "low", "medium", "high", "critical"],
         help="Exit 3 when drift against --compare reaches this severity (for scheduled runs)."
+    )
+    scan_p.add_argument(
+        "--webhook", type=str, default=None, metavar="URL",
+        help="POST the --compare drift verdict as JSON to this http(s) endpoint when "
+             "there is any drift."
+    )
+    scan_p.add_argument(
+        "--webhook-timeout", type=float, default=5.0, metavar="SECONDS",
+        help="Timeout for the webhook POST (default: 5s)."
     )
     scan_p.add_argument(
         "--cve-live", action="store_true", default=None,
@@ -198,6 +207,15 @@ def build_parser():
         choices=["none", "low", "medium", "high", "critical"],
         help="Exit 3 when drift against --compare reaches this severity (for scheduled runs)."
     )
+    passive_p.add_argument(
+        "--webhook", type=str, default=None, metavar="URL",
+        help="POST the --compare drift verdict as JSON to this http(s) endpoint when "
+             "there is any drift."
+    )
+    passive_p.add_argument(
+        "--webhook-timeout", type=float, default=5.0, metavar="SECONDS",
+        help="Timeout for the webhook POST (default: 5s)."
+    )
 
     # --- drift ---
     drift_p = subparsers.add_parser(
@@ -213,13 +231,22 @@ def build_parser():
         help="Newer snapshot to compare to (default: most recent)"
     )
     drift_p.add_argument(
-        "--format", type=str, default="text", choices=["text", "json"],
-        help="Output as text lines (default) or as JSON events."
+        "--format", type=str, default="text", choices=["text", "json", "csv"],
+        help="Output as text lines (default), JSON, or CSV event rows."
     )
     drift_p.add_argument(
         "--fail-on", type=str, default="none",
         choices=["none", "low", "medium", "high", "critical"],
         help="Exit 3 when drift reaches this severity (for scheduled runs / CI gates)."
+    )
+    drift_p.add_argument(
+        "--webhook", type=str, default=None, metavar="URL",
+        help="POST the drift verdict as JSON to this http(s) endpoint when there is "
+             "any drift (ticketing, chat or SOAR automation)."
+    )
+    drift_p.add_argument(
+        "--webhook-timeout", type=float, default=5.0, metavar="SECONDS",
+        help="Timeout for the webhook POST (default: 5s)."
     )
 
     # --- diff ---
@@ -620,6 +647,31 @@ def _diff_against(path, data):
     return history.diff_snapshots(snapshot.get("hosts", []), data), snapshot.get("timestamp")
 
 
+def _deliver_drift_alert(result, args, baseline_ts=None, host_count=None):
+    """Post the drift verdict to --webhook, if one was given. Never changes exit codes."""
+
+    url = getattr(args, "webhook", None)
+    if not url:
+        return
+
+    sent, detail = alerting.deliver_drift(
+        url, result, baseline_ts=baseline_ts, host_count=host_count,
+        timeout=getattr(args, "webhook_timeout", 5),
+    )
+
+    # Keep stdout byte-clean for json/csv consumers; the confirmation is context.
+    stream = (
+        sys.stderr if getattr(args, "format", "text") in ("json", "csv") else sys.stdout
+    )
+
+    if sent:
+        print(f"[+] Drift webhook delivered ({detail})", file=stream)
+    elif detail == "no drift events":
+        print("[i] No drift events this run: webhook not sent.", file=stream)
+    else:
+        print(f"[-] Drift webhook failed: {detail}", file=sys.stderr)
+
+
 def _report_drift(baseline_path, data, args):
     """Print what changed against an explicit baseline, and honour --fail-on-drift."""
 
@@ -635,6 +687,8 @@ def _report_drift(baseline_path, data, args):
 
     for line in drift.format_lines(result):
         print(line)
+
+    _deliver_drift_alert(result, args, baseline_ts=baseline_ts, host_count=len(data))
 
     if drift.at_least(result, getattr(args, "fail_on_drift", "none")):
         raise SystemExit(3)
@@ -675,20 +729,32 @@ def run_drift(args):
     diff = history.diff_snapshots(old_hosts, new_hosts)
     result = drift.analyse(diff, new_hosts)
 
+    # Human context goes to stderr for machine-readable formats so a pipe or a
+    # CI annotation never has to strip it back out.
+    context_stream = sys.stderr if args.format in ("json", "csv") else sys.stdout
+
     print(
         f"[+] Baseline: {old_snapshot.get('timestamp', baseline_path.name)} "
-        f"({len(old_hosts)} host(s))"
+        f"({len(old_hosts)} host(s))",
+        file=context_stream,
     )
     print(
         f"[+] Latest:   {new_snapshot.get('timestamp', latest_path.name)} "
-        f"({len(new_hosts)} host(s))"
+        f"({len(new_hosts)} host(s))",
+        file=context_stream,
     )
 
     if args.format == "json":
         print(json.dumps(result, indent=2, default=str))
+    elif args.format == "csv":
+        print(alerting.events_csv(result["events"]), end="")
     else:
         for line in drift.format_lines(result):
             print(line)
+
+    _deliver_drift_alert(
+        result, args, baseline_ts=old_snapshot.get("timestamp"), host_count=len(new_hosts),
+    )
 
     if drift.at_least(result, args.fail_on):
         raise SystemExit(3)
@@ -1097,10 +1163,12 @@ def run_poc_command(args):
 
 
 def main():
-    banner()
-
     parser = build_parser()
     args = parser.parse_args()
+
+    # Machine-readable drift output stays byte-clean for pipes and CI.
+    if not (args.command == "drift" and args.format in ("json", "csv")):
+        banner()
 
     if args.command == "scan":
         run_scan(args)
