@@ -14,7 +14,7 @@
 import re
 import yaml
 
-from ot_recon.core.paths import CVE_DB_YAML
+from ot_recon.core.paths import CVE_DB_YAML, KEV_YAML
 from ot_recon.core import nvd_client, cve_cache
 
 
@@ -24,6 +24,25 @@ def _load_db():
             return yaml.safe_load(f) or {}
     except FileNotFoundError:
         return {}
+
+
+def _load_kev():
+    try:
+        with open(KEV_YAML, "r") as f:
+            data = yaml.safe_load(f) or {}
+            return data.get("kev") or {}
+    except FileNotFoundError:
+        return {}
+
+
+def _kev_match(cve_ids, kev_map=None):
+    """Return KEV metadata dict if any CVE id is in the offline CISA KEV catalog."""
+    kmap = _load_kev() if kev_map is None else kev_map
+    for cid in cve_ids:
+        entry = kmap.get(str(cid).strip())
+        if entry:
+            return entry
+    return None
 
 
 def _parse_version(v):
@@ -56,6 +75,68 @@ def _version_lt(current, threshold):
     t = t + (0,) * (length - len(t))
 
     return c < t
+
+
+def _version_cmp(a, b):
+    """Compare two version strings (-1, 0, +1) or None if not comparable."""
+    pa = _parse_version(a)
+    pb = _parse_version(b)
+    if pa is None or pb is None:
+        return None
+    length = max(len(pa), len(pb))
+    pa = pa + (0,) * (length - len(pa))
+    pb = pb + (0,) * (length - len(pb))
+    return -1 if pa < pb else (1 if pa > pb else 0)
+
+
+def _firmware_in_nvd_ranges(firmware, version_ranges):
+    """Evaluate `firmware` against NVD cpeMatch version bound dicts.
+
+    Returns:
+        True  - firmware is inside at least one affected range
+        False - version_ranges is non-empty, firmware is parsable, and
+                firmware falls outside every affected range (patched)
+        None  - firmware missing/unparsable or no version bounds provided
+    """
+    if not version_ranges or _parse_version(firmware) is None:
+        return None
+
+    comparable_range_seen = False
+    for r in version_ranges:
+        in_range = True
+        checked_any = False
+
+        if r.get("versionStartIncluding"):
+            c = _version_cmp(firmware, r["versionStartIncluding"])
+            if c is not None:
+                checked_any = True
+                if c < 0:
+                    in_range = False
+        if r.get("versionStartExcluding"):
+            c = _version_cmp(firmware, r["versionStartExcluding"])
+            if c is not None:
+                checked_any = True
+                if c <= 0:
+                    in_range = False
+        if r.get("versionEndIncluding"):
+            c = _version_cmp(firmware, r["versionEndIncluding"])
+            if c is not None:
+                checked_any = True
+                if c > 0:
+                    in_range = False
+        if r.get("versionEndExcluding"):
+            c = _version_cmp(firmware, r["versionEndExcluding"])
+            if c is not None:
+                checked_any = True
+                if c >= 0:
+                    in_range = False
+
+        if checked_any:
+            comparable_range_seen = True
+            if in_range:
+                return True
+
+    return False if comparable_range_seen else None
 
 
 def _vendor_key(vendor):
@@ -228,8 +309,9 @@ def _correlate_local(host):
             likelihood = "Low"
 
         related_ports = [requires_port] if requires_port else []
+        kev_entry = _kev_match(cve_ids)
 
-        findings.append({
+        finding = {
             "finding": f"{entry['title']}{note}",
             "severity": severity,
             "cve": ", ".join(cve_ids),
@@ -241,7 +323,11 @@ def _correlate_local(host):
             "related_ports": related_ports,
             "source": "local_db",
             "detection": detection,
-        })
+        }
+        if kev_entry:
+            finding["kev"] = True
+            finding["kev_note"] = kev_entry.get("note") or "CISA KEV"
+        findings.append(finding)
 
     _set_status(host, "local", state="evaluated", rules=len(db[vendor_key]),
                 matched=len(findings))
@@ -259,6 +345,30 @@ def _collect_known_cve_ids(findings):
 
 
 _PRIORITY_MAP = {"Critical": "P1", "High": "P2", "Medium": "P3", "Low": "P4", "Info": "P5"}
+
+
+def _normalize_nvd_query_model(model):
+    """Normalize verbose hardware model strings for NVD keywordSearch while
+    leaving concise family names (e.g. 'S7-1500') intact."""
+    m = str(model or "").strip()
+    m_lower = m.lower()
+    if "6es7 5" in m_lower or "6es75" in m_lower or "6es7-5" in m_lower:
+        return f"S7-1500 {m}"
+    if "6es7 2" in m_lower or "6es72" in m_lower or "6es7-2" in m_lower:
+        return f"S7-1200 {m}"
+    if "6es7 3" in m_lower or "6es73" in m_lower or "6es7-3" in m_lower:
+        return f"S7-300 {m}"
+    if "6es7 4" in m_lower or "6es74" in m_lower or "6es7-4" in m_lower:
+        return f"S7-400 {m}"
+
+    # Strip noisy CIP / hardware suffixes that cause NVD keywordSearch AND-misses
+    cleaned = re.sub(
+        r"\b(Safety Controller|Programmable Logic Controller|Communications Adapter)\b",
+        "", m, flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"/[A-Z0-9]+\b", "", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned or m
 
 
 def _correlate_live(host, cve_config, known_cve_ids, verbose=False):
@@ -285,15 +395,7 @@ def _correlate_live(host, cve_config, known_cve_ids, verbose=False):
         _set_status(host, "live", state="skipped", reason="vendor/model not identified")
         return []  # nothing specific enough to search NVD for
 
-    # Translate raw Siemens catalog numbers to indexed family keywords
-    query_model = model
-    m_lower = model.lower()
-    if "6es7 5" in m_lower or "6es75" in m_lower or "6es7-5" in m_lower:
-        query_model = f"S7-1500 {model}"
-    elif "6es7 2" in m_lower or "6es72" in m_lower or "6es7-2" in m_lower:
-        query_model = f"S7-1200 {model}"
-    elif "6es7 3" in m_lower or "6es73" in m_lower or "6es7-3" in m_lower:
-        query_model = f"S7-300 {model}"
+    query_model = _normalize_nvd_query_model(model)
 
     ttl_days = cve_config.get("cache_ttl_days", cve_cache.DEFAULT_TTL_DAYS)
     cached = cve_cache.get_cached(vendor, query_model, ttl_days=ttl_days)
@@ -317,34 +419,102 @@ def _correlate_live(host, cve_config, known_cve_ids, verbose=False):
             return []
 
     findings = []
+    firmware = host.get("firmware")
 
     for r in raw_results:
         if r["id"] in known_cve_ids:
             continue  # already covered by a curated local_db entry
 
-        severity = r.get("severity") or "Medium"
+        fw_match = _firmware_in_nvd_ranges(firmware, r.get("version_ranges"))
+        if fw_match is False:
+            continue  # firmware is outside all affected NVD cpeMatch ranges (patched)
 
-        findings.append({
-            "finding": f"{r['title']} (NVD live match, not firmware-verified)",
+        severity = r.get("severity") or "Medium"
+        if fw_match is True:
+            detection = "version_matched"
+            likelihood = "High"
+            suffix = f" (NVD live match, firmware {firmware} in affected range)"
+            recommendation = (
+                f"Upgrade firmware per {r['id']} advisory and verify compensating controls."
+            )
+        else:
+            detection = "external_unverified"
+            likelihood = "Medium"
+            suffix = " (NVD live match, not firmware-verified)"
+            recommendation = (
+                f"Review NVD entry for {r['id']} and the linked advisory; "
+                f"verify applicability against the installed firmware version."
+            )
+
+        kev_entry = _kev_match([r["id"]])
+        finding = {
+            "finding": f"{r['title']}{suffix}",
             "severity": severity,
             "cve": r["id"],
             "advisory": r.get("advisory"),
             "impact": severity,
-            # Live matches are keyword+CPE cross-validated but never
-            # firmware-range-gated the way local_db entries can be, so
-            # likelihood stays conservative rather than mirroring severity.
-            "likelihood": "Medium",
-            "recommendation": (
-                f"Review NVD entry for {r['id']} and the linked advisory; "
-                f"verify applicability against the installed firmware version."
-            ),
+            "likelihood": likelihood,
+            "recommendation": recommendation,
             "remediation_priority": _PRIORITY_MAP.get(severity, "P4"),
             "related_ports": [],
             "source": "nvd_live",
-            "detection": "external_unverified",
-        })
+            "detection": detection,
+        }
+        if kev_entry:
+            finding["kev"] = True
+            finding["kev_note"] = kev_entry.get("note") or "CISA KEV"
+        findings.append(finding)
 
     return findings
+
+
+def _correlate_chassis_modules(host, cve_config, known_cve_ids, verbose=False):
+    """Correlate backplane/chassis modules (e.g., CIP Slot 1..16 cards)
+    against the local CVE DB and optional live NVD lookup."""
+    modules = host.get("chassis_modules") or []
+    if not modules:
+        return []
+
+    vendor = host.get("vendor")
+    host_model = (host.get("model") or "").strip().lower()
+    ot_ports = host.get("ot_ports") or []
+    live_enabled = bool(cve_config and cve_config.get("live_lookup"))
+    module_findings = []
+    seen_cves = set(known_cve_ids)
+
+    for m in modules:
+        mod_model = (m.get("model") or "").strip()
+        if not mod_model or mod_model.lower() in ("-", "unknown", "n/a"):
+            continue
+        # Skip if this slot is just repeating the primary host model already correlated
+        if mod_model.lower() == host_model:
+            continue
+
+        slot = m.get("slot", 0)
+        mod_host = {
+            "vendor": m.get("vendor") or vendor,
+            "model": mod_model,
+            "firmware": m.get("firmware"),
+            "evidence": [f"Device Type: {m.get('device_type')}" if m.get("device_type") else ""],
+            "ot_ports": ot_ports,
+        }
+        mod_local = _correlate_local(mod_host)
+        mod_live = []
+        if live_enabled:
+            mod_known = seen_cves | _collect_known_cve_ids(mod_local)
+            mod_live = _correlate_live(mod_host, cve_config, mod_known, verbose=verbose)
+
+        for f in mod_local + mod_live:
+            f_cves = _collect_known_cve_ids([f])
+            if f_cves and f_cves.issubset(seen_cves):
+                continue
+            seen_cves.update(f_cves)
+            f["finding"] = f"[Slot {slot} - {mod_model}] {f['finding']}"
+            f["slot"] = slot
+            f["module"] = mod_model
+            module_findings.append(f)
+
+    return module_findings
 
 
 def correlate(host, cve_config=None, verbose=False):
@@ -361,9 +531,14 @@ def correlate(host, cve_config=None, verbose=False):
 
     if not cve_config or not cve_config.get("live_lookup"):
         _set_status(host, "live", state="disabled")
-        return local_findings
+        live_findings = []
+    else:
+        known_ids = _collect_known_cve_ids(local_findings)
+        live_findings = _correlate_live(host, cve_config, known_ids, verbose=verbose)
 
-    known_ids = _collect_known_cve_ids(local_findings)
-    live_findings = _correlate_live(host, cve_config, known_ids, verbose=verbose)
+    all_top = local_findings + live_findings
+    chassis_findings = _correlate_chassis_modules(
+        host, cve_config, _collect_known_cve_ids(all_top), verbose=verbose
+    )
 
-    return local_findings + live_findings
+    return all_top + chassis_findings

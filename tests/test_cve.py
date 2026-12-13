@@ -437,3 +437,64 @@ def test_siemens_mlfb_order_code_matches_model_family(isolated_db):
     findings = cve_module.correlate(host)
     assert len(findings) == 1
     assert findings[0]["cve"] == "TEST-CVE-1"
+
+
+def test_live_lookup_filters_patched_firmware_via_version_ranges(isolated_db):
+    host = {"vendor": "Siemens", "model": "S7-1500", "firmware": "3.0.0", "evidence": [], "ot_ports": []}
+    live = [{
+        "id": "CVE-LIVE-FW-1", "title": "Old FW bug", "severity": "High",
+        "cvss_score": 7.5, "advisory": None, "cpe_criteria": [],
+        "version_ranges": [{"versionEndExcluding": "2.9.0"}],
+    }]
+    with patch.object(cve_module.cve_cache, "get_cached", return_value=live):
+        findings = cve_module.correlate(host, cve_config={"live_lookup": True})
+    assert not any(f["cve"] == "CVE-LIVE-FW-1" for f in findings)
+
+
+def test_live_lookup_upgrades_in_range_firmware_to_version_matched(isolated_db):
+    host = {"vendor": "Siemens", "model": "S7-1500", "firmware": "2.5.0", "evidence": [], "ot_ports": []}
+    live = [{
+        "id": "CVE-LIVE-FW-2", "title": "In-range FW bug", "severity": "High",
+        "cvss_score": 7.5, "advisory": None, "cpe_criteria": [],
+        "version_ranges": [{"versionStartIncluding": "2.0.0", "versionEndExcluding": "2.9.0"}],
+    }]
+    with patch.object(cve_module.cve_cache, "get_cached", return_value=live):
+        findings = cve_module.correlate(host, cve_config={"live_lookup": True})
+    hit = next(f for f in findings if f["cve"] == "CVE-LIVE-FW-2")
+    assert hit["detection"] == "version_matched"
+    assert hit["likelihood"] == "High"
+
+
+def test_chassis_modules_are_correlated_for_cves(isolated_db, tmp_path):
+    db = {
+        "rockwell": [{
+            "id": "CVE-2023-3595",
+            "title": "1756-EN2T CIP RCE",
+            "match": {"model_contains": ["1756-EN2T"], "firmware_lt": "5.008"},
+            "severity": "Critical",
+            "advisory": "https://example.com/en2t",
+        }]
+    }
+    db_path = tmp_path / "rack_db.yaml"
+    db_path.write_text(yaml.safe_dump(db))
+    host = {
+        "vendor": "Rockwell Automation/Allen-Bradley",
+        "model": "1756-L83E",
+        "firmware": "33.011",
+        "evidence": [],
+        "ot_ports": [],
+        "chassis_modules": [
+            {"slot": 0, "model": "1756-L83E", "device_type": "Programmable Logic Controller", "firmware": "33.011"},
+            {"slot": 2, "model": "1756-EN2T", "device_type": "Communications Adapter", "firmware": "5.001"},
+        ],
+    }
+    with patch.object(cve_module, "CVE_DB_YAML", db_path):
+        findings = cve_module.correlate(host)
+    assert len(findings) == 1
+    assert "[Slot 2 - 1756-EN2T]" in findings[0]["finding"]
+    assert findings[0]["kev"] is True
+
+
+def test_normalize_nvd_query_model_strips_noisy_suffixes():
+    assert cve_module._normalize_nvd_query_model("1756-L83ES/B GuardLogix 5580 Safety Controller") == "1756-L83ES GuardLogix 5580"
+    assert cve_module._normalize_nvd_query_model("6ES7 412-5HK06-0AB0").startswith("S7-400 ")

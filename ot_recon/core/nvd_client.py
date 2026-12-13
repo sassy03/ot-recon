@@ -107,8 +107,39 @@ def _vendor_matches_cpe(vendor_token, cpe_string):
         return "siemens" in c
     if "b&r" in v or "br automation" in v:
         return "br-automation" in c or "b&r" in c or "buchegger" in c
+    if "schneider" in v:
+        return "schneider" in c
+    if "wago" in v:
+        return "wago" in c
+    if "omron" in v:
+        return "omron" in c
+    if "phoenix" in v:
+        return "phoenixcontact" in c or "phoenix_contact" in c
     tokens = [t for t in re.split(r"[\s/_-]+", v) if len(t) >= 4 and t not in ("automation", "corporation", "inc", "ltd")]
     return any(tok in c for tok in tokens) if tokens else False
+
+
+_VERSION_BOUND_KEYS = (
+    "versionStartIncluding",
+    "versionStartExcluding",
+    "versionEndIncluding",
+    "versionEndExcluding",
+)
+
+
+def _matching_cpe_ranges(criteria_list, vendor_token, model_tokens):
+    """Return version-bound dicts from CPE entries matching vendor + model."""
+    ranges = []
+    for criteria, match in criteria_list:
+        c = criteria.lower()
+        if not _vendor_matches_cpe(vendor_token, c):
+            continue
+        if model_tokens and not any(tok.lower() in c for tok in model_tokens if len(tok) >= 3):
+            continue
+        bounds = {k: match[k] for k in _VERSION_BOUND_KEYS if match.get(k)}
+        if bounds:
+            ranges.append(bounds)
+    return ranges
 
 
 def _vendor_model_match_cpe(criteria_list, vendor_token, model_tokens):
@@ -204,6 +235,7 @@ def query_nvd(vendor, model, api_key=None, timeout=30, max_results=20):
             if not any(tok.lower() in description_text.lower() for tok in model_tokens):
                 continue
 
+        version_ranges = _matching_cpe_ranges(criteria_list, vendor, model_tokens)
         severity, cvss_score = _severity_from_cvss(cve_obj)
 
         references = cve_obj.get("references", [])
@@ -216,6 +248,7 @@ def query_nvd(vendor, model, api_key=None, timeout=30, max_results=20):
             "cvss_score": cvss_score,
             "advisory": advisory,
             "cpe_criteria": [c for c, _ in criteria_list],
+            "version_ranges": version_ranges,
         })
 
     return results

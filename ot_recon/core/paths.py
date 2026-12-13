@@ -10,6 +10,7 @@ SCAN_XML = OUTPUT_DIR / "scan.xml"
 UDP_SCAN_XML = OUTPUT_DIR / "scan_udp.xml"
 PORTS_YAML = DATA_DIR / "ports.yaml"
 CVE_DB_YAML = DATA_DIR / "cve_db.yaml"
+KEV_YAML = DATA_DIR / "kev.yaml"
 HISTORY_DIR = OUTPUT_DIR / "history"
 
 # Where user-authored, lab-gated CVE PoC modules live. Created by

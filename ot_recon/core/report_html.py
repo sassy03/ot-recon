@@ -120,6 +120,28 @@ def _purdue_level(device_type):
     return "Unclassified / IT Host", "purdue-na"
 
 
+def _has_open_unauthenticated_service(h):
+    """True if the host exposes cleartext/unauthenticated OT or management services."""
+    unauth_protos = {"Modbus", "S7", "EtherNet/IP", "HTTP", "Telnet", "FTP", "VNC"}
+    for p in h.get("ot_ports", []) or []:
+        if p.get("state", "open") == "open" and p.get("protocol") in unauth_protos:
+            return True
+    for s in h.get("services", []) or []:
+        if s.get("state", "open") == "open" and (
+            s.get("authentication") == "none" or s.get("protocol") in unauth_protos
+        ):
+            return True
+    return False
+
+
+def _has_protection_level_1(h):
+    prot = h.get("protection_level")
+    if prot is None:
+        return False
+    p_str = str(prot).strip()
+    return "LEVEL 1" in p_str.upper() or "NO PROTECTION" in p_str.upper() or p_str == "1"
+
+
 def _compute_iec62443_matrix(data):
     """Map detected assets and exposures against IEC 62443 Foundational Requirements."""
     reqs = [
@@ -127,33 +149,38 @@ def _compute_iec62443_matrix(data):
             "id": "FR 1",
             "name": "Identification & Authentication Control (IAC)",
             "standard": "IEC 62443-3-3 SR 1.1 / 1.2",
-            "condition": lambda h: any(p.get("protocol") in ("Modbus", "S7", "EtherNet/IP", "HTTP", "Telnet", "FTP")
-                                       for p in h.get("ot_ports", []) if p.get("state", "open") == "open"),
-            "risk": "Industrial control protocols operate in cleartext without cryptographic identification or mutual authentication, allowing unauthorized control commands.",
+            "condition": _has_open_unauthenticated_service,
+            "risk": "Industrial control or management protocols operate without cryptographic identification or mutual authentication, allowing unauthenticated commands.",
             "recommendation": "Deploy OT-aware micro-segmentation conduits, industrial firewall rules, and migrate to secure protocol profiles (CIP Security, S7comm TLS, Modbus Security) where supported."
         },
         {
             "id": "FR 2",
             "name": "Use Control & Mode Authorization (UC)",
             "standard": "IEC 62443-3-3 SR 2.1 / 2.3",
-            "condition": lambda h: False,
-            "risk": "These checks do not establish who is authorized to operate the controller.",
-            "recommendation": "Verify access rights with plant engineering. Do not infer authorization from CPU state or selector position."
+            "condition": _has_protection_level_1,
+            "risk": "Controller Protection Level 1 (No Protection / Open) was directly observed, allowing unauthenticated read/write access to memory blocks without a password; user-level authorization policies are not assessed.",
+            "recommendation": "Configure PLC protection level 2 or 3 with strong passwords and verify operator authorization policies with plant engineering."
         },
         {
             "id": "FR 3",
             "name": "System Integrity & Vulnerability Management (SI)",
             "standard": "IEC 62443-4-2 EDR 3.1 / 3.2",
-            "condition": lambda h: any(f.get("severity") in ("Critical", "High") for f in h.get("risks", [])),
-            "risk": "Discovered field devices run vulnerable firmware versions with publicly cataloged CVEs, exposing systems to denial of service, memory corruption, or logic manipulation.",
+            "condition": lambda h: any(
+                f.get("cve") and f.get("severity") in ("Critical", "High")
+                for f in h.get("risks", [])
+            ),
+            "risk": "Discovered field devices match Critical/High cataloged CVEs, exposing systems to denial of service, memory corruption, or logic manipulation.",
             "recommendation": "Establish a validated firmware patch schedule for upcoming plant maintenance turnarounds; enforce virtual patching via deep packet inspection rules."
         },
         {
             "id": "FR 4",
             "name": "Data Confidentiality & Cleartext Control (DC)",
             "standard": "IEC 62443-3-3 SR 4.1",
-            "condition": lambda h: any(p.get("protocol") in ("HTTP", "Telnet", "FTP") or p.get("port") in (80, 23, 21)
-                                       for p in h.get("ot_ports", []) if p.get("state", "open") == "open"),
+            "condition": lambda h: any(
+                p.get("protocol") in ("HTTP", "Telnet", "FTP") or p.get("port") in (80, 23, 21)
+                for p in (h.get("ot_ports", []) + h.get("services", []))
+                if p.get("state", "open") == "open"
+            ),
             "risk": "Unencrypted administrative protocols transmit sensitive industrial setpoints, engineering telemetry, and credentials in plaintext across the LAN.",
             "recommendation": "Disable plaintext HTTP/Telnet/FTP management services on controllers; enforce encrypted HTTPS/SSH management sessions with strict cipher suites."
         },
@@ -161,9 +188,12 @@ def _compute_iec62443_matrix(data):
             "id": "FR 5",
             "name": "Restricted Data Flow & Conduit Separation (RDF)",
             "standard": "IEC 62443-3-2 Zone & Conduit Architecture",
-            "condition": lambda h: len(set(p.get("category") for p in h.get("services", []) if p.get("category"))) > 1
-                                   or any(p.get("port") in (80, 443, 22, 161) for p in h.get("ot_ports", []) if p.get("state", "open") == "open")
-                                   and any(p.get("protocol") in ("S7", "EtherNet/IP", "Modbus") for p in h.get("ot_ports", []) if p.get("state", "open") == "open"),
+            "condition": lambda h: (
+                len({s.get("category") for s in h.get("services", []) if s.get("category")}) > 1
+            ) or (
+                any(p.get("port") in (80, 443, 22, 161) for p in h.get("ot_ports", []) if p.get("state", "open") == "open")
+                and any(p.get("protocol") in ("S7", "EtherNet/IP", "Modbus") for p in h.get("ot_ports", []) if p.get("state", "open") == "open")
+            ),
             "risk": "Controllers expose dual IT and OT services on the same interface, bridging Level 1 control loops directly with supervisory or plant enterprise networks.",
             "recommendation": "Enforce ISA-95 zone boundaries; isolate real-time industrial control I/O from general management traffic using dedicated conduits and VLANs."
         },
@@ -173,13 +203,19 @@ def _compute_iec62443_matrix(data):
     for r in reqs:
         affected = [h["ip"] for h in data if r["condition"](h)]
         if r["id"] == "FR 2":
-            status = "Not assessed"
-            status_css = "muted"
+            if affected:
+                status = "Exposed"
+                status_css = "iec-status-exposed"
+            else:
+                status = "Not assessed"
+                status_css = "muted"
+                r["risk"] = "These checks do not establish who is authorized to operate the controller."
+                r["recommendation"] = "Verify access rights with plant engineering. Do not infer authorization from CPU state or selector position."
         elif not data:
             status = "Compliant"
             status_css = "iec-status-compliant"
         elif affected:
-            status = "Non-Compliant" if r["id"] in ("FR 1", "FR 2", "FR 3") else "Exposed"
+            status = "Non-Compliant" if r["id"] in ("FR 1", "FR 3") else "Exposed"
             status_css = "iec-status-noncompliant" if status == "Non-Compliant" else "iec-status-exposed"
         else:
             status = "Compliant"
@@ -548,12 +584,27 @@ def _section_inventory(data):
     return "".join(out)
 
 
+def _estimate_sl_achieved(matrix):
+    """Estimate observed network-layer IEC 62443 Security Level (SL-A)."""
+    non_compliant = sum(1 for row in matrix if row["status"] == "Non-Compliant")
+    exposed = sum(1 for row in matrix if row["status"] == "Exposed")
+    if non_compliant > 0:
+        return "SL-A 0 (Critical / Unauthenticated OT Gaps)", "sev-critical"
+    if exposed > 0:
+        return "SL-A 1 (Partial Baseline — Exposed Management / Conduits)", "sev-medium"
+    return "SL-A 2+ (Observed Network Baseline Met)", "cov-full"
+
+
 def _section_iec62443(data):
     matrix = _compute_iec62443_matrix(data)
+    sl_label, sl_css = _estimate_sl_achieved(matrix)
     out = [
         '<h2 id="section-iec62443">IEC 62443 Security Posture &amp; Compliance</h2>',
         '<p class="muted">Alignment of discovered asset exposures and control architectures against '
         '<b>IEC 62443-3-3</b> (System Security Requirements) and <b>IEC 62443-4-2</b> (Technical Security Requirements for IACS Components).</p>',
+        f'<div class="security-posture"><b>Estimated Achieved Security Level (Network-Observed):</b> '
+        f'{_badge(sl_label, sl_css)} '
+        f'<span class="small muted">&mdash; Physical, personnel, and organizational controls require manual audit.</span></div>',
         '<table class="data">',
         '<tr><th>Requirement</th><th>Standard Ref</th><th>Compliance Status</th><th>Affected Assets</th><th>Primary Risk &amp; Recommended Engineering Controls</th></tr>'
     ]
@@ -650,9 +701,10 @@ def _section_coverage(data, ctx):
 
 def _render_finding(f):
     sev = f.get("severity", "Info")
+    kev_badge = ' ' + _badge("CISA KEV", "sev-critical") if f.get("kev") else ""
     out = [f'<div class="finding {SEV_CLASS.get(sev, "sev-info")}-b">'
            f'{_sev_badge(sev)} {_badge(f.get("remediation_priority") or "-", "det")} '
-           f'{_badge(f.get("detection") or "-", "det")} <b>{_e(f.get("finding"))}</b>']
+           f'{_badge(f.get("detection") or "-", "det")}{kev_badge} <b>{_e(f.get("finding"))}</b>']
     if f.get("impact") or f.get("likelihood"):
         out.append(f'<div class="small muted">Impact: {_e(f.get("impact") or "-")} &middot; '
                    f'Likelihood: {_e(f.get("likelihood") or "-")}'
@@ -860,6 +912,31 @@ def _render_host(h):
     else:
         out.append('<p class="muted">No findings were raised for this host'
                    + (" - but see its coverage gaps below." if cov.get("gaps") else ".") + "</p>")
+
+    app_items = h.get("applicability") or []
+    if app_items:
+        verdict_css = {
+            "confirmed": "sev-critical",
+            "likely": "sev-high",
+            "possible": "sev-medium",
+            "unknown": "det",
+            "not_applicable": "cov-full",
+        }
+        out.append("<h3>CVE Applicability Preconditions</h3>")
+        out.append('<table class="data"><tr><th>CVE</th><th>Verdict</th><th>Confidence</th><th>Preconditions (vendor / model / port / evidence / firmware)</th></tr>')
+        for item in app_items:
+            v = item.get("status", "unknown")
+            pcs = " &middot; ".join(
+                f'{_e(pc.get("name"))}: <b>{_e(pc.get("result"))}</b>'
+                for pc in (item.get("preconditions") or [])
+            )
+            out.append(
+                f'<tr><td>{_cve_links(item.get("cve"))}</td>'
+                f'<td>{_badge(v, verdict_css.get(v, "det"))}</td>'
+                f'<td>{_e(item.get("confidence") or "-")}</td>'
+                f'<td class="small">{pcs or "-"}</td></tr>'
+            )
+        out.append("</table>")
 
     if cov.get("gaps"):
         out.append("<h3>Coverage gaps</h3><ul>" + "".join(f'<li class="gap">{_e(g)}</li>' for g in cov["gaps"]) + "</ul>")
