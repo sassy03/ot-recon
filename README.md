@@ -127,6 +127,43 @@ traffic, plus ARP for MAC addresses. Confidence is deliberately capped at
 medium: a capture proves a device talks, not that every service it exposes was
 seen.
 
+### Zones & Conduits (IEC 62443-3-2)
+
+Describe the segmentation the site is *supposed* to have, and `ot-recon` checks
+the traffic it observed against it. This is opt-in: with no `zones:` block
+nothing changes.
+
+```yaml
+# data/config.yaml (or a site file passed with --config)
+zones:
+  enterprise: ["10.10.0.0/16"]
+  dmz:        ["192.168.50.0/24"]
+  process:    ["192.168.10.0/24"]
+  safety:     ["192.168.20.0/28"]   # most specific network wins when zones overlap
+
+conduits:                             # directed and port-limited
+  - {from: enterprise, to: dmz, ports: [443, 22]}
+  - {from: dmz, to: process, ports: [102, 502, 44818]}
+```
+
+With a policy in place every host gets a `zone` (console column, CSV and JSON
+field, HTML table), and every cross-zone flow is checked:
+
+```bash
+# Capture-based verification: real device-to-device conversations
+python -m ot_recon.main passive --pcap plant.pcap --config site.yaml --format html
+
+# Active scans verify the paths the scanner itself crossed; same policy, same findings
+python -m ot_recon.main scan 192.168.10.0/24 --config site.yaml
+```
+
+A flow whose zone pair is declared but whose port is not is **High**; traffic
+between two zones with no conduit at all is **Critical**. An active scan can
+only prove what the scanning host reached, so it reports the segmentation model
+as unverified rather than passing it when no cross-zone path was observed - the
+capture path is what verifies conduits against real device traffic. Hosts
+outside every configured network are listed as unzoned.
+
 ---
 
 ## Demonstration Report

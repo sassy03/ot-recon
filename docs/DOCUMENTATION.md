@@ -252,6 +252,29 @@ OT-Recon evaluates scan telemetry against the international standard for industr
 - **Primary Risk**: Lack of conduit segmentation allows lateral movement from enterprise malware directly into process loops.
 - **Recommended Control**: Isolate control loops into dedicated VLANs; terminate supervisory connections on an intermediate Industrial DMZ.
 
+#### Zone & Conduit Verification (observed traffic, opt-in)
+
+The FR 5 line above is inferred from service exposure. Once the site's own
+segmentation model is declared in the config, OT-Recon additionally checks the
+traffic it actually observed against it:
+
+```yaml
+zones:
+  process: ["192.168.10.0/24"]
+  safety:  ["192.168.20.0/28"]
+conduits:
+  - {from: dmz, to: process, ports: [102, 502]}
+```
+
+- Every host is tagged with its zone (the zone networks are matched most-specific
+  first); hosts in no configured network are reported as unzoned.
+- Every cross-zone flow is graded: **High** when the zone pair is declared but
+  the port is not, **Critical** when no conduit exists between those zones at all.
+- Capture-based runs (`passive --pcap`) judge real device-to-device conversations.
+  An active scan only proves the paths the scanning host crossed, so it never
+  claims the conduit model passed - when no cross-zone path is observed it says
+  the model is unverified and points at the capture path.
+
 ---
 
 ## 7. Quantitative Risk Engine & CVE Correlation

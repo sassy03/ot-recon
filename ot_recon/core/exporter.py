@@ -84,7 +84,7 @@ def export_csv(data, path):
     sorted_hosts = _sort_hosts_by_risk(data)
 
     fieldnames = [
-        "ip", "type", "vendor", "model", "firmware",
+        "ip", "zone", "type", "vendor", "model", "firmware",
         "confidence", "confidence_score", "detection_method", "evidence_based",
         "protocols", "risk_severity", "risk_score", "summary",
         "finding_severity", "finding", "remediation_priority",
@@ -105,6 +105,7 @@ def export_csv(data, path):
 
             base_row = {
                 "ip": host.get("ip", ""),
+                "zone": host.get("zone") or "",
                 "type": host.get("type", ""),
                 "vendor": host.get("vendor") or "",
                 "model": host.get("model") or "",

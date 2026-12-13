@@ -31,7 +31,11 @@ def generate_report(data):
         box=box.ROUNDED,
     )
 
+    show_zone = any(host.get("zone") for host in sorted_data)
+
     table.add_column("IP")
+    if show_zone:
+        table.add_column("Zone")
     table.add_column("Type")
     table.add_column("Vendor")
     table.add_column("Model")
@@ -84,8 +88,12 @@ def generate_report(data):
         # Vendor/model/firmware come straight from the device - escape them
         # so a banner like "Acme [/x]" can't be parsed as Rich markup (that
         # used to raise MarkupError and kill the report after a full scan).
-        table.add_row(
+        row = [
             _e(str(host["ip"])),
+        ]
+        if show_zone:
+            row.append(_e(str(host.get("zone") or "-")))
+        row.extend([
             _e(str(host.get("type", "-"))),
             _e(str(host.get("vendor", "-") or "-")),
             _e(str(host.get("model", "-") or "-")),
@@ -94,7 +102,8 @@ def generate_report(data):
             _e(protocols),
             risk_display,
             findings_summary,
-        )
+        ])
+        table.add_row(*row)
 
     console.print(table)
 
@@ -268,3 +277,28 @@ def print_coverage_summary(data, scan_ctx):
         console.print(f"  [yellow]![/yellow] {_e(g)}")
 
     console.print("[dim]Generate the full report with: --format html[/dim]")
+
+
+def print_segmentation_summary(data, scan_ctx):
+    """Console summary of the zone/conduit checks, when a policy is configured."""
+
+    seg = (scan_ctx or {}).get("segmentation")
+    if not seg:
+        return
+
+    console.print("\n[bold]IEC 62443 Segmentation[/bold]")
+    zone_counts = ", ".join(
+        f"{name}: {count}" for name, count in seg.get("zones", {}).items()
+    ) or "-"
+    console.print(f"Zones: {zone_counts}; unzoned hosts: {seg.get('unzoned', 0)}")
+
+    violations = seg.get("violations", 0)
+    violation_style = "red" if violations else "green"
+    console.print(
+        f"Conduits declared: {seg.get('conduits_declared', 0)}; "
+        f"cross-zone flows checked: {seg.get('flows_checked', 0)}; "
+        f"violations: [{violation_style}]{violations}[/{violation_style}]"
+    )
+
+    for note in (scan_ctx or {}).get("segmentation_notes", []):
+        console.print(f"  [yellow]![/yellow] {_e(note)}")

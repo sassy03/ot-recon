@@ -406,6 +406,7 @@ def _render_nav_bar():
         '<a href="#section-methodology">Scope &amp; Methodology</a>'
         '<a href="#section-inventory">Asset Inventory</a>'
         '<a href="#section-iec62443">IEC 62443 Matrix</a>'
+        '<a href="#section-segmentation">Zones &amp; Conduits</a>'
         '<a href="#section-remediation">Remediation Plan</a>'
         '<a href="#section-coverage">Coverage &amp; Limitations</a>'
         '<a href="#section-hosts">Detailed Host Assessments</a>'
@@ -625,6 +626,31 @@ def _section_iec62443(data):
             f'</tr>'
         )
     out.append('</table>')
+    return "".join(out)
+
+
+def _section_segmentation(ctx):
+    seg = ctx.get("segmentation")
+    if not seg:
+        return ""
+
+    out = [
+        '<h2 id="section-segmentation">Zones &amp; Conduits (IEC 62443-3-2)</h2>',
+        '<p class="muted">The site\'s declared zone model, checked against the traffic this run actually '
+        'observed. Configure it under <code>zones:</code> / <code>conduits:</code> in the config.</p>',
+        '<table class="data">'
+        f'<tr><th>Zones</th><th>Unzoned hosts</th><th>Declared conduits</th><th>Cross-zone flows checked</th><th>Violations</th></tr>'
+        f'<tr><td>{_e(", ".join(f"{n} ({c})" for n, c in seg.get("zones", {}).items()) or "-")}</td>'
+        f'<td>{seg.get("unzoned", 0)}</td>'
+        f'<td>{seg.get("conduits_declared", 0)}</td>'
+        f'<td>{seg.get("flows_checked", 0)}</td>'
+        f'<td>{_badge(str(seg.get("violations", 0)), "sev-critical" if seg.get("violations") else "cov-full")}</td></tr>'
+        '</table>',
+    ]
+
+    for note in ctx.get("segmentation_notes", []):
+        out.append(f'<p class="gap small">{_e(note)}</p>')
+
     return "".join(out)
 
 
@@ -1061,6 +1087,7 @@ def render_html(data, scan_ctx=None, diff=None, previous_timestamp=None, snapsho
         _section_methodology(scan_ctx),
         _section_inventory(data),
         _section_iec62443(data),
+        _section_segmentation(ctx),
         _section_remediation(data),
         _section_coverage(data, ctx),
         _section_hosts(data),

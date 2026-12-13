@@ -65,10 +65,17 @@ _MODBUS_DEVICE_ID_OBJECTS = {
 
 
 def analyse(packets, scope=None):
-    """Turn captured packets into the host dicts the rest of the pipeline uses.
+    """Turn captured packets into host dicts only (see capture() for flows)."""
+
+    return capture(packets, scope=scope)["hosts"]
+
+
+def capture(packets, scope=None):
+    """Return {"hosts": [...], "flows": [...]} for captured packets.
 
     `scope` is an optional iterable of networks; hosts outside all of them are
-    left out of the result.
+    left out of the result. Flows are aggregated client -> server conversations
+    on service ports, which is what a zone/conduit model is checked against.
     """
 
     port_map = load_port_map()
@@ -76,6 +83,7 @@ def analyse(packets, scope=None):
     networks = _networks(scope)
 
     hosts = {}
+    flows = {}
     profinet_sources = Counter()
 
     for packet in packets:
@@ -104,6 +112,18 @@ def analyse(packets, scope=None):
 
         host = _host(hosts, src, packet.get("ts"))
         host["packets_observed"] += 1
+
+        dst = packet.get("dst")
+        dport = packet.get("dport")
+
+        if dst and dport is not None and _in_scope(dst, networks) and _is_unicast(dst) \
+                and (dport in known_ports or dport <= _PRIVILEGED_MAX):
+            key = (src, dst, dport, transport)
+            flow = flows.get(key)
+            if flow is None:
+                flow = {"src": src, "dst": dst, "port": dport, "transport": transport, "packets": 0}
+                flows[key] = flow
+            flow["packets"] += 1
 
         observed = _infer(packet)
 
@@ -139,7 +159,11 @@ def analyse(packets, scope=None):
             host["evidence"].append(f"PROFINET DCP frames observed from {host['mac']}")
 
     data.sort(key=lambda h: ipaddress.ip_address(h["ip"]))
-    return data
+
+    return {
+        "hosts": data,
+        "flows": sorted(flows.values(), key=lambda f: (-f["packets"], f["src"], f["dst"], f["port"])),
+    }
 
 
 def capture_summary(packets_seen, data):
@@ -397,7 +421,6 @@ def _service_from_port_map(port_map, port):
 
 
 def _networks(scope):
-
     networks = []
 
     for item in scope or []:
@@ -420,3 +443,16 @@ def _in_scope(ip, networks):
         return False
 
     return any(address in network for network in networks if network.version == address.version)
+
+
+def _is_unicast(ip):
+
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+
+    if address.is_multicast or address.is_unspecified or address.is_loopback:
+        return False
+
+    return str(address) != "255.255.255.255"

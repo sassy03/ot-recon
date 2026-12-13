@@ -129,3 +129,31 @@ poc:
   # Default per-module execution timeout. A module's own
   # META.safety.timeout_s can lower this, never exceed it.
   default_timeout_s: 30
+
+# =========================================================
+# IEC 62443 zones and conduits (optional, off by default)
+#
+# Leave both empty and nothing changes: no zone column, no segmentation
+# findings. Fill them in and every host is mapped to a zone, and every
+# cross-zone flow (from a capture, or a path the scan itself traversed)
+# is checked against the conduits you declared.
+# =========================================================
+
+# Zone name -> the networks that belong to it.
+#   zones:
+#     enterprise: ["10.10.0.0/16"]
+#     dmz:        ["192.168.50.0/24"]
+#     process:    ["192.168.10.0/24"]
+#     safety:     ["192.168.20.0/28"]
+zones: {}
+
+# Directed, port-limited permissions. A flow between two zones is only
+# allowed when a conduit from -> to matches and lists its port; an empty
+# ports list means any port. Anything else is reported as an undeclared
+# conduit: high when the zone pair is declared but the port is not,
+# critical when no conduit exists between those zones at all.
+#   conduits:
+#     - {from: enterprise, to: dmz, ports: [443, 22]}
+#     - {from: enterprise, to: process, ports: [443]}
+#     - {from: dmz, to: process, ports: [102, 502, 44818]}
+conduits: []

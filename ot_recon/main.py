@@ -12,16 +12,20 @@ from ot_recon.core.scanner import (
 )
 from ot_recon.core.parser import parse_results
 from ot_recon.core.enricher import enrich
-from ot_recon.core.reporter import generate_report, generate_diff_report, print_coverage_summary
+from ot_recon.core.reporter import (
+    generate_report, generate_diff_report, print_coverage_summary,
+    print_segmentation_summary,
+)
 from ot_recon.core.classifier import classify
 from ot_recon.core.risk import assess_risk
 from ot_recon.core.fingerprinter import fingerprint
 from ot_recon.core.exporter import export_json, export_csv
 from ot_recon.core.report_html import export_html
 from ot_recon.core.paths import OUTPUT_DIR, AUDIT_DIR, PROJECT_ROOT
+from ot_recon.core.netutils import get_local_ips
 from ot_recon.core.config import load_config
 from ot_recon.core import history, runner, profiles, guardrails, coverage, plan, applicability
-from ot_recon.core import pcap, passive, drift
+from ot_recon.core import pcap, passive, drift, zones
 
 
 def banner():
@@ -542,6 +546,13 @@ def run_scan(args):
         }
         coverage.annotate(data, scan_ctx)
 
+        # Active scans only prove what this workstation could reach; a capture
+        # is what shows real device-to-device conversations. Cross-zone flows
+        # are therefore limited to paths the scan itself traversed.
+        policy = zones.load_policy(config)
+        if policy:
+            zones.annotate(data, scan_ctx, policy, flows=_reachability_flows(data, policy))
+
         # Console table is always shown, regardless of --format, so the
         # operator always gets immediate feedback even when exporting.
         generate_report(data)
@@ -557,6 +568,48 @@ def run_scan(args):
             print(f"[+] Audit log: {audit_path}")
     finally:
         runner.reset()
+
+
+def _reachability_flows(data, policy):
+    """Cross-zone paths an active scan actually proved.
+
+    The scan is itself traffic: this workstation reached every port it reports
+    open. When the scanner sits in a declared zone, each open port on a host in
+    a different zone is a real boundary crossing that the conduit model either
+    permits or does not. When the scanner is outside every zone nothing was
+    observed worth judging, so no flows are invented.
+    """
+
+    sources = [
+        ip for ip in get_local_ips()
+        if zones.zone_of(ip, policy) is not None
+    ]
+
+    if not sources:
+        return []
+
+    flows = []
+
+    for host in data:
+        for port in host.get("ports") or []:
+            if port.get("state") != "open":
+                continue
+
+            for src in sorted(sources):
+                transport = port.get("transport") or "tcp"
+                flows.append({
+                    "src": src,
+                    "dst": host.get("ip"),
+                    "port": port.get("port"),
+                    "transport": transport,
+                    "packets": 1,
+                    "evidence": (
+                        f"scanning host {src} reached "
+                        f"{host.get('ip')}:{port.get('port')}/{transport}"
+                    ),
+                })
+
+    return flows
 
 
 def _diff_against(path, data):
@@ -727,7 +780,8 @@ def run_passive(args):
 
     try:
         packets = pcap.read_packets(capture)
-        data = passive.analyse(_counting_packets(), scope=scope)
+        capture = passive.capture(_counting_packets(), scope=scope)
+        data = capture["hosts"]
     except pcap.PcapError as e:
         print(f"[-] {e}")
         raise SystemExit(2)
@@ -778,8 +832,13 @@ def run_passive(args):
 
     coverage.annotate(data, scan_ctx)
 
+    policy = zones.load_policy(config)
+    if policy:
+        zones.annotate(data, scan_ctx, policy, flows=capture.get("flows"))
+
     generate_report(data)
     print_coverage_summary(data, scan_ctx)
+    print_segmentation_summary(data, scan_ctx)
 
     out_format = args.format or config["output"]["format"]
     outfile = args.outfile or config["output"]["outfile"]
