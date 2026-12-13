@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import sys
 from unittest.mock import patch
@@ -104,7 +105,14 @@ def test_scaffold_writes_valid_non_destructive_module(tmp_path):
     assert poc.validate_meta(meta) == []
     assert meta["cve"] == "CVE-2025-1234"
     assert meta["safety"]["destructive"] is False
-    assert "NotImplementedError" in path.read_text()
+
+    spec = importlib.util.spec_from_file_location("scaffold_under_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    result = module.check("192.0.2.10", {"ports": []})
+    assert result["applicable"] is None
+    assert "no open TCP ports" in result["evidence"]
 
 
 def test_scaffold_refuses_to_overwrite(tmp_path):

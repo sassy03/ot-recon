@@ -45,7 +45,7 @@ def _can_enter(path):
 _TEMP_ROOT = Path(os.environ.get("PYTEST_DEBUG_TEMPROOT") or tempfile.gettempdir())
 _STALE_ROOT = _TEMP_ROOT / f"pytest-of-{getpass.getuser()}"
 if _STALE_ROOT.exists() and not _can_enter(_STALE_ROOT):
-    _FALLBACK_ROOT = PROJECT_ROOT / ".pytest_tmp_root"
+    _FALLBACK_ROOT = _TEMP_ROOT / "ot-recon-pytest"
     _FALLBACK_ROOT.mkdir(parents=True, exist_ok=True)
     os.environ["PYTEST_DEBUG_TEMPROOT"] = str(_FALLBACK_ROOT)
 
