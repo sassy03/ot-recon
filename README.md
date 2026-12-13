@@ -51,6 +51,15 @@ pip install -e .
 pip install -e ".[gui,cve-live]"
 ```
 
+All scan artifacts (nmap XML, reports, history snapshots, audit log, NVD cache)
+are written under `output/` in the project directory. Point them elsewhere -
+required when running from an installed copy rather than a checkout - with the
+`OT_RECON_OUTPUT_ROOT` environment variable:
+
+```bash
+export OT_RECON_OUTPUT_ROOT=/var/lib/ot-recon   # PowerShell: $env:OT_RECON_OUTPUT_ROOT="D:\ot-recon-data"
+```
+
 ### Basic Commands
 
 ```bash

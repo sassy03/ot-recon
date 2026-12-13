@@ -1,8 +1,17 @@
+import os
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 
-OUTPUT_DIR = PROJECT_ROOT / "output"
+# Everything OT-Recon writes - nmap XML, reports, history snapshots, the audit
+# log, the NVD cache - lives under this one root. It defaults to the project's
+# own output/ so a source checkout keeps its artifacts together. Set
+# OT_RECON_OUTPUT_ROOT to point it somewhere else; an installed copy (where
+# PROJECT_ROOT is inside site-packages) should always set it, or OT-Recon
+# writes into the Python installation.
+OUTPUT_DIR = Path(
+    os.environ.get("OT_RECON_OUTPUT_ROOT") or PROJECT_ROOT / "output"
+).expanduser()
 DATA_DIR = PROJECT_ROOT / "data"
 
 DISCOVERY_XML = OUTPUT_DIR / "discovery.xml"
