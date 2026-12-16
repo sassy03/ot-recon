@@ -459,7 +459,19 @@ ot-recon poc validate \
   --target 10.20.0.15 \
   --lab --authorized \
   --context host.json
+
+# Built-in read-only Siemens CVE-2026-136161 exposure check
+ot-recon poc validate \
+  --module pocs/CVE-2026-136161.py \
+  --target 10.20.0.15 \
+  --cve CVE-2026-136161 \
+  --lab --authorized
 ```
+
+The built-in `pocs/CVE-2026-136161.py` module identifies the S7 CPU, compares
+model/order number and firmware with Siemens SSA-100665, and sends one valid
+Read Var request for input byte I0.0 to check whether PUT/GET answers. It
+reports "potentially affected" and does not exploit the flaw.
 
 | Flag | Description |
 | :--- | :--- |

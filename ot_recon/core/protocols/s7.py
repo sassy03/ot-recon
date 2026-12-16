@@ -110,6 +110,22 @@ def _build_s7_setup_comm(pdu_size: int = 480) -> bytes:
     return _tpkt(_COTP_DT + header + params)
 
 
+def _build_s7_read_var(area: int = 0x81, address: int = 0, length: int = 1, pdu_ref: int = 0x0003) -> bytes:
+    """S7comm Read Var job for one S7ANY byte item.
+
+    Used only for a benign, read-only PUT/GET reachability probe. The default
+    reads one byte from inputs (area 0x81), address 0. It never sends a write.
+    """
+    header = struct.pack(">BBHHHH", S7_PROTOCOL_ID, 0x01, 0x0000, pdu_ref, 14, 0)
+    item = (
+        bytes([0x12, 0x0A, 0x10, 0x02])
+        + struct.pack(">HHB", length, 0, area)
+        + int(address).to_bytes(3, "big")
+    )
+    params = bytes([0x04, 0x01]) + item
+    return _tpkt(_COTP_DT + header + params)
+
+
 def _build_s7_read_szl(szl_id: int, szl_index: int = 0x0000, pdu_ref: int = 0x0002) -> bytes:
     """S7comm userdata job: CPU functions / Read SZL."""
     header = struct.pack(">BBHHHH", S7_PROTOCOL_ID, ROSCTR_USERDATA, 0x0000, pdu_ref, 8, 8)
@@ -409,6 +425,117 @@ def _parse_szl_0132(resp: bytes, res: dict) -> bool:
         return True
 
     return False
+
+
+_READ_VAR_RETURN_TEXT = {
+    0x00: "reserved",
+    0x01: "hardware error",
+    0x03: "access to the object not allowed (PUT/GET disabled or protection blocks it)",
+    0x05: "invalid address",
+    0x06: "data type not supported",
+    0x07: "data type inconsistent",
+    0x0A: "object does not exist",
+    0xFF: "success",
+}
+
+_PARAM_BLOCK_ERROR_TEXT = {
+    0x8103: "object access not allowed (protection blocks the request)",
+    0x8104: "service not enabled or not supported (PUT/GET disabled on the CPU)",
+}
+
+
+def _parse_read_var_reply(resp: bytes) -> dict:
+    """Classify a Read Var reply without ever treating it as an exploit result.
+
+    The probe only tells us whether the CPU accepts the read-only PUT/GET
+    request path. It never sends malformed requests or changes PLC state.
+    """
+    if not resp:
+        return {"status": "no_reply", "message": "no S7 reply received"}
+
+    h = _s7_header(resp)
+    if h is None or h[0] != ROSCTR_ACK_DATA:
+        return {"status": "unrecognized_reply", "message": "reply is not an S7 ACK_DATA frame"}
+
+    _, par_off, par_len, data_len = h
+
+    if len(resp) < 19:
+        return {"status": "unrecognized_reply", "message": "S7 header is truncated"}
+
+    err_class, err_code = resp[17], resp[18]
+    if err_class or err_code:
+        combined = (err_class << 8) | err_code
+        status = "blocked" if combined in _PARAM_BLOCK_ERROR_TEXT else "error"
+        message = _PARAM_BLOCK_ERROR_TEXT.get(
+            combined,
+            f"S7 header error 0x{combined:04X}",
+        )
+        return {
+            "status": status,
+            "error_class": err_class,
+            "error_code": err_code,
+            "error": f"0x{combined:04X}",
+            "message": message,
+        }
+
+    if par_len < 2 or par_off + par_len > len(resp) or resp[par_off] != 0x04:
+        return {"status": "unrecognized_reply", "message": "reply is not a Read Var response"}
+
+    data_off = par_off + par_len
+    if data_len < 1 or len(resp) <= data_off:
+        return {"status": "unrecognized_reply", "message": "Read Var data item is missing"}
+
+    item_rc = resp[data_off]
+    message = _READ_VAR_RETURN_TEXT.get(item_rc, f"unknown item return code 0x{item_rc:02X}")
+
+    if item_rc == 0xFF:
+        status = "allowed"
+    elif item_rc == 0x03:
+        status = "blocked"
+    elif item_rc in (0x05, 0x06, 0x07, 0x0A):
+        status = "service_reachable"
+    else:
+        status = "error"
+
+    return {
+        "status": status,
+        "item_return_code": item_rc,
+        "item_return_code_hex": f"0x{item_rc:02X}",
+        "message": message,
+    }
+
+
+def probe_put_get(ip: str, port: int = 102, timeout: float = 3.0,
+                  rack: int = 0, slot: int = 1) -> dict:
+    """Read-only PUT/GET reachability check for an S7 CPU.
+
+    Performs COTP connect, S7 Setup Communication and one Read Var request for
+    input byte I0.0. It sends no write and no malformed frame. Returns a dict
+    with status allowed / service_reachable / blocked / error / no_reply /
+    unrecognized_reply. The caller must interpret this as exposure evidence,
+    not as proof that a vulnerability can be exploited.
+    """
+    try:
+        with socket.create_connection((ip, port), timeout=timeout) as s:
+            s.settimeout(timeout)
+
+            s.sendall(_build_tpkt_cotp_cr(rack=rack, slot=slot))
+            resp = _recv_tpkt(s)
+            if len(resp) < 6 or resp[5] != 0xD0:
+                return {"status": "no_reply", "stage": "cotp",
+                        "message": "no COTP Connection Confirm"}
+
+            s.sendall(_build_s7_setup_comm())
+            if not _setup_comm_ok(_recv_tpkt(s)):
+                return {"status": "no_reply", "stage": "setup_communication",
+                        "message": "S7 Setup Communication was refused or missing"}
+
+            s.sendall(_build_s7_read_var(area=0x81, address=0, length=1))
+            result = _parse_read_var_reply(_recv_tpkt(s))
+            result["probe"] = "Read Var inputs I0.0 (1 byte, read-only)"
+            return result
+    except OSError as e:
+        return {"status": "no_reply", "message": str(e)}
 
 
 # --------------------------------------------------------------------------

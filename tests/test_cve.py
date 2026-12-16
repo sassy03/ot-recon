@@ -195,6 +195,24 @@ def test_real_db_loads_and_parses():
     assert len(db["br"]) > 0
 
 
+def test_real_db_flags_s7_1500_for_cve_2026_136161_below_4_2():
+    host = {
+        "vendor": "Siemens",
+        "model": "S7-1500",
+        "firmware": "V3.1.0",
+        "evidence": [],
+        "ot_ports": [],
+    }
+
+    findings = cve_module.correlate(host)
+
+    assert any("CVE-2026-136161" in f["cve"] for f in findings)
+
+    patched = dict(host, firmware="V4.2.0")
+    patched_findings = cve_module.correlate(patched)
+    assert not any("CVE-2026-136161" in f["cve"] for f in patched_findings)
+
+
 def test_cve_findings_include_remediation_metadata(isolated_db):
     host = {
         "vendor": "Siemens",

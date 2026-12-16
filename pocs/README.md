@@ -12,6 +12,22 @@ untrusted program. The harness cannot make arbitrary code safe; it can
 only refuse to run it outside an explicit lab gate and a single private
 target.
 
+## Built-in read-only check
+
+`pocs/CVE-2026-136161.py` is a built-in non-destructive check for Siemens
+SSA-100665. It identifies the S7 CPU, checks the model/order number and
+firmware against the advisory, and sends one valid Read Var request for
+input byte I0.0 to see whether the PUT/GET read path answers. It does not
+send a malformed request or exploit the vulnerability.
+
+```bash
+ot-recon poc validate \
+  --module pocs/CVE-2026-136161.py \
+  --target 10.20.0.15 \
+  --cve CVE-2026-136161 \
+  --lab --authorized
+```
+
 ## Workflow
 
 ```bash

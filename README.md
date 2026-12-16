@@ -220,7 +220,18 @@ python -m ot_recon.main poc list
 # Run YOUR check against one explicitly authorised private lab host
 python -m ot_recon.main poc validate \
   --module pocs/CVE-2025-11044.py --target 10.20.0.15 --lab --authorized
+
+# Run the built-in read-only Siemens CVE-2026-136161 exposure check
+python -m ot_recon.main poc validate \
+  --module pocs/CVE-2026-136161.py --target 10.20.0.15 \
+  --cve CVE-2026-136161 --lab --authorized
 ```
+
+The built-in `pocs/CVE-2026-136161.py` module checks the CPU model, order
+number, and firmware against Siemens SSA-100665. It also sends one read-only
+S7 Read Var request for input byte I0.0 to see whether PUT/GET answers. It
+reports "potentially affected", not "exploited", and sends no malformed or
+write request.
 
 The harness ships **no exploit payloads** and is not an exploitation tool. It
 refuses to run unless `--lab` and `--authorized` are both supplied, the target
