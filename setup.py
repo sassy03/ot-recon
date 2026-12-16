@@ -22,7 +22,7 @@ setup(
         # try to compile it; see README for details.
         # six is imported by Gooey's GUI modules but is not declared in its
         # package metadata on Python 3.13+.
-        "gui": ["gooey", "six"],
+        "gui": ["gooey==1.0.8.1", "six"],
         # Only needed if cve.live_lookup is enabled (NVD API calls).
         "cve-live": ["requests"],
     },

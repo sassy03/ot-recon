@@ -274,7 +274,7 @@ def _modbus_device_id(payload):
         for _ in range(object_count):
             object_id = payload[offset]
             length = payload[offset + 1]
-            value = payload[offset + 2: offset + 2 + length].decode("utf-8", errors="replace").strip()
+            value = payload[offset + 2: offset + 2 + length].decode("latin-1", errors="replace").strip()
             offset += 2 + length
 
             name = _MODBUS_DEVICE_ID_OBJECTS.get(object_id)

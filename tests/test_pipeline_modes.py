@@ -1,0 +1,107 @@
+"""End-to-end checks for each input mode: active scan, passive capture, and
+demo. Each test runs the real main command with only external network/nmap
+calls replaced, then checks that JSON, HTML, and history agree on key fields.
+"""
+
+import json
+import sys
+
+from ot_recon import main as main_module
+from ot_recon.core import history as history_module
+from tests.test_passive import (
+    _enip_list_identity, _udp_frame, _write_pcap,
+)
+
+
+def test_active_scan_writes_matching_json_html_and_history(tmp_path, monkeypatch):
+    output = tmp_path / "output"
+    monkeypatch.setattr(main_module, "OUTPUT_DIR", output)
+    monkeypatch.setattr(history_module, "HISTORY_DIR", output / "history")
+    monkeypatch.setattr(main_module, "_open_audit", lambda *a, **k: None)
+    monkeypatch.setattr(main_module, "clear_artifacts", lambda: None)
+    monkeypatch.setattr(main_module, "get_nmap_version", lambda: "7.94")
+    monkeypatch.setattr(main_module, "discover_hosts", lambda *a, **k: ["10.0.0.1"])
+    monkeypatch.setattr(main_module, "scan_live_hosts", lambda *a, **k: None)
+    monkeypatch.setattr(main_module, "parse_results", lambda: [
+        {"ip": "10.0.0.1", "ports": [
+            {"port": 102, "state": "open", "service": "iso-tsap"},
+        ]},
+    ])
+    monkeypatch.setattr(main_module, "fingerprint", lambda data, *a, **k: data)
+    monkeypatch.setattr(sys, "argv", [
+        "ot-recon", "scan", "10.0.0.1", "--format", "all",
+    ])
+
+    main_module.main()
+
+    json_files = list(output.glob("report_*.json"))
+    html_files = list(output.glob("report_*.html"))
+    snapshots = history_module.list_snapshots(history_dir=output / "history")
+    assert len(json_files) == 1
+    assert len(html_files) == 1
+    assert len(snapshots) == 1
+
+    payload = json.loads(json_files[0].read_text(encoding="utf-8"))
+    snapshot = history_module.load_snapshot(snapshots[0])
+    html = html_files[0].read_text(encoding="utf-8")
+
+    host = payload["hosts"][0]
+    assert host["ip"] == "10.0.0.1"
+    assert host["risk_severity"] in ("Critical", "High")
+    assert host["risks"]
+    assert "10.0.0.1" in html and "Asset Inventory" in html
+    assert snapshot["schema_version"] == history_module.SCHEMA_VERSION
+    assert snapshot["hosts"][0]["ip"] == host["ip"]
+    assert snapshot["hosts"][0]["risk_severity"] == host["risk_severity"]
+    assert snapshot["hosts"][0]["risks"] == host["risks"]
+
+
+def test_passive_capture_writes_matching_json_html_and_history(tmp_path, monkeypatch):
+    output = tmp_path / "output"
+    capture = _write_pcap(
+        tmp_path / "plant.pcap",
+        [_udp_frame("192.168.10.5", "192.168.10.1", 44818, 52000, _enip_list_identity())],
+    )
+    monkeypatch.setattr(main_module, "OUTPUT_DIR", output)
+    monkeypatch.setattr(history_module, "HISTORY_DIR", output / "history")
+    monkeypatch.setattr(sys, "argv", [
+        "ot-recon", "passive", "--pcap", str(capture), "--format", "all",
+    ])
+
+    main_module.main()
+
+    json_files = list(output.glob("report_*.json"))
+    html_files = list(output.glob("report_*.html"))
+    snapshots = history_module.list_snapshots(history_dir=output / "history")
+    assert len(json_files) == 1
+    assert len(html_files) == 1
+    assert len(snapshots) == 1
+
+    payload = json.loads(json_files[0].read_text(encoding="utf-8"))
+    snapshot = history_module.load_snapshot(snapshots[0])
+    html = html_files[0].read_text(encoding="utf-8")
+
+    host = payload["hosts"][0]
+    assert host["ip"] == "192.168.10.5"
+    assert host["risks"]
+    assert payload["scan"]["mode"] == "passive"
+    assert snapshot["scan"]["mode"] == "passive"
+    assert snapshot["schema_version"] == history_module.SCHEMA_VERSION
+    assert snapshot["hosts"][0]["ip"] == host["ip"]
+    assert snapshot["hosts"][0]["risk_severity"] == host["risk_severity"]
+    assert "192.168.10.5" in html and "Asset Inventory" in html
+
+
+def test_demo_writes_report_with_risk_findings(tmp_path, monkeypatch):
+    out = tmp_path / "demo.html"
+    monkeypatch.setattr(sys, "argv", ["ot-recon", "demo", "--out", str(out)])
+
+    main_module.main()
+
+    html = out.read_text(encoding="utf-8")
+    assert "<!DOCTYPE html>" in html
+    assert "10.10.40.10" in html and "Asset Inventory" in html
+    # The S7-300 demo host reports REMOTE RUN and Level 1, so new risk
+    # findings for those states must show up in the report.
+    assert "keyswitch allows remote programming" in html
+    assert "protection Level 1" in html

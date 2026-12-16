@@ -255,3 +255,48 @@ def test_detection_levels_are_all_defined_and_described():
                                      "version_matched", "inconclusive",
                                      "external_unverified"}
     assert all(len(v) > 20 for v in DETECTION_LEVELS.values())
+
+
+def test_s7_remote_programmable_keyswitch_is_a_high_finding():
+    host = _host([{"port": 102, "state": "open", "protocol": "S7"}])
+    host["keyswitch_mode"] = "RUN-P"
+    result = assess_risk([host])[0]
+
+    finding = next(
+        f for f in result["risks"]
+        if "keyswitch allows remote programming" in f["finding"]
+    )
+    assert finding["severity"] == "High"
+    assert finding["recommendation"]
+    assert result["risk_score"] >= 20
+
+
+def test_s7_remote_programmable_accepts_legacy_remote_run_wording():
+    host = _host([{"port": 102, "state": "open", "protocol": "S7"}])
+    host["keyswitch_mode"] = "REMOTE RUN"
+    result = assess_risk([host])[0]
+    assert any("keyswitch allows remote programming" in f["finding"] for f in result["risks"])
+
+
+def test_s7_protection_level_1_is_a_high_finding():
+    host = _host([{"port": 102, "state": "open", "protocol": "S7"}])
+    host["protection_level"] = "Level 1 (No Protection / Open)"
+    result = assess_risk([host])[0]
+
+    finding = next(
+        f for f in result["risks"]
+        if "protection Level 1" in f["finding"]
+    )
+    assert finding["severity"] == "High"
+    assert result["risk_score"] >= 20
+
+
+def test_s7_protected_run_mode_adds_no_state_finding():
+    host = _host([{"port": 102, "state": "open", "protocol": "S7"}])
+    host["keyswitch_mode"] = "RUN"
+    host["protection_level"] = "Level 2 (Write Protected)"
+    result = assess_risk([host])[0]
+
+    findings = [f["finding"] for f in result["risks"]]
+    assert not any("keyswitch allows remote programming" in f for f in findings)
+    assert not any("protection Level 1" in f for f in findings)

@@ -45,10 +45,10 @@ For detailed operational specifications, protocol packet flows, and architectura
 # Clone the repository and install dependencies
 git clone https://github.com/your-org/ot-recon.git
 cd ot-recon
-pip install -e .
+python -m pip install -e .
 
-# Optional: Install GUI and live NVD API support
-pip install -e ".[gui,cve-live]"
+# Optional: Install GUI and live NVD API support (use the same Python you run the tool with)
+python -m pip install -e ".[gui,cve-live]"
 ```
 
 All scan artifacts (nmap XML, reports, history snapshots, audit log, NVD cache)
@@ -116,10 +116,10 @@ python -m ot_recon.main report
 
 # Inspect scan history and compute deltas between scans
 python -m ot_recon.main history
-python -m ot_recon.main diff snapshot_1.json snapshot_2.json
+python -m ot_recon.main diff --from snapshot_1.json --to snapshot_2.json
 
-# Launch the desktop graphical interface
-python -m ot_recon.main gui
+# Launch the desktop graphical interface (or run run-gui.bat on Windows)
+python -m ot_recon.gui
 ```
 
 ### Passive Discovery (sends no packets)

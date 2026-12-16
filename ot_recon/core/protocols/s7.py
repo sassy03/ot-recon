@@ -69,6 +69,14 @@ def is_remote_programmable(mode) -> bool:
     return m in REMOTE_PROGRAMMABLE_MODES or "REMOTE" in m
 
 
+def is_protection_level_1(protection) -> bool:
+    """True when a reported S7 protection value is Level 1 / no protection."""
+    if protection is None:
+        return False
+    p_str = str(protection).strip()
+    return "LEVEL 1" in p_str.upper() or "NO PROTECTION" in p_str.upper() or p_str == "1"
+
+
 # --------------------------------------------------------------------------
 # Frame builders
 # --------------------------------------------------------------------------

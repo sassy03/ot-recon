@@ -198,6 +198,16 @@ def build_parser():
         help="Show detailed CVE correlation output."
     )
     passive_p.add_argument(
+        "--cve-live", action="store_true", default=None,
+        help="Supplement local CVE correlation with a live NVD lookup (needs internet; "
+             "requires 'pip install -e \".[cve-live]\"'). Set NVD_API_KEY env var for higher "
+             "rate limits. Default: from config (cve.live_lookup)."
+    )
+    passive_p.add_argument(
+        "--cve-timeout", type=int, default=None,
+        help="Per-request HTTP timeout in seconds for live NVD API lookups (default: from config, 30s)."
+    )
+    passive_p.add_argument(
         "--compare", type=str, default=None, metavar="SNAPSHOT",
         help="Report only what changed against this snapshot (a path, a file name in "
              "output/history/, or a bare timestamp). Also feeds the HTML delta view."
@@ -594,7 +604,8 @@ def run_scan(args):
         generate_report(data)
         print_coverage_summary(data, scan_ctx)
 
-        report_ts = _export(data, scan_ctx, out_format, args, outfile)
+        _export(data, scan_ctx, out_format, args, outfile,
+                keep_snapshots=config["output"].get("keep_snapshots"))
 
         runner.log_event(
             "scan_end", hosts_discovered=len(hosts), hosts_reported=len(data),
@@ -769,7 +780,7 @@ def run_drift(args):
         raise SystemExit(3)
 
 
-def _export(data, scan_ctx, out_format, args, outfile=None):
+def _export(data, scan_ctx, out_format, args, outfile=None, keep_snapshots=None):
     """Write JSON/CSV/HTML and the history snapshot, for any pipeline source."""
 
     report_ts = datetime.now().astimezone().strftime("%Y%m%d_%H%M%S")
@@ -820,19 +831,21 @@ def _export(data, scan_ctx, out_format, args, outfile=None):
                     diff=diff, previous_timestamp=prev_ts)
 
     if not getattr(args, "no_history", False):
-        history.save_snapshot(data, meta=scan_ctx)
+        history.save_snapshot(data, meta=scan_ctx, keep=keep_snapshots)
 
     if baseline_path:
         _report_drift(baseline_path, data, args)
-
-    return report_ts
 
 
 def run_passive(args):
     """Analyse a capture file. Sends nothing; the active scan is untouched."""
 
     config = load_config(args.config)
-    cve_config = config.get("cve", {})
+    cve_config = dict(config.get("cve", {}))
+    if getattr(args, "cve_live", None) is not None:
+        cve_config["live_lookup"] = args.cve_live
+    if getattr(args, "cve_timeout", None) is not None:
+        cve_config["request_timeout"] = args.cve_timeout
     scope = config.get("scope", {}).get("allowed") or None
 
     capture = Path(args.pcap)
@@ -918,7 +931,8 @@ def run_passive(args):
     out_format = args.format or config["output"]["format"]
     outfile = args.outfile or config["output"]["outfile"]
 
-    _export(data, scan_ctx, out_format, args, outfile)
+    _export(data, scan_ctx, out_format, args, outfile,
+            keep_snapshots=config["output"].get("keep_snapshots"))
 
 
 def run_demo(args):

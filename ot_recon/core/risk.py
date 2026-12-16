@@ -7,6 +7,7 @@
 
 from ot_recon.core import cve as cve_engine
 from ot_recon.core import vendors
+from ot_recon.core.protocols.s7 import is_protection_level_1, is_remote_programmable
 
 # How a finding was established - shown on every finding and in the report
 # so a reader can tell "we saw this" from "this may apply, check it".
@@ -220,6 +221,45 @@ def _br_findings(host, ot_ports, open_ports, open_by_protocol):
     return findings
 
 
+def _s7_state_findings(host):
+    """Operational findings for directly reported S7 keyswitch / protection
+    values. Only values the device actually reported are scored; missing or
+    unverified values are left to the coverage section."""
+
+    findings = []
+    s7_ports = [
+        p["port"] for p in host.get("ot_ports", [])
+        if p.get("protocol") == "S7" and p.get("state") == "open"
+    ]
+    if not s7_ports:
+        return findings
+
+    if is_remote_programmable(host.get("keyswitch_mode")):
+        findings.append(_finding(
+            "Siemens S7 keyswitch allows remote programming ("
+            f"{host.get('keyswitch_mode')})",
+            "High",
+            impact="Critical",
+            likelihood="High",
+            recommendation="Set the CPU mode selector to RUN and restrict port 102 to authorised engineering stations so program downloads need a deliberate physical change.",
+            remediation_priority="P2",
+            related_ports=s7_ports,
+        ))
+
+    if is_protection_level_1(host.get("protection_level")):
+        findings.append(_finding(
+            "Siemens S7 protection Level 1 (no password protection)",
+            "High",
+            impact="Critical",
+            likelihood="High",
+            recommendation="Configure PLC protection Level 2 or 3 with a strong password and verify that write access is limited to authorised engineering workstations.",
+            remediation_priority="P2",
+            related_ports=s7_ports,
+        ))
+
+    return findings
+
+
 def assess_risk(data, cve_config=None, verbose=False):
     for host in data:
         findings = []
@@ -368,6 +408,9 @@ def assess_risk(data, cve_config=None, verbose=False):
                 remediation_priority="P4",
                 related_ports=sorted(open_ports),
             ))
+
+        # \U0001f538 Reported S7 operational state (keyswitch / protection)
+        findings.extend(_s7_state_findings(host))
 
         # \U0001f538 Known-CVE correlation (model/firmware/evidence-aware)
         findings.extend(cve_engine.correlate(host, cve_config=cve_config, verbose=verbose))

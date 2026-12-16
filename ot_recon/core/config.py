@@ -58,6 +58,8 @@ _DEFAULTS = {
     "output": {
         "format": "table",
         "outfile": None,
+        # Keep only this many newest history snapshots. None = keep all.
+        "keep_snapshots": None,
     },
     "cve": {
         # Off by default - local_db correlation always runs regardless;

@@ -269,3 +269,40 @@ def test_passive_command_reports_a_missing_capture(tmp_path, monkeypatch, capsys
 
     assert excinfo.value.code == 2
     assert "Capture file not found" in capsys.readouterr().out
+
+
+def test_passive_modbus_identity_uses_latin_1_like_active_scan(tmp_path):
+    objects = b""
+    for object_id, value in ((0x00, b"B\xfchr"), (0x01, b"X20"), (0x02, b"1.0")):
+        objects += bytes([object_id, len(value)]) + value
+    pdu = bytes([0x2B, 0x0E, 0x01, 0x83, 0x00, 0x00, 0x03]) + objects
+    payload = struct.pack("!HHHB", 1, 0, 1 + len(pdu), 1) + pdu
+    path = _write_pcap(tmp_path / "c.pcap", [_udp_frame("192.168.10.6", "192.168.10.1", 502, 52001, payload)])
+
+    host = passive.analyse(pcap.read_packets(path))[0]
+
+    assert host["vendor"] == "B\xfchr"
+
+
+def test_passive_command_passes_cve_flags_to_risk(tmp_path, monkeypatch):
+    capture = _write_pcap(
+        tmp_path / "c.pcap",
+        [_udp_frame("192.168.10.5", "192.168.10.1", 44818, 52000, _enip_list_identity())],
+    )
+    monkeypatch.setattr(main_module, "OUTPUT_DIR", tmp_path / "output")
+    captured = {}
+
+    def fake_risk(data, cve_config=None, verbose=False):
+        captured["cve_config"] = cve_config
+        return data
+
+    monkeypatch.setattr(main_module, "assess_risk", fake_risk)
+    monkeypatch.setattr(sys, "argv", [
+        "ot-recon", "passive", "--pcap", str(capture),
+        "--no-history", "--cve-live", "--cve-timeout", "7",
+    ])
+
+    main_module.main()
+
+    assert captured["cve_config"]["live_lookup"] is True
+    assert captured["cve_config"]["request_timeout"] == 7

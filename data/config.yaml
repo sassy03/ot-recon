@@ -87,6 +87,10 @@ output:
   # null = timestamped default: output/report_YYYYMMDD_HHMMSS.<ext>
   outfile: null
 
+  # Keep only this many newest history snapshots (oldest are deleted after
+  # each run). null = keep every snapshot.
+  keep_snapshots: null
+
 cve:
   # Local curated correlation (data/cve_db.yaml) always runs regardless
   # of this setting. This only controls an OPTIONAL supplementary live
