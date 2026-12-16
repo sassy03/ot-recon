@@ -9,11 +9,30 @@
 # exactly one implementation of the actual logic; this file only adds a
 # GooeyParser-based argument form on top of it.
 
+import argparse
+import inspect
 import sys
 
 from gooey import Gooey, GooeyParser
 
-from ot_recon.main import run_scan, run_diff, run_history, run_report
+from ot_recon.main import (
+    run_scan, run_diff, run_history, run_report, run_demo,
+    run_passive, run_drift, run_poc_command,
+)
+
+
+def _no_color_kwargs():
+    """Python 3.14+ colorizes argparse help by default (ANSI escapes).
+    Gooey copies that colored usage text into its sidebar labels, so they
+    render as raw escape codes. Disable color when the interpreter supports
+    the option; older versions of argparse have no color support anyway."""
+
+    try:
+        params = inspect.signature(argparse.ArgumentParser.__init__).parameters
+    except (TypeError, ValueError):
+        return {}
+
+    return {"color": False} if "color" in params else {}
 
 
 def make_gui_parser():
@@ -21,15 +40,20 @@ def make_gui_parser():
     the @Gooey-decorated build_gui_parser() below so tests can construct
     it and check it stays in sync with main.build_parser()."""
 
+    no_color = _no_color_kwargs()
+
     parser = GooeyParser(
         prog="ot-recon",
         description="OT Network Recon Tool (Safe & OT-aware)",
+        **no_color,
     )
 
     subparsers = parser.add_subparsers(dest="command")
 
     # --- scan ---
-    scan_p = subparsers.add_parser("scan", help="Discover and fingerprint OT assets on a subnet")
+    scan_p = subparsers.add_parser(
+        "scan", help="Discover and fingerprint OT assets on a subnet", **no_color
+    )
     scan_p.add_argument("target", help="Target subnet (e.g. 192.168.1.0/24)")
     scan_p.add_argument("--verbose", action="store_true", help="Show detailed scan output")
     scan_p.add_argument(
@@ -127,8 +151,99 @@ def make_gui_parser():
              "Siemens S7comm keyswitch & SZL security levels, Modbus TCP MEI device identification)."
     )
 
+    # --- passive ---
+    passive_p = subparsers.add_parser(
+        "passive",
+        help="Discover OT assets from a capture file (sends no packets)",
+        **no_color,
+    )
+    passive_p.add_argument(
+        "--pcap", widget="FileChooser", required=True,
+        help="pcap or pcapng capture to analyse, e.g. one taken on a mirror/SPAN port."
+    )
+    passive_p.add_argument(
+        "--config", widget="FileChooser", default=None,
+        help="Path to a site config.yaml overriding the bundled defaults."
+    )
+    passive_p.add_argument(
+        "--format", type=str, default=None,
+        choices=["table", "json", "csv", "html", "all"],
+        help="Export format. 'table' (default) prints to the console only."
+    )
+    passive_p.add_argument(
+        "--outfile", widget="FileSaver", default=None,
+        help="Base output path for exports (extension is added per format)."
+    )
+    passive_p.add_argument(
+        "--report-name", type=str, default=None,
+        help="Name the report run; written into the output directory unless a path is given."
+    )
+    passive_p.add_argument(
+        "--no-history", action="store_true",
+        help="Do not save a history snapshot for this run."
+    )
+    passive_p.add_argument(
+        "--verbose", action="store_true",
+        help="Show detailed CVE correlation output."
+    )
+    passive_p.add_argument(
+        "--compare", type=str, default=None, metavar="SNAPSHOT",
+        help="Report only what changed against this snapshot (a path, a file name in "
+             "output/history/, or a bare timestamp). Also feeds the HTML delta view."
+    )
+    passive_p.add_argument(
+        "--fail-on-drift", type=str, default="none",
+        choices=["none", "low", "medium", "high", "critical"],
+        help="Exit 3 when drift against --compare reaches this severity (for scheduled runs)."
+    )
+    passive_p.add_argument(
+        "--webhook", type=str, default=None, metavar="URL",
+        help="POST the --compare drift verdict as JSON to this http(s) endpoint when "
+             "there is any drift."
+    )
+    passive_p.add_argument(
+        "--webhook-timeout", type=float, default=5.0, metavar="SECONDS",
+        help="Timeout for the webhook POST (default: 5s)."
+    )
+
+    # --- drift ---
+    drift_p = subparsers.add_parser(
+        "drift",
+        help="Prioritised changes between two snapshots (new devices, firmware changes, new findings)",
+        **no_color,
+    )
+    drift_p.add_argument(
+        "--baseline", widget="FileChooser", default=None,
+        help="Older snapshot to compare from (path, file name, or timestamp; "
+             "default: second-most-recent)"
+    )
+    drift_p.add_argument(
+        "--latest", widget="FileChooser", default=None,
+        help="Newer snapshot to compare to (default: most recent)"
+    )
+    drift_p.add_argument(
+        "--format", type=str, default="text", choices=["text", "json", "csv"],
+        help="Output as text lines (default), JSON, or CSV event rows."
+    )
+    drift_p.add_argument(
+        "--fail-on", type=str, default="none",
+        choices=["none", "low", "medium", "high", "critical"],
+        help="Exit 3 when drift reaches this severity (for scheduled runs / CI gates)."
+    )
+    drift_p.add_argument(
+        "--webhook", type=str, default=None, metavar="URL",
+        help="POST the drift verdict as JSON to this http(s) endpoint when there is "
+             "any drift (ticketing, chat or SOAR automation)."
+    )
+    drift_p.add_argument(
+        "--webhook-timeout", type=float, default=5.0, metavar="SECONDS",
+        help="Timeout for the webhook POST (default: 5s)."
+    )
+
     # --- diff ---
-    diff_p = subparsers.add_parser("diff", help="Compare two saved scan snapshots")
+    diff_p = subparsers.add_parser(
+        "diff", help="Compare two saved scan snapshots", **no_color
+    )
     diff_p.add_argument(
         "--from", dest="from_snapshot", widget="FileChooser",
         help="Older snapshot (default: second-most-recent in output/history/)"
@@ -139,14 +254,18 @@ def make_gui_parser():
     )
 
     # --- history ---
-    history_p = subparsers.add_parser("history", help="List saved scan snapshots")
+    history_p = subparsers.add_parser(
+        "history", help="List saved scan snapshots", **no_color
+    )
     history_p.add_argument(
         "--limit", type=int, default=20,
         help="Max number of snapshots to list, most recent first"
     )
 
     # --- report ---
-    report_p = subparsers.add_parser("report", help="Render an HTML report from a saved scan")
+    report_p = subparsers.add_parser(
+        "report", help="Render an HTML report from a saved scan", **no_color
+    )
     report_p.add_argument(
         "--snapshot", widget="FileChooser", default=None,
         help="Snapshot to render (blank = most recent)"
@@ -158,6 +277,113 @@ def make_gui_parser():
     report_p.add_argument(
         "--no-diff", action="store_true",
         help="Leave out the 'changes since the previous scan' section."
+    )
+
+    # --- demo ---
+    demo_p = subparsers.add_parser(
+        "demo", help="Generate a demonstration HTML report (no network scan)", **no_color
+    )
+    demo_p.add_argument(
+        "--out", widget="FileSaver", default=None,
+        help="Where to save the HTML file (blank = output/demonstration_ot_recon_report.html)"
+    )
+
+    # --- poc: lab-gated CVE PoC development harness ---
+    poc_p = subparsers.add_parser(
+        "poc",
+        help="Scaffold and lab-run your own read-only CVE verification modules",
+        description=(
+            "Develop and validate CVE PoC checks in an isolated lab. This "
+            "harness ships no exploit payloads; it runs YOUR module against "
+            "one explicitly authorised private host, with hard safety gates "
+            "and an audit trail."
+        ),
+        **no_color,
+    )
+    poc_sub = poc_p.add_subparsers(dest="poc_command")
+
+    poc_list = poc_sub.add_parser(
+        "list", help="List modules and validate their metadata", **no_color
+    )
+    poc_list.add_argument(
+        "--dir", widget="FileChooser", default=None,
+        help="Module directory (default: from config)"
+    )
+    poc_list.add_argument(
+        "--config", widget="FileChooser", default=None, help="Site config YAML"
+    )
+
+    poc_scaffold = poc_sub.add_parser(
+        "scaffold", help="Generate a module skeleton for a CVE", **no_color
+    )
+    poc_scaffold.add_argument(
+        "--cve", required=True, help="CVE/advisory ID, e.g. CVE-2025-11044"
+    )
+    poc_scaffold.add_argument(
+        "--out", widget="FileSaver", default=None,
+        help="Output directory (default: from config)"
+    )
+    poc_scaffold.add_argument(
+        "--vendor", default=None, help="Vendor for the module metadata"
+    )
+    poc_scaffold.add_argument(
+        "--title", default=None, help="Human-readable module name"
+    )
+    poc_scaffold.add_argument(
+        "--config", widget="FileChooser", default=None, help="Site config YAML"
+    )
+
+    poc_assess = poc_sub.add_parser(
+        "assess", help="Statically assess a CVE against a host JSON (no traffic)",
+        **no_color,
+    )
+    poc_assess.add_argument("--cve", required=True, help="CVE/advisory ID")
+    poc_assess.add_argument(
+        "--host", required=True,
+        help="Path to a host JSON object, a scan snapshot, or inline JSON"
+    )
+    poc_assess.add_argument(
+        "--ip", default=None,
+        help="When --host is a multi-host snapshot, select this host IP"
+    )
+    poc_assess.add_argument(
+        "--config", widget="FileChooser", default=None, help="Site config YAML"
+    )
+
+    poc_validate = poc_sub.add_parser(
+        "validate", help="Run a module against one authorised private lab host",
+        **no_color,
+    )
+    poc_validate.add_argument(
+        "--module", widget="FileChooser", required=True, help="Path to the module .py"
+    )
+    poc_validate.add_argument(
+        "--target", required=True, help="Single private lab IPv4 address"
+    )
+    poc_validate.add_argument(
+        "--cve", default=None, help="Expected CVE (must match META)"
+    )
+    poc_validate.add_argument(
+        "--context", widget="FileChooser", default=None,
+        help="Host JSON file passed to check()"
+    )
+    poc_validate.add_argument(
+        "--timeout", type=int, default=None, help="Override the module timeout"
+    )
+    poc_validate.add_argument(
+        "--config", widget="FileChooser", default=None, help="Site config YAML"
+    )
+    poc_validate.add_argument(
+        "--lab", action="store_true",
+        help="Confirm the target is an isolated lab / maintenance-window device"
+    )
+    poc_validate.add_argument(
+        "--authorized", action="store_true",
+        help="Confirm you are authorised to test the target"
+    )
+    poc_validate.add_argument(
+        "--allow-destructive", action="store_true",
+        help="Allow a module that declares safety.destructive = True (disposable lab only)"
     )
 
     return parser
@@ -199,6 +425,14 @@ def gui_main():
         run_history(args)
     elif args.command == "report":
         run_report(args)
+    elif args.command == "demo":
+        run_demo(args)
+    elif args.command == "passive":
+        run_passive(args)
+    elif args.command == "drift":
+        run_drift(args)
+    elif args.command == "poc":
+        run_poc_command(args)
 
 
 if __name__ == "__main__":

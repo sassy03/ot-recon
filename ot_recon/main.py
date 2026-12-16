@@ -25,7 +25,7 @@ from ot_recon.core.paths import OUTPUT_DIR, AUDIT_DIR, PROJECT_ROOT
 from ot_recon.core.netutils import get_local_ips
 from ot_recon.core.config import load_config
 from ot_recon.core import history, runner, profiles, guardrails, coverage, plan, applicability
-from ot_recon.core import pcap, passive, drift, zones, alerting
+from ot_recon.core import pcap, passive, drift, zones, alerting, demo
 
 
 def banner():
@@ -282,6 +282,15 @@ def build_parser():
     report_p.add_argument(
         "--no-diff", action="store_true",
         help="Don't include the 'changes since the previous scan' section."
+    )
+
+    # --- demo ---
+    demo_p = subparsers.add_parser(
+        "demo", help="Generate a demonstration HTML report (no network scan)"
+    )
+    demo_p.add_argument(
+        "--out", type=str, default=None,
+        help="Where to write the HTML file (default: output/demonstration_ot_recon_report.html)"
     )
 
     # --- poc: lab-gated CVE PoC development harness ---
@@ -912,6 +921,13 @@ def run_passive(args):
     _export(data, scan_ctx, out_format, args, outfile)
 
 
+def run_demo(args):
+    """Render the demonstration HTML report from synthetic data. Sends nothing."""
+
+    path, hosts, _scan_ctx = demo.generate_demo_report(getattr(args, "out", None))
+    print(f"[+] Demonstration report written to {path} ({len(hosts)} synthetic asset(s))")
+
+
 def run_report(args):
     snapshots = history.list_snapshots()
 
@@ -1182,6 +1198,8 @@ def main():
         run_history(args)
     elif args.command == "report":
         run_report(args)
+    elif args.command == "demo":
+        run_demo(args)
     elif args.command == "poc":
         run_poc_command(args)
     else:

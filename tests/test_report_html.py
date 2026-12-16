@@ -452,7 +452,7 @@ def test_html_renders_kev_badge_and_applicability_preconditions():
     host = _host(
         ip="10.0.0.12",
         risks=[_finding(cve="CVE-2023-3595", severity="Critical", kev=True)],
-        applicability=[{
+        cve_applicability=[{
             "cve": "CVE-2023-3595",
             "status": "confirmed",
             "confidence": "high",
@@ -466,3 +466,25 @@ def test_html_renders_kev_badge_and_applicability_preconditions():
     assert "CISA KEV" in out
     assert "CVE Applicability Preconditions" in out
     assert "confirmed" in out
+
+
+def test_applicability_section_uses_field_set_by_pipeline():
+    from ot_recon.core import applicability
+
+    host = _host(ip="10.0.0.13", vendor="Siemens", model="S7-1500", firmware="1.2.0")
+    applicability.annotate([host])
+    assert host["cve_applicability"]
+    out = render_html([host], scan_ctx=_ctx())
+    assert "CVE Applicability Preconditions" in out
+    assert host["cve_applicability"][0]["cve"] in out
+
+
+def test_inventory_table_has_zone_column_only_when_zones_exist():
+    without = render_html([_host()], scan_ctx=_ctx())
+    inventory = without.split("3. Asset Inventory")[1].split("</table>")[0]
+    assert "<th>Zone</th>" not in inventory
+
+    with_zones = render_html([_host(zone="process")], scan_ctx=_ctx())
+    inventory = with_zones.split("3. Asset Inventory")[1].split("</table>")[0]
+    assert "<th>Zone</th>" in inventory
+    assert "<td>process</td>" in inventory

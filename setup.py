@@ -20,7 +20,9 @@ setup(
         # wxPython has no universal prebuilt wheel - on Debian/Ubuntu,
         # install it via apt (python3-wxgtk4.0) rather than letting pip
         # try to compile it; see README for details.
-        "gui": ["gooey"],
+        # six is imported by Gooey's GUI modules but is not declared in its
+        # package metadata on Python 3.13+.
+        "gui": ["gooey", "six"],
         # Only needed if cve.live_lookup is enabled (NVD API calls).
         "cve-live": ["requests"],
     },

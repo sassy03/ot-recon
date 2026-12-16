@@ -562,7 +562,10 @@ def _section_inventory(data):
     if not data:
         return out[0] + '<p class="muted">No hosts were discovered.</p>'
 
-    out.append('<table class="data"><tr><th>Host</th><th>Purdue Level</th><th>Type</th><th>Vendor</th><th>Model</th><th>Firmware</th>'
+    show_zone = any(h.get("zone") for h in data)
+    out.append('<table class="data"><tr><th>Host</th>'
+               + ('<th>Zone</th>' if show_zone else '')
+               + '<th>Purdue Level</th><th>Type</th><th>Vendor</th><th>Model</th><th>Firmware</th>'
                '<th>Services</th><th>Risk</th><th>Coverage</th></tr>')
     for h in _sorted_hosts(data):
         protos = list(dict.fromkeys(
@@ -575,7 +578,8 @@ def _section_inventory(data):
         p_label, p_css = _purdue_level(h.get("type"))
         out.append(
             f'<tr><td><a href="#{_anchor(h["ip"])}">{_e(h.get("ip"))}</a></td>'
-            f'<td>{_badge(p_label, p_css)}</td>'
+            + (f'<td>{_e(h.get("zone") or "-")}</td>' if show_zone else '')
+            + f'<td>{_badge(p_label, p_css)}</td>'
             f'<td>{_e(h.get("type"))}</td>'
             f'<td>{_e(h.get("vendor") or "-")}</td><td>{_e(h.get("model") or "-")}</td>'
             f'<td>{_e(h.get("firmware") or "-")}</td><td>{_e(", ".join(protos) or "-")}</td>'
@@ -939,7 +943,7 @@ def _render_host(h):
         out.append('<p class="muted">No findings were raised for this host'
                    + (" - but see its coverage gaps below." if cov.get("gaps") else ".") + "</p>")
 
-    app_items = h.get("applicability") or []
+    app_items = h.get("cve_applicability") or h.get("applicability") or []
     if app_items:
         verdict_css = {
             "confirmed": "sev-critical",
