@@ -88,7 +88,8 @@ def build_demo_data():
                 {"port": 2222, "state": "open", "protocol": "EtherNet/IP", "category": "ot", "transport": "udp", "authentication": "none"},
                 {"port": 80, "state": "open", "protocol": "HTTP", "category": "it", "transport": "tcp", "authentication": "none"},
             ],
-            "keyswitch_mode": "REMOTE RUN",
+            "rockwell_keyswitch": "REMOTE RUN",
+            "cip_device_state": "Operational",
             "chassis_modules": [
                 {"slot": 0, "model": "1756-L83ES", "device_type": "Programmable Logic Controller", "firmware": "33.011"},
                 {"slot": 1, "model": "1756-L8SP", "device_type": "Safety Partner", "firmware": "33.011"},
@@ -154,8 +155,8 @@ def build_demo_data():
             ],
             "mlfb": "6ES7 315-2EH14-0AB0",
             "component_name": "LINE4_FILLING_PAC",
-            "keyswitch_mode": "REMOTE RUN",
-            "protection_level": 1,
+            "keyswitch_mode": "RUN-P",
+            "protection_level": "Level 1 (No Protection / Open)",
             "summary": "Siemens S7-300 PLC controlling filling valves and dosing actuators. Native SZL query extracted MLFB part number, firmware v3.3.12, and PLC component name.",
             "probes": [
                 {
@@ -170,8 +171,8 @@ def build_demo_data():
                         "Module Type: CPU 315-2 PN/DP\n"
                         "Order Number (MLFB): 6ES7 315-2EH14-0AB0\n"
                         "Firmware Revision: V 3.3.12\n"
-                        "Keyswitch Position: REMOTE RUN\n"
-                        "Protection Level: 1 (Open / No Password Required)"
+                        "Keyswitch Position: RUN-P\n"
+                        "Protection Level: Level 1 (No Protection / Open)"
                     ),
                     "error": None,
                 }
@@ -182,7 +183,7 @@ def build_demo_data():
                 "checks": [
                     {"check": "S7comm COTP Connection", "status": "completed", "detail": "COTP connection confirmed"},
                     {"check": "SZL 0x0011 Module Identification", "status": "completed", "detail": "MLFB and firmware extracted"},
-                    {"check": "SZL 0x0132 CPU Protection & State", "status": "completed", "detail": "Protection level 1, REMOTE RUN"},
+                    {"check": "SZL 0x0132 CPU Protection & State", "status": "completed", "detail": "Protection level 1, RUN-P"},
                 ],
             },
         },

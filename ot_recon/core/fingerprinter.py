@@ -174,6 +174,9 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
     host["keyswitch_mode"] = None
     host["protection_level"] = None
     host["protection_raw"] = None
+    host["s7_cpu_state"] = None
+    host["rockwell_keyswitch"] = None
+    host["cip_device_state"] = None
     host["chassis_modules"] = []
     host["controller_cpu"] = None
 
@@ -221,6 +224,9 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
                         host["evidence"].append(f"Protection: {s7_data['protection_level']}")
                     if s7_data.get("protection_raw"):
                         host["protection_raw"] = s7_data["protection_raw"]
+                    if s7_data.get("cpu_state"):
+                        host["s7_cpu_state"] = s7_data["cpu_state"]
+                        host["evidence"].append(f"CPU state: {s7_data['cpu_state']}")
 
                     host["s7_szl_status"] = dict(s7_data.get("szl_status") or {})
                     host["s7_szl_diagnostics"] = dict(s7_data.get("szl_diagnostics") or {})
@@ -247,6 +253,7 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
                         "duration_s": s7_data.get("duration_s"),
                         "output": (
                             f"MLFB: {s7_data.get('mlfb')}, FW: {s7_data.get('firmware')}, "
+                            f"CPU state: {s7_data.get('cpu_state')}, "
                             f"Mode selector: {s7_data.get('keyswitch_mode')}, "
                             f"Protection: {s7_data.get('protection_level')}, "
                             f"SZL: {host['s7_szl_status']}, "
@@ -384,6 +391,12 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
                         host["evidence"].append(f"Serial Number: {cip_data['serial_number']}")
                     if cip_data.get("device_type"):
                         host["evidence"].append(f"Device Type: {cip_data['device_type']}")
+                    if cip_data.get("keyswitch"):
+                        host["rockwell_keyswitch"] = cip_data["keyswitch"]
+                        host["evidence"].append(f"Keyswitch: {cip_data['keyswitch']}")
+                    if cip_data.get("device_state"):
+                        host["cip_device_state"] = cip_data["device_state"]
+                        host["evidence"].append(f"CIP device state: {cip_data['device_state']}")
 
                     # Backplane chassis walk (Rockwell PLC / comms adapter only)
                     chassis = []
@@ -428,7 +441,8 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
                         "duration_s": round(duration, 3),
                         "output": (
                             f"Vendor: {host.get('vendor')}, Model: {host.get('model')}, "
-                            f"FW: {host.get('firmware')}, Backplane walk: {walk_note}"
+                            f"FW: {host.get('firmware')}, Keyswitch: {cip_data.get('keyswitch')}, "
+                            f"Device state: {cip_data.get('device_state')}, Backplane walk: {walk_note}"
                         ),
                         "error": None,
                     })

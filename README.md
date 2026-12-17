@@ -14,22 +14,22 @@ For detailed operational specifications, protocol packet flows, and architectura
 ## Key Capabilities
 
 * **Native Read-Only Deep Protocol Inspection (`--deep`)**:
-  * **Siemens S7comm (Port 102)**: Direct ISO-on-TCP COTP handshake, SZL `0x0011` module identification (MLFB part numbers, firmware versions), SZL `0x001C` component name, and SZL `0x0132` CPU keyswitch state (`RUN` vs `REMOTE RUN`) and protection levels (Level 1 Open vs Level 2/3 Password).
-  * **Rockwell EtherNet/IP & CIP (Port 44818 / 2222)**: CIP `ListIdentity` discovery and full **Chassis Backplane Walking** (Slot 0-16 enumeration of Controllers, Safety Partners, Communication Bridges, and I/O modules).
+  * **Siemens S7comm (Port 102)**: Direct ISO-on-TCP COTP handshake, SZL `0x0011` module identification (MLFB part numbers, firmware versions), SZL `0x001C` component name, SZL `0x0424` CPU state for all S7 CPUs, SZL `0x0232` protection code when the CPU answers, and SZL `0x0132` mode selector for S7-300/400 (`RUN`, `RUN-P`, `STOP`, `MRES`).
+  * **Rockwell EtherNet/IP & CIP (Port 44818 / 2222)**: CIP `ListIdentity` discovery, keyswitch and CIP device state from Rockwell Identity, and full **Chassis Backplane Walking** (Slot 0-16 enumeration of Controllers, Safety Partners, Communication Bridges, and I/O modules).
   * **Modbus TCP (Port 502)**: Modbus Encapsulated Interface (MEI) Function Code 43 / Sub-function 14 reading VendorName, ProductCode, MajorMinorRevision, and UserApplicationName.
 * **Purdue Model (ISA-95) Hierarchy Mapping**:
   * Automatically classifies discovered industrial nodes into **L1 Safety (SIS)**, **L1 Basic Process Control**, **L2 Supervisory / HMI**, **L3 Operations / SCADA**, or **Unclassified / IT Hosts**.
 * **IEC 62443 Security Compliance Matrix**:
   * Evaluates discovered exposures against **IEC 62443-3-3** and **IEC 62443-4-2** Foundational Requirements:
     * **FR 1 (IAC)**: Unauthenticated industrial protocols.
-    * **FR 2 (UC)**: Keyswitch in `REMOTE RUN` or controller `Protection Level 1`.
+    * **FR 2 (UC)**: Keyswitch in a remote-programmable position or controller `Protection Level 1`.
     * **FR 3 (SI)**: Correlated Critical/High firmware CVEs.
     * **FR 4 (DC)**: Unencrypted HTTP/Telnet/FTP management services.
     * **FR 5 (RDF)**: Multi-protocol bridging and conduit separation risks.
 * **Visual Modular Chassis Rack Enclosure**:
   * Renders physical modular backplanes (e.g. Rockwell ControlLogix 1756) directly in reports with color-coded slots (CPU, COMM, I/O) and active status LEDs.
 * **High-Impact Operational Risk Alerts**:
-  * Dedicated alert callouts flagging critical OT conditions: physical keyswitch set to `REMOTE RUN` (over-the-wire logic overwrite exposure) and `Protection Level 1` (unrestricted memory access).
+  * Dedicated alert callouts flagging critical OT conditions: keyswitch in a remote-programmable position (over-the-wire logic overwrite exposure) and `Protection Level 1` (unrestricted memory access).
 * **Multi-Layer Safety Guardrails**:
   * Strict CIDR scope whitelisting, non-routable private space validation, automated scanner exclusion, polite timing profiles (`T2`, 200ms delay), and fail-closed JSONL audit logging (`output/audit/`).
 * **Air-Gap Ready, Zero-Script HTML Reports**:
@@ -49,6 +49,9 @@ python -m pip install -e .
 
 # Optional: Install GUI and live NVD API support (use the same Python you run the tool with)
 python -m pip install -e ".[gui,cve-live]"
+
+# Optional: Rockwell tag listing and values for `ot-recon tags` (needs pycomm3)
+python -m pip install -e ".[tags]"
 ```
 
 All scan artifacts (nmap XML, reports, history snapshots, audit log, NVD cache)
@@ -121,6 +124,32 @@ python -m ot_recon.main diff --from snapshot_1.json --to snapshot_2.json
 # Launch the desktop graphical interface (or run run-gui.bat on Windows)
 python -m ot_recon.gui
 ```
+
+### Controller Tags and Blocks (read-only)
+
+`ot-recon tags` is a separate read-only command for one controller.
+
+```bash
+# Rockwell: list controller and program tag definitions (pycomm3 needed)
+python -m ot_recon.main tags 192.168.1.10 --vendor rockwell
+
+# Rockwell: also read current values, export JSON and CSV
+python -m ot_recon.main tags 192.168.1.10 --vendor rockwell --values --format all --out output/plc_tags
+
+# Siemens: list blocks and read raw bytes from non-optimized DB1
+python -m ot_recon.main tags 192.168.1.11 --vendor siemens --db 1:0:16 --format json --out output/s7_data
+```
+
+Siemens uses the built-in classic S7 client. It lists blocks through S7comm
+userdata and reads raw bytes with S7 Read Var. It does not read symbolic tag
+names: classic S7 has no name service. Block inventory and DB reads need
+PUT/GET enabled. Optimized DBs refuse byte-offset reads. See the
+[command reference](docs/DOCUMENTATION.md#1010-ot-recon-tags) for all options.
+
+`tags` accepts one IPv4 address, checks the configured allowlist and exclude
+list, and writes an audit log to `output/audit/tags_*.jsonl`. It sends read
+requests only and never writes values, changes the CPU state, or downloads
+blocks.
 
 ### Passive Discovery (sends no packets)
 

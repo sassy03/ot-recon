@@ -3,12 +3,13 @@
 # Native, read-only Siemens S7comm client over RFC 1006 (ISO-on-TCP).
 #
 # Sends exactly: COTP Connection Request -> S7 Setup Communication -> up to
-# four "Read SZL" userdata requests. No writes, no PLC control functions.
+# five read-only userdata requests. No writes, no PLC control functions.
 #
-#   SZL 0x0011 / index 0x0000  module identification    -> MLFB, firmware
-#   SZL 0x001C / index 0x0000  component identification -> AS name, serial
-#   Classic S7-300/400: legacy protection/selector diagnostic
-#   Validated 1515-2 PN order number: operating-mode transition diagnostic
+#   SZL 0x0011 / index 0x0000  module identification      -> MLFB, firmware
+#   SZL 0x001C / index 0x0000  component identification   -> AS name, serial
+#   SZL 0x0424 / index 0x0000  current mode transition    -> CPU state
+#   SZL 0x0232 / index 0x0004  protection level           -> protection code
+#   SZL 0x0132 / index 0x0004  classic mode selector (S7-300/400 only)
 #
 # Replies are decoded structurally (S7 header -> userdata parameters -> SZL
 # header -> fixed-length records). If a reply is refused, truncated or
@@ -43,6 +44,12 @@ PROTECTION_TEXT = {
     1: "Level 1 (No Protection / Open)",
     2: "Level 2 (Write Protected)",
     3: "Level 3 (Read/Write Protected)",
+}
+
+# S7comm block types used by the read-only block inventory service.
+BLOCK_TYPES = {
+    0x38: "OB", 0x41: "DB", 0x42: "SDB", 0x43: "FC",
+    0x44: "SFC", 0x45: "FB", 0x46: "SFB",
 }
 
 # SZL 0x001C record index -> result key.
@@ -126,18 +133,48 @@ def _build_s7_read_var(area: int = 0x81, address: int = 0, length: int = 1, pdu_
     return _tpkt(_COTP_DT + header + params)
 
 
-def _build_s7_read_szl(szl_id: int, szl_index: int = 0x0000, pdu_ref: int = 0x0002) -> bytes:
-    """S7comm userdata job: CPU functions / Read SZL."""
-    header = struct.pack(">BBHHHH", S7_PROTOCOL_ID, ROSCTR_USERDATA, 0x0000, pdu_ref, 8, 8)
+def _build_s7_userdata(group: int, subfunction: int, data: bytes,
+                       pdu_ref: int = 0x0002, length: int = None) -> bytes:
+    header = struct.pack(">BBHHHH", S7_PROTOCOL_ID, ROSCTR_USERDATA, 0x0000,
+                         pdu_ref, 8, len(data))
     params = bytes([
         0x00, 0x01, 0x12,   # parameter head
         0x04,               # parameter length
         0x11,               # method: request
-        0x44,               # type 4 (request) / group 4 (CPU functions)
-        0x01,               # subfunction: Read SZL
+        0x40 | (group & 0x0F),
+        subfunction & 0xFF,
         0x00,               # sequence number
     ])
+    return _tpkt(_COTP_DT + header + params + data)
+
+
+def _build_s7_read_szl(szl_id: int, szl_index: int = 0x0000, pdu_ref: int = 0x0002) -> bytes:
+    """S7comm userdata job: CPU functions / Read SZL."""
     data = struct.pack(">BBHHH", 0xFF, 0x09, 4, szl_id, szl_index)
+    return _build_s7_userdata(0x04, 0x01, data, pdu_ref=pdu_ref)
+
+
+def _build_s7_list_blocks(pdu_ref: int = 0x0006) -> bytes:
+    """Read-only block functions: list block counts for every type."""
+    return _build_s7_userdata(0x03, 0x01, b"\x0A\x00\x00\x00", pdu_ref=pdu_ref)
+
+
+def _build_s7_list_blocks_of_type(block_type: int, pdu_ref: int = 0x0007) -> bytes:
+    """Read-only block functions: list block numbers for one type."""
+    data = struct.pack(">BBHBB", 0xFF, 0x09, 2, 0x30, block_type & 0xFF)
+    return _build_s7_userdata(0x03, 0x02, data, pdu_ref=pdu_ref)
+
+
+def _build_s7_userdata_followup(group: int, subfunction: int, sequence: int,
+                                pdu_ref: int = 0x0008) -> bytes:
+    """Follow-up request for a multi-PDU userdata answer (block list)."""
+    header = struct.pack(">BBHHHH", S7_PROTOCOL_ID, ROSCTR_USERDATA, 0x0000,
+                         pdu_ref, 12, 4)
+    params = struct.pack(">BBBBBBBBBBBB",
+                         0x00, 0x01, 0x12, 0x08,
+                         0x12, 0x40 | (group & 0x0F), subfunction & 0xFF,
+                         sequence & 0xFF, 0x00, 0x00, 0x00, 0x00)
+    data = b"\x0A\x00\x00\x00"
     return _tpkt(_COTP_DT + header + params + data)
 
 
@@ -329,30 +366,37 @@ def _parse_szl_001c(resp: bytes, res: dict) -> bool:
     return True
 
 
-_BENCH_1515_ORDER_NUMBER = "6ES7515-2AM01-0AB0"
 SZL_MODE_TRANSITION = 0x0424
 _MODE_LABELS = {
     1: "STOP (update)", 2: "STOP (memory reset)", 3: "STOP (self initialization)",
     4: "STOP (internal)", 5: "Startup (complete restart)", 7: "Restart", 8: "RUN",
     10: "HOLD", 13: "DEFECT",
 }
+_MODE_STATE = {
+    1: "STOP", 2: "STOP", 3: "STOP", 4: "STOP",
+    5: "STARTUP", 7: "STARTUP", 8: "RUN", 10: "HOLD", 13: "DEFECT",
+}
 
 
 def _parse_szl_0424(resp: bytes, res: dict) -> bool:
-    """Record requested/previous modes, not a live-state or selector reading."""
+    """Decode the current mode transition reported by SZL 0x0424.
+
+    The low nibble is the current mode. This is the CPU's reported state since
+    the last transition, not a separate live poll.
+    """
     parsed = _szl_records(resp, SZL_MODE_TRANSITION)
     if parsed is None or parsed[:2] != (SZL_MODE_TRANSITION, 0):
         return False
     _, offset, plen, dlen = _s7_header(resp)
     data = resp[offset + plen:offset + plen + dlen]
-    if (resp[offset + 9] != 0 or dlen != 32
-            or struct.unpack_from(">H", data, 2)[0] != 28
-            or struct.unpack_from(">HH", data, 8) != (20, 1)
-            or len(parsed[2]) != 1):
+    if (resp[offset + 9] != 0 or len(data) < 32
+            or struct.unpack_from(">H", data, 2)[0] < 28
+            or len(parsed[2]) < 1 or len(parsed[2][0]) < 4):
         return False
     record = parsed[2][0]
     mode = record[3]
     requested, previous = mode & 0x0F, mode >> 4
+    res["cpu_state"] = _MODE_STATE.get(requested, "UNKNOWN" if requested else None)
     res["operating_mode_transition"] = {
         "szl_id": "0x0424", "request_index": "0x0000",
         "event_id": f"0x{int.from_bytes(record[:2], 'big'):04X}",
@@ -368,25 +412,24 @@ SZL_CURRENT_PROTECTION_INDEX = 4
 
 
 def _parse_current_protection(resp: bytes, res: dict) -> bool:
-    """Accept one complete 40-byte standard-CPU record; do not infer rights."""
+    """Decode SZL 0x0232/0x0004 protection fields when the CPU answers."""
     parsed = _szl_records(resp, SZL_CURRENT_PROTECTION)
     if parsed is None or parsed[:2] != (SZL_CURRENT_PROTECTION, SZL_CURRENT_PROTECTION_INDEX):
         return False
-    _, offset, plen, dlen = _s7_header(resp)
-    data = resp[offset + plen:offset + plen + dlen]
-    if (resp[offset + 9] != 0 or dlen != 52
-            or struct.unpack_from(">H", data, 2)[0] != 48
-            or struct.unpack_from(">HH", data, 8) != (40, 1)
-            or len(parsed[2]) != 1):
+    if not parsed[2] or len(parsed[2][0]) < 10:
         return False
     rec = parsed[2][0]
-    index, _, _, current = struct.unpack_from(">4H", rec)
+    index, sch_schal, sch_par, current, bart_sch = struct.unpack_from(">5H", rec)
     if index != SZL_CURRENT_PROTECTION_INDEX:
         return False
     res["current_protection"] = {
         "szl_id": "0x0232", "request_index": "0x0004", "field": "sch_rel",
         "raw_code": current, "status": "reported" if current else "indeterminate",
+        "sch_schal": sch_schal, "sch_par": sch_par, "bart_sch": bart_sch,
     }
+    if current in PROTECTION_TEXT:
+        res["protection_level"] = PROTECTION_TEXT[current]
+        res["protection_level_num"] = current
     return True
 
 
@@ -425,6 +468,196 @@ def _parse_szl_0132(resp: bytes, res: dict) -> bool:
         return True
 
     return False
+
+
+def _userdata_payload(resp: bytes, group: int, subfunction: int):
+    """Return (payload, meta, error) for a block/userdata response."""
+    if not resp:
+        return None, {}, {"status": "no_reply"}
+    h = _s7_header(resp)
+    if h is None or h[0] != ROSCTR_USERDATA:
+        return None, {}, {"status": "unrecognized_reply"}
+    _, par_off, par_len, data_len = h
+    if par_len < 12 or resp[par_off + 4] != 0x12:
+        return None, {}, {"status": "unrecognized_reply"}
+    if ((resp[par_off + 5] & 0x0F) != (group & 0x0F)
+            or resp[par_off + 6] != (subfunction & 0xFF)):
+        return None, {}, {"status": "unrecognized_reply"}
+    error = struct.unpack_from(">H", resp, par_off + 10)[0]
+    if error:
+        return None, {}, {"status": "refused", "userdata_error": f"0x{error:04X}"}
+    meta = {"sequence": resp[par_off + 7], "last": resp[par_off + 9]}
+    d = par_off + par_len
+    if data_len < 4 or len(resp) < d + 4 or resp[d] != 0xFF:
+        if data_len >= 1 and len(resp) > d:
+            return None, meta, {"status": "refused", "return_code": f"0x{resp[d]:02X}"}
+        return None, meta, {"status": "unrecognized_reply"}
+    transport = resp[d + 1]
+    length = struct.unpack_from(">H", resp, d + 2)[0]
+    byte_len = length // 8 if transport == 0x04 else length
+    start = d + 4
+    if start + byte_len > len(resp):
+        return None, meta, {"status": "unrecognized_reply"}
+    return resp[start:start + byte_len], meta, None
+
+
+def _parse_list_blocks_payload(payload: bytes) -> dict:
+    counts = {}
+    for off in range(0, len(payload) - 3, 4):
+        block_type = payload[off + 1]
+        count = struct.unpack_from(">H", payload, off + 2)[0]
+        name = BLOCK_TYPES.get(block_type, f"0x{block_type:02X}")
+        counts[name] = count
+    return counts
+
+
+def _parse_block_number_payload(payload: bytes):
+    entries = []
+    for off in range(0, len(payload) - 3, 4):
+        entries.append(struct.unpack_from(">H", payload, off)[0])
+    return entries
+
+
+def _parse_read_var_data(resp: bytes) -> dict:
+    """Decode one Read Var data item, returning raw bytes on success."""
+    if not resp:
+        return {"status": "no_reply", "message": "no S7 reply received"}
+    h = _s7_header(resp)
+    if h is None or h[0] != ROSCTR_ACK_DATA or len(resp) < 19:
+        return {"status": "unrecognized_reply", "message": "reply is not an S7 ACK_DATA frame"}
+    _, par_off, par_len, data_len = h
+    err_class, err_code = resp[17], resp[18]
+    if err_class or err_code:
+        combined = (err_class << 8) | err_code
+        return {
+            "status": "blocked" if combined in _PARAM_BLOCK_ERROR_TEXT else "error",
+            "error": f"0x{combined:04X}",
+            "message": _PARAM_BLOCK_ERROR_TEXT.get(combined, f"S7 header error 0x{combined:04X}"),
+        }
+    if par_len < 2 or par_off + par_len > len(resp) or resp[par_off] != 0x04:
+        return {"status": "unrecognized_reply", "message": "reply is not a Read Var response"}
+    d = par_off + par_len
+    if data_len < 4 or len(resp) < d + 4:
+        return {"status": "unrecognized_reply", "message": "Read Var data item is missing"}
+    rc = resp[d]
+    if rc != 0xFF:
+        return {
+            "status": "blocked" if rc == 0x03 else "error",
+            "item_return_code_hex": f"0x{rc:02X}",
+            "message": _READ_VAR_RETURN_TEXT.get(rc, f"item return code 0x{rc:02X}"),
+        }
+    transport = resp[d + 1]
+    length = struct.unpack_from(">H", resp, d + 2)[0]
+    byte_len = length // 8 if transport == 0x04 else length
+    start = d + 4
+    if start + byte_len > len(resp):
+        return {"status": "unrecognized_reply", "message": "Read Var data is truncated"}
+    return {"status": "ok", "data": resp[start:start + byte_len],
+            "transport_size": transport, "length": length}
+
+
+def probe_read_db(ip: str, db_number: int, start: int = 0, length: int = 16,
+                  port: int = 102, timeout: float = 3.0,
+                  rack: int = 0, slot: int = 1) -> dict:
+    """Read raw bytes from one non-optimized S7 data block (read-only).
+
+    Uses classic S7 Read Var (area 0x84 = DB). S7-1200/1500 need PUT/GET
+    enabled, and optimized DBs refuse byte-offset reads.
+    """
+    if not 1 <= db_number <= 65535:
+        raise ValueError("DB number must be 1..65535")
+    if start < 0 or length < 1:
+        raise ValueError("start must be >= 0 and length must be >= 1")
+    result = {"db": db_number, "start": start, "length": length,
+              "status": "no_reply", "data_hex": "", "bytes_read": 0}
+    data = bytearray()
+    try:
+        with socket.create_connection((ip, port), timeout=timeout) as s:
+            s.settimeout(timeout)
+            s.sendall(_build_tpkt_cotp_cr(rack=rack, slot=slot))
+            resp = _recv_tpkt(s)
+            if len(resp) < 6 or resp[5] != 0xD0:
+                result["stage"] = "cotp"
+                return result
+            s.sendall(_build_s7_setup_comm())
+            if not _setup_comm_ok(_recv_tpkt(s)):
+                result["stage"] = "setup_communication"
+                return result
+            offset = 0
+            while offset < length:
+                chunk = min(200, length - offset)
+                addr = (db_number << 16) | (start + offset)
+                s.sendall(_build_s7_read_var(area=0x84, address=addr,
+                                             length=chunk, pdu_ref=0x0010 + offset))
+                part = _parse_read_var_data(_recv_tpkt(s))
+                if part.get("status") != "ok":
+                    result.update({k: v for k, v in part.items() if k != "data"})
+                    result["bytes_read"] = len(data)
+                    result["data_hex"] = data.hex()
+                    return result
+                data.extend(part["data"])
+                offset += chunk
+            result.update({"status": "ok", "data_hex": data.hex(),
+                           "bytes_read": len(data)})
+    except OSError as e:
+        result["message"] = str(e)
+    return result
+
+
+def list_blocks(ip: str, port: int = 102, timeout: float = 3.0,
+                rack: int = 0, slot: int = 1) -> dict:
+    """Read-only block inventory: counts per type and block numbers."""
+    result = {"status": "no_reply", "counts": {}, "blocks": {},
+              "requests": 0, "duration_s": 0.0}
+    started = time.monotonic()
+    try:
+        with socket.create_connection((ip, port), timeout=timeout) as s:
+            s.settimeout(timeout)
+            s.sendall(_build_tpkt_cotp_cr(rack=rack, slot=slot))
+            result["requests"] += 1
+            resp = _recv_tpkt(s)
+            if len(resp) < 6 or resp[5] != 0xD0:
+                result["stage"] = "cotp"
+                return result
+            s.sendall(_build_s7_setup_comm())
+            result["requests"] += 1
+            if not _setup_comm_ok(_recv_tpkt(s)):
+                result["stage"] = "setup_communication"
+                return result
+            s.sendall(_build_s7_list_blocks())
+            result["requests"] += 1
+            payload, meta, error = _userdata_payload(_recv_tpkt(s), 3, 1)
+            if error:
+                result.update(error)
+                return result
+            counts = _parse_list_blocks_payload(payload)
+            result["counts"] = counts
+            result["blocks"] = {name: [] for name in counts}
+            for block_type, name in BLOCK_TYPES.items():
+                if not counts.get(name):
+                    continue
+                s.sendall(_build_s7_list_blocks_of_type(block_type))
+                result["requests"] += 1
+                payload, meta, error = _userdata_payload(_recv_tpkt(s), 3, 2)
+                if error:
+                    result.setdefault("block_errors", {})[name] = error
+                    continue
+                numbers = _parse_block_number_payload(payload)
+                followups = 0
+                while meta.get("last") and followups < 50:
+                    s.sendall(_build_s7_userdata_followup(3, 2, meta.get("sequence", 0)))
+                    result["requests"] += 1
+                    payload, meta, error = _userdata_payload(_recv_tpkt(s), 3, 2)
+                    if error:
+                        break
+                    numbers.extend(_parse_block_number_payload(payload))
+                    followups += 1
+                result["blocks"][name] = numbers
+            result["status"] = "ok"
+    except OSError as e:
+        result["message"] = str(e)
+    result["duration_s"] = round(time.monotonic() - started, 3)
+    return result
 
 
 _READ_VAR_RETURN_TEXT = {
@@ -545,7 +778,9 @@ def probe_put_get(ip: str, port: int = 102, timeout: float = 3.0,
 _SZL_READS = (
     (SZL_MODULE_ID, 0x0000, 2, _parse_szl_0011),
     (SZL_COMPONENT_ID, 0x0000, 3, _parse_szl_001c),
-    (SZL_PROTECTION, SZL_PROTECTION_INDEX, 4, _parse_szl_0132),
+    (SZL_MODE_TRANSITION, 0x0000, 4, _parse_szl_0424),
+    (SZL_CURRENT_PROTECTION, SZL_CURRENT_PROTECTION_INDEX, 5, _parse_current_protection),
+    (SZL_PROTECTION, SZL_PROTECTION_INDEX, 6, _parse_szl_0132),
 )
 
 
@@ -590,25 +825,16 @@ def _try_query_s7(ip: str, port: int, timeout: float, rack: int, slot: int) -> d
                 "component_name": None,
                 "keyswitch_mode": None,
                 "protection_level": None,
+                "cpu_state": None,
                 "szl_status": {},
                 "szl_diagnostics": {},
             }
 
-            # One extra fixed read; the model gate below runs after discovery
-            # of the catalog order number from the module-identification reply.
-            reads = _SZL_READS + ((SZL_CURRENT_PROTECTION, SZL_CURRENT_PROTECTION_INDEX,
-                                   5, _parse_current_protection),)
-            for szl_id, index, pdu_ref, parser in reads:
-                if szl_id == SZL_CURRENT_PROTECTION:
-                    order = (res.get("mlfb") or "").replace(" ", "").upper()
-                    if order != _BENCH_1515_ORDER_NUMBER or res.get("mlfb_record_id") != "0x0001":
-                        continue
+            for szl_id, index, pdu_ref, parser in _SZL_READS:
                 if szl_id == SZL_PROTECTION:
-                    order = (res.get("mlfb") or "").replace(" ", "").upper()
-                    if order == _BENCH_1515_ORDER_NUMBER and res.get("mlfb_record_id") == "0x0001":
-                        res["szl_status"]["0x0132"] = "not_attempted"
-                        szl_id, index, parser = SZL_MODE_TRANSITION, 0, _parse_szl_0424
-                    elif res.get("model_family") not in {"S7-300", "S7-400"}:
+                    # 0x0132 carries the classic selector map. S7-1200/1500
+                    # have no physical mode selector and use 0x0424 above.
+                    if res.get("model_family") not in {"S7-300", "S7-400"}:
                         res["szl_status"]["0x0132"] = "not_attempted"
                         continue
                 key = f"0x{szl_id:04X}"

@@ -17,7 +17,7 @@ Traditional IT security scanners (e.g., Nessus, Qualys, OpenVAS, aggressive Nmap
 OT-Recon solves this paradigm by enforcing **deterministic, passive-where-possible, read-only active inspection**:
 1. **Safety-First Non-Disruptive Operations**: All queries adhere strictly to vendor protocol specifications (RFC 1006 / ISO-on-TCP, CIP Specification Volume 1, Modbus Application Protocol v1.1b). No write requests, no force-coil commands, and no exploit payloads are ever generated.
 2. **Deterministic Deep Protocol Telemetry**: Interacts directly with controllers at the native protocol layer to extract hardware order numbers (MLFB), physical rack backplanes, firmware revisions, and hardware keyswitch states.
-3. **Operational Risk Grounding**: Evaluates risks not merely by software vulnerabilities, but by physical operational postures (e.g., CPU keyswitches left in `REMOTE RUN`, unauthenticated controller access levels).
+3. **Operational Risk Grounding**: Evaluates risks not merely by software vulnerabilities, but by operational postures (e.g., CPU keyswitches in a remote-programmable position, unauthenticated controller access levels).
 4. **Transparent Limitation Reporting**: Embraces an honest assessment model. The report explicitly documents what was *not* assessed, ensuring operators never mistake "no findings" for "secure".
 
 ---
@@ -58,7 +58,7 @@ OT-Recon executes a deterministic 9-stage assessment pipeline:
 │ 4. Read-Only Fingerprinting & Native Deep Inspection       │
 │    • Standard Fingerprinting: Nmap safe NSE scripts        │
 │    • [Unified --deep Option]: Native Python Scapy Probes   │
-│      - S7comm: SZL 0x0011 (MLFB/FW) & SZL 0x0132 (Key/Prot)│
+│      - S7comm: SZL 0x0011/0x001C, 0x0424 state, 0x0232/0x0132   │
 │      - EtherNet/IP: CIP Identity & Chassis Backplane Walk  │
 │      - Modbus TCP: Function 43/14 MEI Device Readout       │
 └─────────────────────────────┬──────────────────────────────┘
@@ -122,15 +122,13 @@ Siemens S7-300, S7-400, S7-1200, and S7-1500 controllers communicate over ISO-on
 * **SZL Diagnostics (System Status List / Teilsysteme)**:
   - **SZL ID `0x0011` / Index `0x0001` (Module Identification)**: Extracts exact Siemens order code (MLFB), e.g., `6ES7 315-2EH14-0AB0`, hardware release version, and exact firmware revision (e.g., `v3.3.12`).
   - **SZL ID `0x001C` (Component Identification)**: Extracts the plant engineer's configured system name, project identifier, and module installation location.
-  - **SZL ID `0x0132` / Index `0x0004` (CPU Protection & Operational State)**:
-    - **Keyswitch Position**: Reads the physical or logical front-panel switch:
-      - `RUN`: Hardware execution locked; remote logic upload/download is physically inhibited.
-      - `REMOTE RUN`: Remote engineering stations can initiate firmware uploads, stop/pause CPU execution, and modify ladder logic over the wire.
-      - `STOP`: Controller halted; process outputs disabled.
-    - **Protection Level**:
-      - `Level 1`: No password protection configured. Any workstation on the network can read/write data blocks, force coils, and stop the PLC.
-      - `Level 2`: Write protection enabled; read access unrestricted.
-      - `Level 3`: Full read/write password protection enabled.
+  - **SZL ID `0x0424` / Index `0x0000` (Operating Mode)**: Queried for every S7 CPU. The low nibble of the mode byte gives the reported CPU state: `8` RUN, `1-4` STOP, `5/7` STARTUP, `10` HOLD, `13` DEFECT. This is a scan-time snapshot, not a continuous poll.
+  - **SZL ID `0x0232` / Index `0x0004` (Protection)**: Queried for every S7 CPU. The `sch_rel` code maps to protection level: `1` Level 1 (No Protection / Open), `2` Level 2 (Write Protected), `3` Level 3 (Read/Write Protected). Other codes stay raw because their meaning is not verified. An unanswered query is not treated as an open CPU.
+  - **SZL ID `0x0132` / Index `0x0004` (Mode Selector, S7-300/400 only)**: Queried only for S7-300 and S7-400. S7-1200/1500 CPUs have no front-panel mode selector. Selector values are `RUN`, `RUN-P`, `STOP`, and `MRES`:
+    - `RUN`: Mode selector locked in RUN; local changes are limited.
+    - `RUN-P`: Remote programming is possible when protection allows it. A station on the network can change the program and switch RUN/STOP.
+    - `STOP`: Controller halted; process outputs disabled.
+    - `MRES`: Memory reset position.
 
 ### 3.2 Rockwell Automation EtherNet/IP & CIP (Port 44818 / TCP, Port 2222 / UDP)
 Allen-Bradley ControlLogix, CompactLogix, and MicroLogix PLCs utilize the Common Industrial Protocol (CIP) encapsulated within EtherNet/IP.
@@ -138,6 +136,7 @@ Allen-Bradley ControlLogix, CompactLogix, and MicroLogix PLCs utilize the Common
 * **CIP Identity Registration**:
   1. Issues EtherNet/IP `ListIdentity` command (`0x0063`) to broadcast/unicast address.
   2. Extracts Vendor ID (`1` = Rockwell Automation), Device Type (`0x0E` = Programmable Logic Controller), Product Code, Major/Minor Firmware Revision, Serial Number, and Device Name (e.g., `1756-L83ES/B GuardLogix 5580`).
+* **Keyswitch and Device State**: Rockwell vendor ID `1` identity replies also carry the keyswitch in the Identity status bytes (`RUN`, `REMOTE RUN`, `PROG`, `REMOTE PROG`) and a CIP device state byte (`Operational`, `Standby`, faults, and so on). The two fields are stored separately from Siemens selector data.
 * **Multi-Slot Chassis & Backplane Enumeration**:
   1. Establishes an explicit messaging session via `RegisterSession` (`0x0065`).
   2. Traverses backplane slots (Slots 0 through 16) by sending CIP `GetAttributeList` / `GetAttributeAll` queries to Class `0x01` (Identity Object), Instance `0x01`, routed across the local chassis backplane (`Path: [0x01, Slot]`).
@@ -230,7 +229,7 @@ OT-Recon evaluates scan telemetry against the international standard for industr
 
 #### FR 2: Use Control & Mode Authorization (UC)
 - **Standard Reference**: `IEC 62443-3-3 SR 2.1 / 2.3`
-- **Assessment Condition**: Keyswitch in `REMOTE RUN` or controller configured with `Protection Level 1` (open memory).
+- **Assessment Condition**: Keyswitch in a remote-programmable position (Siemens `RUN-P` or Rockwell `REMOTE RUN`/`REMOTE PROG`) or controller configured with `Protection Level 1` (open memory).
 - **Primary Risk**: Network-borne ladder logic overwrites, diagnostic force-coils, and CPU halt commands can occur without physical cabinet access.
 - **Recommended Control**: Enforce physical keyswitch rotation to **`RUN (Hard Lock)`** during active plant production. Enforce memory block read/write protection passwords.
 
@@ -284,7 +283,7 @@ OT-Recon avoids subjective risk scores by calculating a quantitative, mathematic
 $$\text{Risk Score} = \min\left(100, \;\sum (\text{Severity Weights}) \times \text{Asset Multiplier}\right)$$
 
 ### Finding Severity Weights:
-- **Critical Finding**: 40 points (e.g., RCE vulnerability, keyswitch in REMOTE RUN with known exploit path)
+- **Critical Finding**: 40 points (e.g., RCE vulnerability, remote-programmable keyswitch with known exploit path)
 - **High Finding**: 20 points (e.g., Unauthenticated Modbus TCP control, VNC exposed without encryption)
 - **Medium Finding**: 10 points (e.g., Cleartext HTTP administrative interface, SNMP default community)
 - **Low Finding**: 3 points (e.g., SSH management open, banner info disclosure)
@@ -320,7 +319,7 @@ Reports generated by OT-Recon (`--format html` or `ot-recon report`) are designe
   - Light-slate **Digital & Analog I/O** cards with slot indices, part numbers, and firmware revisions.
 * **High-Impact Operational Callouts**:
   Special alert banners highlight critical physical conditions:
-  - 🚨 **`REMOTE RUN` Alert**: Warns of network ladder logic rewrite exposure.
+  - 🚨 **Remote-Programmable Keyswitch Alert**: Warns of network ladder logic rewrite exposure (Siemens `RUN-P`, Rockwell `REMOTE RUN`/`REMOTE PROG`).
   - ⚠️ **`Protection Level 1` Alert**: Warns of open memory access without password validation.
 * **Print & PDF Optimized**: Integrated `@media print` rules strip sticky navigation bars and format clean page-breaks suitable for formal engineering submissions.
 
@@ -488,11 +487,63 @@ module contract.
 
 ---
 
+### 10.10 `ot-recon tags`
+Reads controller data with read-only requests. The command accepts one IPv4
+address and checks the configured allowlist and exclude list.
+
+```bash
+ot-recon tags <target> [OPTIONS]
+```
+
+```bash
+# Rockwell: list tags and data types (needs the `tags` extra with pycomm3)
+ot-recon tags 192.168.1.10 --vendor rockwell
+
+# Rockwell: read current values and write JSON plus CSV
+ot-recon tags 192.168.1.10 --vendor rockwell --values --format all --out output/plc_tags
+
+# Siemens: list blocks and read 16 raw bytes from DB1 offset 0
+ot-recon tags 192.168.1.11 --vendor siemens --db 1:0:16 --format json
+```
+
+| Flag | Description | Default |
+| :--- | :--- | :--- |
+| `--vendor auto\|rockwell\|siemens` | Choose the protocol, or detect with read-only probes. | `auto` |
+| `--port <n>` | Protocol port (`44818` Rockwell, `102` Siemens). | Vendor default |
+| `--slot <n>` | Rockwell CPU slot for the connection path. | Use the IP path directly |
+| `--program <name>` | Rockwell tag scope: `*` all, `controller`, or a program name. | `*` |
+| `--values` | Read current Rockwell tag values. | Metadata only |
+| `--max-value-tags <n>` | Cap on Rockwell tags read for values. | `200` |
+| `--db DB:START:LENGTH` | Siemens raw DB read; repeat for more ranges. | None |
+| `--no-blocks` | Skip Siemens block inventory. | Blocks listed |
+| `--timeout <s>` | Per-request timeout in seconds. | `3` |
+| `--format table\|json\|csv\|all` | Output format. | `table` |
+| `--out <path>` | Base path for JSON/CSV export. | `output/tags_<ip>_<timestamp>` |
+| `--config <path>` | Site config YAML. | None |
+| `--scope <cidr>` | Refuse unless the target is inside these networks. | From config |
+| `--force` | Allow a non-private target (still one IPv4 host). | False |
+
+Rockwell uses `pycomm3.LogixDriver` with `init_tags=False`. It reads identity,
+keyswitch, tag definitions, data types, and optional values. It never calls
+`write()` or a clock setter. Install the optional extra with
+`python -m pip install -e ".[tags]"`.
+
+Siemens uses the built-in classic S7 client. It reads identity, CPU state and
+protection, lists blocks through S7comm userdata, and reads raw DB bytes with
+S7 Read Var. Classic S7 has no symbolic tag name service. Block and DB reads
+need PUT/GET enabled. Optimized DBs refuse byte-offset reads. An unanswered
+SZL query stays unknown; the tool does not assume an open CPU.
+
+Every run writes `output/audit/tags_*.jsonl`. JSON and CSV exports go under
+`output/` unless `--out` sets another base path.
+
+---
+
 ## 11. Desktop GUI Guide
 
 The GUI is a Gooey form on top of the same commands as the CLI. It has no separate scanning logic.
 
-1. **Actions sidebar**: pick one command: `scan`, `passive`, `drift`, `diff`, `history`, `report`, `demo`, or `poc`.
+1. **Actions sidebar**: pick one command: `scan`, `passive`, `drift`, `diff`, `history`, `report`, `demo`, `tags`, or `poc`.
 2. **Command form**: each action shows the same options and defaults as the CLI. File paths use native file pickers. `poc` has its own sub-actions: `list`, `scaffold`, `assess`, and `validate`.
 3. **Start**: the form runs the matching CLI handler and shows its console output in the built-in log panel. Progress comes from the fingerprinter's `Fingerprinted N/M` lines.
 4. **Exports and history**: results go to the same `output/` files as the CLI (`report`, `history`, HTML/JSON/CSV), so reports from both front ends are identical.
@@ -603,7 +654,7 @@ ot-recon demo
 
 This generates `output/demonstration_ot_recon_report.html`, synthesizing a complete multi-vendor industrial environment:
 1. **Rockwell GuardLogix 5580 Safety Controller** (`10.10.40.10`) with 5-slot backplane chassis rack.
-2. **Siemens SIMATIC S7-300 PLC** (`10.10.40.20`) with MLFB `6ES7 315-2EH14-0AB0` and keyswitch in `REMOTE RUN`.
+2. **Siemens SIMATIC S7-300 PLC** (`10.10.40.20`) with MLFB `6ES7 315-2EH14-0AB0` and mode selector in `RUN-P`.
 3. **Schneider Electric Modicon M340 PLC** (`10.10.40.30`) with Modbus MEI identification.
 4. **Siemens Comfort Panel HMI** (`10.10.40.50`) with VNC remote access.
 5. **Plant SCADA / Historian Gateway** (`10.10.40.100`) running OPC UA.
@@ -617,7 +668,7 @@ This generates `output/demonstration_ot_recon_report.html`, synthesizing a compl
 
 #### Q: Can running `--deep` trip or fault a running PLC?
 **A**: No. The `--deep` engine generates strictly standard read queries:
-- For Siemens: COTP CR + Setup Communication + Read SZL (read-only diagnostic list).
+- For Siemens: COTP CR + Setup Communication + Read SZL (`0x0011`, `0x001C`, `0x0424`, `0x0232`; `0x0132` for S7-300/400 only).
 - For Rockwell: ListIdentity + GetAttributeList (standard CIP browse commands used by RSLinx/FactoryTalk).
 - For Modbus: Function 43/14 (standard device identification).
 No write requests, memory overwrites, or malformed packets are ever transmitted.

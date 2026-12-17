@@ -17,7 +17,7 @@ from gooey import Gooey, GooeyParser
 
 from ot_recon.main import (
     run_scan, run_diff, run_history, run_report, run_demo,
-    run_passive, run_drift, run_poc_command,
+    run_passive, run_drift, run_poc_command, run_tags,
 )
 
 
@@ -297,6 +297,48 @@ def make_gui_parser():
         help="Where to save the HTML file (blank = output/demonstration_ot_recon_report.html)"
     )
 
+    # --- tags: read-only controller tags / blocks ---
+    tags_p = subparsers.add_parser(
+        "tags",
+        help="Read controller identity, tags, data types and blocks (read-only)",
+        description=(
+            "Collect controller data with read-only requests. Rockwell uses optional "
+            "pycomm3 to list tags and (with --values) read current values. Siemens lists "
+            "blocks and optionally reads raw bytes from non-optimized DBs."
+        ),
+        **no_color,
+    )
+    tags_p.add_argument("target", help="Single controller IPv4 address")
+    tags_p.add_argument(
+        "--vendor", choices=["auto", "rockwell", "siemens"], default="auto",
+        help="Controller vendor (default: auto-detect)",
+    )
+    tags_p.add_argument("--port", type=int, default=None,
+                        help="Protocol port override (44818 for Rockwell, 102 for Siemens)")
+    tags_p.add_argument("--slot", type=int, default=None,
+                        help="Rockwell CPU slot (default: use the IP path directly)")
+    tags_p.add_argument("--program", default="*",
+                        help="Rockwell tag scope: '*' all, 'controller', or a program name")
+    tags_p.add_argument("--values", action="store_true",
+                        help="Read current Rockwell tag values (default: metadata only)")
+    tags_p.add_argument("--max-value-tags", type=int, default=200,
+                        help="Maximum number of Rockwell tags to read values for (default: 200)")
+    tags_p.add_argument("--db", action="append", default=[], metavar="DB:START:LENGTH",
+                        help="Siemens read-only raw DB read, e.g. --db 1:0:16 (repeatable)")
+    tags_p.add_argument("--no-blocks", action="store_true",
+                        help="Skip Siemens block inventory")
+    tags_p.add_argument("--timeout", type=float, default=3.0,
+                        help="Per-request timeout in seconds (default: 3)")
+    tags_p.add_argument("--format", choices=["table", "json", "csv", "all"], default="table",
+                        help="Output format (default: table)")
+    tags_p.add_argument("--out", widget="FileSaver", default=None,
+                        help="Base output path for JSON/CSV (default: output/tags_<ip>_<timestamp>)")
+    tags_p.add_argument("--config", widget="FileChooser", default=None, help="Site config YAML")
+    tags_p.add_argument("--scope", default=None,
+                        help="Refuse unless the target is inside these comma-separated networks")
+    tags_p.add_argument("--force", action="store_true",
+                        help="Allow a non-private target (still exactly one IPv4 host)")
+
     # --- poc: lab-gated CVE PoC development harness ---
     poc_p = subparsers.add_parser(
         "poc",
@@ -440,6 +482,8 @@ def gui_main():
         run_passive(args)
     elif args.command == "drift":
         run_drift(args)
+    elif args.command == "tags":
+        run_tags(args)
     elif args.command == "poc":
         run_poc_command(args)
 

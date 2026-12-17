@@ -303,6 +303,47 @@ def build_parser():
         help="Where to write the HTML file (default: output/demonstration_ot_recon_report.html)"
     )
 
+    # --- tags: read-only controller tags / blocks ---
+    tags_p = subparsers.add_parser(
+        "tags",
+        help="Read controller identity, tags, data types and blocks (read-only)",
+        description=(
+            "Collect controller data with read-only requests. Rockwell uses optional "
+            "pycomm3 to list tags and (with --values) read current values. Siemens lists "
+            "blocks and optionally reads raw bytes from non-optimized DBs."
+        ),
+    )
+    tags_p.add_argument("target", help="Single controller IPv4 address")
+    tags_p.add_argument(
+        "--vendor", choices=["auto", "rockwell", "siemens"], default="auto",
+        help="Controller vendor (default: auto-detect)",
+    )
+    tags_p.add_argument("--port", type=int, default=None,
+                        help="Protocol port override (44818 for Rockwell, 102 for Siemens)")
+    tags_p.add_argument("--slot", type=int, default=None,
+                        help="Rockwell CPU slot (default: use the IP path directly)")
+    tags_p.add_argument("--program", default="*",
+                        help="Rockwell tag scope: '*' all, 'controller', or a program name")
+    tags_p.add_argument("--values", action="store_true",
+                        help="Read current Rockwell tag values (default: metadata only)")
+    tags_p.add_argument("--max-value-tags", type=int, default=200,
+                        help="Maximum number of Rockwell tags to read values for (default: 200)")
+    tags_p.add_argument("--db", action="append", default=[], metavar="DB:START:LENGTH",
+                        help="Siemens read-only raw DB read, e.g. --db 1:0:16 (repeatable)")
+    tags_p.add_argument("--no-blocks", action="store_true",
+                        help="Skip Siemens block inventory")
+    tags_p.add_argument("--timeout", type=float, default=3.0,
+                        help="Per-request timeout in seconds (default: 3)")
+    tags_p.add_argument("--format", choices=["table", "json", "csv", "all"], default="table",
+                        help="Output format (default: table)")
+    tags_p.add_argument("--out", default=None,
+                        help="Base output path for JSON/CSV (default: output/tags_<ip>_<timestamp>)")
+    tags_p.add_argument("--config", default=None, help="Site config YAML")
+    tags_p.add_argument("--scope", default=None,
+                        help="Refuse unless the target is inside these comma-separated networks")
+    tags_p.add_argument("--force", action="store_true",
+                        help="Allow a non-private target (still exactly one IPv4 host)")
+
     # --- poc: lab-gated CVE PoC development harness ---
     poc_p = subparsers.add_parser(
         "poc",
@@ -1085,6 +1126,106 @@ def _select_host(loaded, ip=None):
     raise ValueError("multiple hosts found; pass --ip to choose one")
 
 
+def run_tags(args):
+    """Read controller tags/blocks with read-only requests."""
+    import ipaddress
+
+    from ot_recon.core import tags
+
+    config = load_config(getattr(args, "config", None))
+
+    try:
+        addr = ipaddress.IPv4Address(str(args.target).strip())
+    except ValueError:
+        print("[-] tags needs one IPv4 address (no subnet or hostname).")
+        raise SystemExit(2)
+
+    scope_cfg = config.get("scope") or {}
+    try:
+        guardrails.check_target(
+            str(addr),
+            allowed=scope_cfg.get("allowed") or None,
+            cli_scope=getattr(args, "scope", None),
+            max_addresses=1,
+            force=getattr(args, "force", False),
+        )
+        excludes = guardrails.parse_exclusions(scope_cfg.get("exclude"))
+        if any(addr in net for net in excludes):
+            print(f"[-] {addr} is in the configured exclude list.")
+            raise SystemExit(2)
+    except guardrails.ScopeError as e:
+        print(f"[-] {e}")
+        raise SystemExit(2)
+
+    db_reads = []
+    for spec in getattr(args, "db", None) or []:
+        try:
+            db_reads.append(tags.parse_db_spec(spec))
+        except ValueError as e:
+            print(f"[-] {e}")
+            raise SystemExit(2)
+
+    _open_audit(config, prefix="tags")
+    runner.log_event("tags_start", target=str(addr), vendor=args.vendor,
+                     values=bool(args.values), db=list(getattr(args, "db", None) or []))
+    try:
+        vendor = args.vendor
+        if vendor == "auto":
+            vendor, _ = tags.detect_vendor(str(addr), timeout=args.timeout)
+            if not vendor:
+                print(f"[-] No readable Siemens S7 or Rockwell EtherNet/IP identity from {addr}.")
+                raise SystemExit(1)
+
+        if vendor == "rockwell":
+            port = args.port or 44818
+            result = tags.read_rockwell(
+                str(addr), port=port, slot=args.slot, program=args.program,
+                values=args.values, timeout=args.timeout,
+                max_value_tags=args.max_value_tags,
+            )
+        else:
+            port = args.port or 102
+            result = tags.read_siemens(
+                str(addr), port=port, timeout=args.timeout,
+                db_reads=db_reads, include_blocks=not args.no_blocks,
+            )
+
+        runner.log_event("tags_result", target=str(addr), vendor=result.get("vendor"),
+                         summary=result.get("summary"), warnings=result.get("warnings"))
+    except tags.TagsError as e:
+        runner.log_event("tags_error", target=str(addr), error=str(e))
+        print(f"[-] {e}")
+        raise SystemExit(2)
+    finally:
+        runner.reset()
+
+    out_fmt = args.format
+    if args.out and out_fmt == "table":
+        out_fmt = "json"
+
+    if out_fmt == "table":
+        print(tags.format_result(result))
+        return
+
+    ts = datetime.now().astimezone().strftime("%Y%m%d_%H%M%S")
+    base = Path(args.out) if args.out else OUTPUT_DIR / f"tags_{str(addr).replace('.', '_')}_{ts}"
+    base.parent.mkdir(parents=True, exist_ok=True)
+    written = []
+    if out_fmt in ("json", "all"):
+        path = base.with_suffix(".json")
+        path.write_text(json.dumps(result, indent=2, ensure_ascii=False, default=str),
+                        encoding="utf-8")
+        written.append(str(path))
+    if out_fmt in ("csv", "all"):
+        path = base.with_suffix(".csv")
+        path.write_text(tags.result_to_csv(result), encoding="utf-8")
+        written.append(str(path))
+    for path in written:
+        print(f"[+] Wrote {path}")
+    if out_fmt == "all":
+        print(tags.format_result(result))
+
+
 def run_poc_command(args):
     """Dispatch `ot-recon poc ...` (list / scaffold / assess / validate)."""
 
@@ -1214,6 +1355,8 @@ def main():
         run_report(args)
     elif args.command == "demo":
         run_demo(args)
+    elif args.command == "tags":
+        run_tags(args)
     elif args.command == "poc":
         run_poc_command(args)
     else:

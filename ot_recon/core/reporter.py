@@ -126,6 +126,11 @@ def generate_report(data):
                 ks = host.get("keyswitch_mode") or "-"
                 prot = host.get("protection_level") or "-"
                 console.print(f"  [bold]Security Posture:[/bold] Keyswitch: [yellow]{_e(ks)}[/yellow] | Protection: [cyan]{_e(prot)}[/cyan]")
+            if host.get("rockwell_keyswitch") or host.get("cip_device_state"):
+                console.print(
+                    f"  [bold]CIP State:[/bold] Keyswitch: [yellow]{_e(host.get('rockwell_keyswitch') or '-')}[/yellow] "
+                    f"| Device state: [cyan]{_e(host.get('cip_device_state') or '-')}[/cyan]"
+                )
 
             for r in sorted(
                 host["risks"],

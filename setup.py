@@ -25,6 +25,8 @@ setup(
         "gui": ["gooey==1.0.8.1", "six"],
         # Only needed if cve.live_lookup is enabled (NVD API calls).
         "cve-live": ["requests"],
+        # Optional Rockwell tag listing/values via `ot-recon tags`.
+        "tags": ["pycomm3>=1.2.14"],
     },
     entry_points={
         'console_scripts': [

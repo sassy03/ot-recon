@@ -60,6 +60,20 @@ def test_cip_parse_identity_item_valid():
     assert parsed["state"] == 3
 
 
+def test_cip_parse_identity_item_keyswitch_and_device_state():
+    name_bytes = b"1756-L83E/B"
+    ident_body = struct.pack(
+        "<HHHBBHI",
+        1, 0x0E, 166, 32, 11, 0x3060, 0x12345678,
+    ) + bytes([len(name_bytes)]) + name_bytes + bytes([0x03])
+
+    parsed = cip.parse_identity_item(ident_body, has_encap_header=False)
+
+    assert parsed["keyswitch"] == "REMOTE RUN"
+    assert parsed["device_state"] == "Operational"
+    assert parsed["status_hex"] == "0x3060"
+
+
 def test_cip_parse_identity_item_too_short():
     assert cip.parse_identity_item(b"\x00" * 5) == {}
 
@@ -241,6 +255,8 @@ def test_s7_identifies_s7_300_module_component_and_protection():
             _s7_component_record(0x0001, "LINE1_PLC"),
             _s7_component_record(0x0005, "S C-AB1234"),
         ])
+        + _s7_userdata_reply(0x0424, 0, 20, [_s7_mode_transition_record(0x4101, 0x28)])
+        + _s7_userdata_reply(0x0232, 4, 40, [_s7_current_protection_record(4, 1)])
         + _s7_userdata_reply(0x0132, 4, 12, [_s7_protection_record(4, 1, 0, 1, 2)])
     )
 
@@ -256,11 +272,13 @@ def test_s7_identifies_s7_300_module_component_and_protection():
     assert info["component_name"] == "LINE1_PLC"
     assert info["serial_number"] == "S C-AB1234"
     assert info["keyswitch_mode"] == "RUN-P"
+    assert info["cpu_state"] == "RUN"
     assert info["protection_level"] == "Level 1 (No Protection / Open)"
     assert info["protection_level_num"] == 1
     assert (info["rack"], info["slot"]) == (0, 2)
-    assert info["szl_status"] == {"0x0011": "ok", "0x001C": "ok", "0x0132": "ok"}
-    assert info["requests"] == 5
+    assert info["szl_status"] == {"0x0011": "ok", "0x001C": "ok",
+                                 "0x0424": "ok", "0x0232": "ok", "0x0132": "ok"}
+    assert info["requests"] == 7
 
 
 def test_s7_bench_1515_reads_mode_transition_not_selector_position():
@@ -292,8 +310,32 @@ def test_s7_bench_1515_reads_mode_transition_not_selector_position():
 
     assert info["current_protection"]["raw_code"] == 2
     assert info["current_protection"]["status"] == "reported"
+    assert info["cpu_state"] == "RUN"
+    assert info["protection_level"] == "Level 2 (Write Protected)"
     # A 1500 has no mode selector, so no keyswitch position is invented.
     assert info["keyswitch_mode"] is None
+
+
+def test_s7_1500_other_model_reads_state_and_protection():
+    stream = (
+        _s7_connection_confirm()
+        + _s7_setup_comm_ack()
+        + _s7_userdata_reply(0x0011, 0, 28, [
+            _s7_module_record(0x0001, "6ES7 512-1AK02-0AB0"),
+            _s7_module_record(0x0007, "CPU 1512C-1 PN"),
+        ])
+        + _s7_userdata_reply(0x001C, 0, 34, [_s7_component_record(0x0001, "LINE3_PLC")])
+        + _s7_userdata_reply(0x0424, 0, 20, [_s7_mode_transition_record(0x4201, 0x83)])
+        + _s7_userdata_reply(0x0232, 4, 40, [_s7_current_protection_record(4, 1)])
+    )
+
+    with patch("socket.create_connection", return_value=_StreamSock(stream)):
+        info = s7.query_s7_info("10.0.0.1", slots=(1,))
+
+    assert info["model_family"] == "S7-1500"
+    assert info["szl_status"]["0x0132"] == "not_attempted"
+    assert info["cpu_state"] == "STOP"
+    assert info["protection_level"] == "Level 1 (No Protection / Open)"
 
 
 def test_s7_reply_diagnostic_refusal_is_explained_not_guessed():

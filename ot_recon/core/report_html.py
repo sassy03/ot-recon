@@ -19,7 +19,7 @@ from collections import Counter
 from datetime import datetime, timezone
 
 from ot_recon import __version__
-from ot_recon.core.coverage import s7_bench_live_state, s7_protection_reply_detail
+from ot_recon.core.coverage import s7_cpu_state, s7_protection_reply_detail
 from ot_recon.core.risk import (
     DETECTION_LEVELS, SEVERITY_ORDER, SEVERITY_WEIGHTS, ASSET_MULTIPLIERS,
 )
@@ -812,12 +812,12 @@ def _render_host(h):
         out.append(f'<p class="muted">{_e(h["summary"])}</p>')
 
     if h.get("s7_szl_status") is not None:
-        state = s7_bench_live_state(h)
+        state = s7_cpu_state(h)
         rows = [
             ("Installed firmware", h.get("s7_installed_firmware") or "Not verified", h.get("s7_firmware_source")),
             ("Bootloader", h.get("s7_bootloader") or "Not verified", h.get("s7_bootloader_source")),
             ("Basic hardware order number", h.get("s7_basic_hardware_order_number") or "Not reported", None),
-            ("CPU live operating state", f"{state} (scan-time S7 indication)" if state else "Not established",
+            ("CPU operating state", f"{state} (reported in SZL 0x0424)" if state else "Not established",
              {"szl_id": "0x0424"} if state else None),
             ("Physical selector", h.get("keyswitch_mode") or "Not assessed", None),
             ("Access protection", h.get("protection_level") or "Not assessed", None),
@@ -827,7 +827,10 @@ def _render_host(h):
         if protection_status is not None:
             protection = h.get("s7_current_protection") or {}
             if protection.get("status") == "reported":
-                protection_value = f"Raw sch_rel code {protection['raw_code']} (meaning not independently verified)"
+                if h.get("protection_level"):
+                    protection_value = f"{h['protection_level']} (raw sch_rel code {protection['raw_code']})"
+                else:
+                    protection_value = f"Raw sch_rel code {protection['raw_code']} (meaning not independently verified)"
             elif protection.get("status") == "indeterminate":
                 protection_value = "Indeterminate (sch_rel returned zero)"
             else:
@@ -890,12 +893,19 @@ def _render_host(h):
         out.append("".join(alerts))
 
     # Deep Inspection & Security Posture Card (Native S7/CIP SZL Inspection)
-    if h.get("keyswitch_mode") or h.get("protection_level") is not None or h.get("mlfb") or h.get("component_name"):
+    if (h.get("keyswitch_mode") or h.get("protection_level") is not None or h.get("mlfb")
+            or h.get("component_name") or h.get("rockwell_keyswitch") or h.get("cip_device_state")):
         sp = ['<div class="security-posture"><b>Deep Protocol Inspection &amp; Security Posture:</b><br>']
         if h.get("keyswitch_mode"):
             kw = str(h["keyswitch_mode"])
             kw_badge = "sev-critical" if is_remote_programmable(kw) else ("sev-low" if kw.upper() == "RUN" else "sev-medium")
             sp.append(f'Mode selector: {_badge(kw, kw_badge)} ')
+        if h.get("rockwell_keyswitch"):
+            rk = str(h["rockwell_keyswitch"])
+            rk_badge = "sev-critical" if "REMOTE" in rk.upper() else ("sev-low" if rk.upper() == "RUN" else "sev-medium")
+            sp.append(f'Keyswitch: {_badge(rk, rk_badge)} ')
+        if h.get("cip_device_state"):
+            sp.append(f'&middot; Device state: <b>{_e(h["cip_device_state"])}</b> ')
         if h.get("protection_level") is not None:
             prot = str(h["protection_level"])
             prot_badge = "sev-critical" if ("Level 1" in prot or prot == "1") else ("sev-medium" if ("Level 2" in prot or prot == "2") else "sev-low")

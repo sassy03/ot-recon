@@ -56,6 +56,20 @@ CIP_VENDORS = {
     1070: "HMS Networks (Anybus)",
 }
 
+# CIP Identity Object device state values (CIP Vol 1, chapter 5).
+CIP_DEVICE_STATES = {
+    0: "Nonexistent", 1: "Device Self Testing", 2: "Standby", 3: "Operational",
+    4: "Major Recoverable Fault", 5: "Major Unrecoverable Fault",
+    255: "Default for Get_Attributes_All",
+}
+
+# Rockwell controller keyswitch in the Identity status word (KB 28917).
+# The two bytes are the low byte and high byte of the status word.
+ROCKWELL_KEYSWITCH = {
+    0x60: {0x10: "RUN", 0x11: "RUN", 0x30: "REMOTE RUN", 0x31: "REMOTE RUN"},
+    0x70: {0x20: "PROG", 0x21: "PROG", 0x30: "REMOTE PROG", 0x31: "REMOTE PROG"},
+}
+
 CIP_DEVICE_TYPES = {
     0x00: "Generic Device",
     0x02: "AC Drive",
@@ -104,6 +118,10 @@ def parse_identity_item(data: bytes, has_encap_header: bool = False) -> dict:
 
     state = data[offset] if len(data) > offset else None
 
+    keyswitch = None
+    if vendor_id == ROCKWELL_VENDOR_ID:
+        keyswitch = ROCKWELL_KEYSWITCH.get(status & 0xFF, {}).get((status >> 8) & 0xFF)
+
     return {
         "vendor_id": vendor_id,
         "vendor": CIP_VENDORS.get(vendor_id, f"Vendor {vendor_id}"),
@@ -113,10 +131,13 @@ def parse_identity_item(data: bytes, has_encap_header: bool = False) -> dict:
         "firmware": f"{rev_maj}.{rev_min:02d}",
         "revision": {"major": rev_maj, "minor": rev_min},
         "status": status,
+        "status_hex": f"0x{status:04X}",
+        "keyswitch": keyswitch,
         "serial_number": f"{serial:08X}",
         "product_name": product_name,
         "model": product_name,
         "state": state,
+        "device_state": CIP_DEVICE_STATES.get(state) if state is not None else None,
     }
 
 

@@ -111,6 +111,18 @@ def test_gui_main_dispatches_drift():
     mock_run_scan.assert_not_called()
 
 
+def test_gui_main_dispatches_tags():
+    fake_args = _args("tags", target="10.0.0.5")
+
+    with patch.object(gui, "build_gui_parser", return_value=fake_args), \
+         patch.object(gui, "run_scan") as mock_run_scan, \
+         patch.object(gui, "run_tags") as mock_run_tags:
+        gui.gui_main()
+
+    mock_run_tags.assert_called_once_with(fake_args)
+    mock_run_scan.assert_not_called()
+
+
 def test_gui_main_dispatches_poc():
     fake_args = _args("poc", poc_command="list")
 
@@ -165,6 +177,8 @@ def _parse(parser, argv):
     ["history"],
     ["report"],
     ["demo"],
+    ["tags", "10.0.0.5"],
+    ["tags", "10.0.0.5", "--vendor", "siemens", "--db", "1:0:16"],
     ["poc", "list"],
     ["poc", "scaffold", "--cve", "CVE-2025-11044"],
     ["poc", "assess", "--cve", "CVE-2025-11044", "--host", "host.json"],
@@ -194,6 +208,18 @@ def test_gui_scan_namespace_satisfies_everything_run_scan_reads():
     provided = set(_parse(gui.make_gui_parser(), ["scan", "10.0.0.0/24"]))
 
     assert needed <= provided, f"GUI scan form is missing: {sorted(needed - provided)}"
+
+
+def test_gui_tags_namespace_satisfies_everything_run_tags_reads():
+    import inspect
+    import re
+    from ot_recon import main as main_module
+
+    needed = set(re.findall(r"args\.(\w+)", inspect.getsource(main_module.run_tags)))
+    needed |= set(re.findall(r'getattr\(args, "(\w+)"', inspect.getsource(main_module.run_tags)))
+    provided = set(_parse(gui.make_gui_parser(), ["tags", "10.0.0.5"]))
+
+    assert needed <= provided, f"GUI tags form is missing: {sorted(needed - provided)}"
 
 
 def test_gui_scan_form_covers_recent_cli_scan_options():
