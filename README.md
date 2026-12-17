@@ -14,22 +14,22 @@ For detailed operational specifications, protocol packet flows, and architectura
 ## Key Capabilities
 
 * **Native Read-Only Deep Protocol Inspection (`--deep`)**:
-  * **Siemens S7comm (Port 102)**: Direct ISO-on-TCP COTP handshake, SZL `0x0011` module identification (MLFB part numbers, firmware versions), SZL `0x001C` component name, and SZL `0x0132` CPU keyswitch state (`RUN` vs `REMOTE RUN`) and protection levels (Level 1 Open vs Level 2/3 Password).
-  * **Rockwell EtherNet/IP & CIP (Port 44818 / 2222)**: CIP `ListIdentity` discovery and full **Chassis Backplane Walking** (Slot 0-16 enumeration of Controllers, Safety Partners, Communication Bridges, and I/O modules).
+  * **Siemens S7comm (Port 102)**: Direct ISO-on-TCP COTP handshake, SZL `0x0011` module identification (MLFB part numbers, firmware versions), SZL `0x001C` component name, SZL `0x0424` CPU state for all S7 CPUs, SZL `0x0232` protection code when the CPU answers, and SZL `0x0132` mode selector for S7-300/400 (`RUN`, `RUN-P`, `STOP`, `MRES`).
+  * **Rockwell EtherNet/IP & CIP (Port 44818 / 2222)**: CIP `ListIdentity` discovery, keyswitch and CIP device state from Rockwell Identity, and full **Chassis Backplane Walking** (Slot 0-16 enumeration of Controllers, Safety Partners, Communication Bridges, and I/O modules).
   * **Modbus TCP (Port 502)**: Modbus Encapsulated Interface (MEI) Function Code 43 / Sub-function 14 reading VendorName, ProductCode, MajorMinorRevision, and UserApplicationName.
 * **Purdue Model (ISA-95) Hierarchy Mapping**:
   * Automatically classifies discovered industrial nodes into **L1 Safety (SIS)**, **L1 Basic Process Control**, **L2 Supervisory / HMI**, **L3 Operations / SCADA**, or **Unclassified / IT Hosts**.
 * **IEC 62443 Security Compliance Matrix**:
   * Evaluates discovered exposures against **IEC 62443-3-3** and **IEC 62443-4-2** Foundational Requirements:
     * **FR 1 (IAC)**: Unauthenticated industrial protocols.
-    * **FR 2 (UC)**: Keyswitch in `REMOTE RUN` or controller `Protection Level 1`.
+    * **FR 2 (UC)**: Keyswitch in a remote-programmable position or controller `Protection Level 1`.
     * **FR 3 (SI)**: Correlated Critical/High firmware CVEs.
     * **FR 4 (DC)**: Unencrypted HTTP/Telnet/FTP management services.
     * **FR 5 (RDF)**: Multi-protocol bridging and conduit separation risks.
 * **Visual Modular Chassis Rack Enclosure**:
   * Renders physical modular backplanes (e.g. Rockwell ControlLogix 1756) directly in reports with color-coded slots (CPU, COMM, I/O) and active status LEDs.
 * **High-Impact Operational Risk Alerts**:
-  * Dedicated alert callouts flagging critical OT conditions: physical keyswitch set to `REMOTE RUN` (over-the-wire logic overwrite exposure) and `Protection Level 1` (unrestricted memory access).
+  * Dedicated alert callouts flagging critical OT conditions: keyswitch in a remote-programmable position (over-the-wire logic overwrite exposure) and `Protection Level 1` (unrestricted memory access).
 * **Multi-Layer Safety Guardrails**:
   * Strict CIDR scope whitelisting, non-routable private space validation, automated scanner exclusion, polite timing profiles (`T2`, 200ms delay), and fail-closed JSONL audit logging (`output/audit/`).
 * **Air-Gap Ready, Zero-Script HTML Reports**:
@@ -45,11 +45,62 @@ For detailed operational specifications, protocol packet flows, and architectura
 # Clone the repository and install dependencies
 git clone https://github.com/your-org/ot-recon.git
 cd ot-recon
-pip install -e .
+python -m pip install -e .
 
-# Optional: Install GUI and live NVD API support
-pip install -e ".[gui,cve-live]"
+# Optional: Install GUI and live NVD API support (use the same Python you run the tool with)
+python -m pip install -e ".[gui,cve-live]"
+
+# Optional: Rockwell tag listing and values for `ot-recon tags` (needs pycomm3)
+python -m pip install -e ".[tags]"
 ```
+
+All scan artifacts (nmap XML, reports, history snapshots, audit log, NVD cache)
+are written under `output/` in the project directory. Point them elsewhere -
+required when running from an installed copy rather than a checkout - with the
+`OT_RECON_OUTPUT_ROOT` environment variable:
+
+```bash
+export OT_RECON_OUTPUT_ROOT=/var/lib/ot-recon   # PowerShell: $env:OT_RECON_OUTPUT_ROOT="D:\ot-recon-data"
+```
+
+### Change Detection (drift)
+
+Snapshots are saved on every run. Ask for the changes only, worst first:
+
+```bash
+# What changed between the two most recent snapshots
+python -m ot_recon.main drift
+
+# Compare a specific baseline against the latest, machine-readable, exiting 3 on high drift
+python -m ot_recon.main drift --baseline 20261120_090000 --format json --fail-on high
+
+# Compare a fresh scan against a known-good baseline, feeding the HTML delta view
+python -m ot_recon.main scan 192.168.10.0/24 --compare 20261120_090000 --fail-on-drift high
+```
+
+Drift events are graded the way an operator triages them: new OT device, firmware
+change, identity change, new OT port, new KEV-listed finding (critical) rank above
+a closed port or a resolved finding. `--fail-on-drift`/`--fail-on` exit **3** when
+the threshold is reached, so a scheduled run or CI job can gate on it.
+
+Push those deltas somewhere a human will see them instead of leaving them in a
+log file:
+
+```bash
+# Ticketing / chat / SOAR webhook: POSTs the verdict as JSON when there is any drift
+python -m ot_recon.main drift --baseline 20261120_090000 --fail-on high \
+  --webhook https://hooks.example.com/ot-drift
+
+# CSV event rows for a spreadsheet or a downstream importer
+python -m ot_recon.main drift --baseline 20261120_090000 --format csv > drift.csv
+```
+
+The webhook payload is `{tool, kind, baseline, hosts, worst, counts, events}` and
+is only sent when at least one event exists (`--webhook-timeout`, default 5s).
+Delivery is best-effort by design: a dead endpoint prints `[-] Drift webhook
+failed: ...` on stderr and leaves the exit code alone, because gating belongs to
+`--fail-on`. `--format json`/`--format csv` write only the payload to stdout (the
+human context lines move to stderr) so the output can be piped as is.
 
 ### Basic Commands
 
@@ -68,11 +119,98 @@ python -m ot_recon.main report
 
 # Inspect scan history and compute deltas between scans
 python -m ot_recon.main history
-python -m ot_recon.main diff snapshot_1.json snapshot_2.json
+python -m ot_recon.main diff --from snapshot_1.json --to snapshot_2.json
 
-# Launch the desktop graphical interface
-python -m ot_recon.main gui
+# Launch the desktop graphical interface (or run run-gui.bat on Windows)
+python -m ot_recon.gui
 ```
+
+### Controller Tags and Blocks (read-only)
+
+`ot-recon tags` is a separate read-only command for one controller.
+
+```bash
+# Rockwell: list controller and program tag definitions (pycomm3 needed)
+python -m ot_recon.main tags 192.168.1.10 --vendor rockwell
+
+# Rockwell: also read current values, export JSON and CSV
+python -m ot_recon.main tags 192.168.1.10 --vendor rockwell --values --format all --out output/plc_tags
+
+# Siemens: list blocks and read raw bytes from non-optimized DB1
+python -m ot_recon.main tags 192.168.1.11 --vendor siemens --db 1:0:16 --format json --out output/s7_data
+```
+
+Siemens uses the built-in classic S7 client. It lists blocks through S7comm
+userdata and reads raw bytes with S7 Read Var. It does not read symbolic tag
+names: classic S7 has no name service. Block inventory and DB reads need
+PUT/GET enabled. Optimized DBs refuse byte-offset reads. See the
+[command reference](docs/DOCUMENTATION.md#1010-ot-recon-tags) for all options.
+
+`tags` accepts one IPv4 address, checks the configured allowlist and exclude
+list, and writes an audit log to `output/audit/tags_*.jsonl`. It sends read
+requests only and never writes values, changes the CPU state, or downloads
+blocks.
+
+### Passive Discovery (sends no packets)
+
+An active scan is not always authorised on a live plant. `passive` reads a
+capture taken on a mirror/SPAN port or a tap and builds the same host model,
+report and CVE correlation from it - the scanning path is untouched, this is an
+additional mode.
+
+```bash
+# Capture segment traffic first (on the span port, or feed a .pcapng from an existing tap)
+tcpdump -i eth1 -w plant.pcap -G 3600 -W 1
+
+# Analyse it: asset inventory, protocols, identity, risk and exports, zero traffic sent
+python -m ot_recon.main passive --pcap plant.pcap --format all
+python -m ot_recon.main passive --pcap plant.pcapng --format json --report-name plant_passive
+```
+
+Passive mode reads classic `.pcap` and `.pcapng` files (Ethernet, Linux cooked
+or raw-IP link types) with no third-party dependency. It identifies devices
+from EtherNet/IP ListIdentity replies, Modbus Read Device Identification,
+S7comm, DNP3, IEC 60870-5-104, BACnet/IP, PROFINET DCP, SNMP, SSH and HTTP
+traffic, plus ARP for MAC addresses. Confidence is deliberately capped at
+medium: a capture proves a device talks, not that every service it exposes was
+seen.
+
+### Zones & Conduits (IEC 62443-3-2)
+
+Describe the segmentation the site is *supposed* to have, and `ot-recon` checks
+the traffic it observed against it. This is opt-in: with no `zones:` block
+nothing changes.
+
+```yaml
+# data/config.yaml (or a site file passed with --config)
+zones:
+  enterprise: ["10.10.0.0/16"]
+  dmz:        ["192.168.50.0/24"]
+  process:    ["192.168.10.0/24"]
+  safety:     ["192.168.20.0/28"]   # most specific network wins when zones overlap
+
+conduits:                             # directed and port-limited
+  - {from: enterprise, to: dmz, ports: [443, 22]}
+  - {from: dmz, to: process, ports: [102, 502, 44818]}
+```
+
+With a policy in place every host gets a `zone` (console column, CSV and JSON
+field, HTML table), and every cross-zone flow is checked:
+
+```bash
+# Capture-based verification: real device-to-device conversations
+python -m ot_recon.main passive --pcap plant.pcap --config site.yaml --format html
+
+# Active scans verify the paths the scanner itself crossed; same policy, same findings
+python -m ot_recon.main scan 192.168.10.0/24 --config site.yaml
+```
+
+A flow whose zone pair is declared but whose port is not is **High**; traffic
+between two zones with no conduit at all is **Critical**. An active scan can
+only prove what the scanning host reached, so it reports the segmentation model
+as unverified rather than passing it when no cross-zone path was observed - the
+capture path is what verifies conduits against real device traffic. Hosts
+outside every configured network are listed as unzoned.
 
 ---
 
@@ -91,6 +229,48 @@ Start-Process "output\demonstration_ot_recon_report.html"
 
 ---
 
+## CVE Applicability & PoC Development (lab-gated)
+
+`ot-recon` can tell you whether a curated CVE is actually *applicable* to a
+scanned device (vendor, model, firmware, exposed service, and identification
+evidence), and gives researchers a safe harness to develop and test their own
+read-only verification modules.
+
+```bash
+# Static applicability for a scanned host - no traffic, no new probes
+python -m ot_recon.main poc assess --cve CVE-2025-11044 --host host.json
+
+# Generate a contract-validated module skeleton for a CVE
+python -m ot_recon.main poc scaffold --cve CVE-2025-11044 --vendor "B&R Automation"
+
+# Inspect module metadata statically (nothing is executed)
+python -m ot_recon.main poc list
+
+# Run YOUR check against one explicitly authorised private lab host
+python -m ot_recon.main poc validate \
+  --module pocs/CVE-2025-11044.py --target 10.20.0.15 --lab --authorized
+
+# Run the built-in read-only Siemens CVE-2026-136161 exposure check
+python -m ot_recon.main poc validate \
+  --module pocs/CVE-2026-136161.py --target 10.20.0.15 \
+  --cve CVE-2026-136161 --lab --authorized
+```
+
+The built-in `pocs/CVE-2026-136161.py` module checks the CPU model, order
+number, and firmware against Siemens SSA-100665. It also sends one read-only
+S7 Read Var request for input byte I0.0 to see whether PUT/GET answers. It
+reports "potentially affected", not "exploited", and sends no malformed or
+write request.
+
+The harness ships **no exploit payloads** and is not an exploitation tool. It
+refuses to run unless `--lab` and `--authorized` are both supplied, the target
+is a single private/loopback IPv4 address, and the module declares
+`safety.destructive = False`. Every accepted or refused run is written to
+`output/audit/poc_*.jsonl`. See [`pocs/README.md`](pocs/README.md) for the
+module contract and workflow.
+
+---
+
 ## Safety Guardrails Summary
 
 | Guardrail | Enforcement | Purpose | Override |
@@ -100,6 +280,7 @@ Start-Process "output\demonstration_ot_recon_report.html"
 | **Exclude List** | `--exclude` | Hard exclusion for sensitive SIS controllers / governors. | Scanner auto-excluded. |
 | **Safe Profile** | `--profile safe` | Restricts timing to `T2`, 200ms delay, 1 retry, 2 concurrent workers. | Selectable profiles. |
 | **Audit Log** | `output/audit/` | Records every command, argument, probe timestamp, and target IP. | Fail-closed policy. |
+| **PoC Lab Gate** | `poc validate` | Requires `--lab --authorized`, one private IPv4 target, and non-destructive metadata. | **No `--force` override.** |
 
 ---
 

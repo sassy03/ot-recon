@@ -234,3 +234,23 @@ def test_cpe_cross_validation_matches_rockwell_vendor_alias():
     assert nvd_client._vendor_model_match_cpe(
         criteria_list, "Rockwell Automation/Allen-Bradley", ["5370"]
     )
+
+
+def test_cpe_cross_validation_matches_schneider_vendor_alias():
+    criteria_list = [
+        ("cpe:2.3:o:schneider-electric:modicon_m340_firmware:*:*:*:*:*:*:*:*", {}),
+    ]
+    assert nvd_client._vendor_model_match_cpe(
+        criteria_list, "Schneider Electric", ["M340"]
+    )
+
+
+def test_matching_cpe_ranges_extracts_version_bounds():
+    criteria_list = [
+        ("cpe:2.3:o:siemens:simatic_s7-1500_firmware:*:*:*:*:*:*:*:*",
+         {"versionStartIncluding": "1.0.0", "versionEndExcluding": "2.9.0"}),
+        ("cpe:2.3:o:rockwellautomation:compactlogix_5370_firmware:*:*:*:*:*:*:*:*",
+         {"versionEndExcluding": "32.011"}),
+    ]
+    ranges = nvd_client._matching_cpe_ranges(criteria_list, "Siemens", ["S7-1500"])
+    assert ranges == [{"versionStartIncluding": "1.0.0", "versionEndExcluding": "2.9.0"}]

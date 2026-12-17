@@ -711,4 +711,28 @@ def test_deep_inspection_cli_flag_reaches_fingerprinter(tmp_path):
     assert mocks_deep_long["fp"].call_args.kwargs["deep_inspection"] is True
 
 
+def test_demo_command_writes_report_without_scanning(tmp_path):
+    out = tmp_path / "demo.html"
+
+    with patch.object(sys, "argv", ["ot-recon", "demo", "--out", str(out)]), \
+         patch.object(main_module, "discover_hosts") as m_discover:
+        main_module.main()
+
+    m_discover.assert_not_called()
+    html = out.read_text(encoding="utf-8")
+    assert html.startswith("<!DOCTYPE html>")
+    for expected in ("3. Asset Inventory", "IEC 62443", "10.10.40.10", "10.10.40.100"):
+        assert expected in html
+
+
+def test_demo_command_default_path_uses_output_dir(tmp_path):
+    from ot_recon.core import demo
+
+    with patch.object(sys, "argv", ["ot-recon", "demo"]), \
+         patch.object(demo, "OUTPUT_DIR", tmp_path):
+        main_module.main()
+
+    assert (tmp_path / "demonstration_ot_recon_report.html").is_file()
+
+
 

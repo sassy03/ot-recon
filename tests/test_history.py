@@ -131,3 +131,43 @@ def test_snapshot_without_meta_has_no_scan_key(tmp_path):
     from ot_recon.core import history
     snap = history.load_snapshot(history.save_snapshot([], history_dir=tmp_path))
     assert "scan" not in snap
+
+
+def test_snapshots_in_same_second_do_not_overwrite(tmp_path, monkeypatch):
+    monkeypatch.setattr(history, "_now_ts", lambda: "20260101_120000")
+
+    first = history.save_snapshot([_host("10.0.0.1")], history_dir=tmp_path)
+    second = history.save_snapshot([_host("10.0.0.2")], history_dir=tmp_path)
+
+    assert first != second
+    assert first.exists() and second.exists()
+    assert first.name == "20260101_120000.json"
+    assert second.name == "20260101_120000_0001.json"
+    assert history.load_snapshot(first)["hosts"][0]["ip"] == "10.0.0.1"
+    assert history.load_snapshot(second)["hosts"][0]["ip"] == "10.0.0.2"
+    assert history.list_snapshots(history_dir=tmp_path) == [first, second]
+
+
+def test_snapshot_records_schema_version(tmp_path):
+    path = history.save_snapshot([], history_dir=tmp_path)
+    assert history.load_snapshot(path)["schema_version"] == history.SCHEMA_VERSION
+
+
+def test_legacy_snapshot_without_schema_version_loads_as_zero(tmp_path):
+    path = tmp_path / "20250101_000000.json"
+    path.write_text(json.dumps({"timestamp": "20250101_000000", "hosts": []}))
+    assert history.load_snapshot(path)["schema_version"] == history.LEGACY_SCHEMA_VERSION
+    assert history.LEGACY_SCHEMA_VERSION == 0
+
+
+def test_keep_snapshots_prunes_oldest_after_save(tmp_path, monkeypatch):
+    stamps = iter(["20260101_000001", "20260101_000002", "20260101_000003"])
+    monkeypatch.setattr(history, "_now_ts", lambda: next(stamps))
+
+    first = history.save_snapshot([_host("10.0.0.1")], history_dir=tmp_path)
+    second = history.save_snapshot([_host("10.0.0.2")], history_dir=tmp_path)
+    third = history.save_snapshot([_host("10.0.0.3")], history_dir=tmp_path, keep=2)
+
+    assert not first.exists()
+    assert second.exists() and third.exists()
+    assert history.list_snapshots(history_dir=tmp_path) == [second, third]

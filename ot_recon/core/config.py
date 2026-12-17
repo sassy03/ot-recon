@@ -58,6 +58,8 @@ _DEFAULTS = {
     "output": {
         "format": "table",
         "outfile": None,
+        # Keep only this many newest history snapshots. None = keep all.
+        "keep_snapshots": None,
     },
     "cve": {
         # Off by default - local_db correlation always runs regardless;
@@ -68,6 +70,16 @@ _DEFAULTS = {
         "api_key": None,
         "cache_ttl_days": 7,
         "request_timeout": 30,
+    },
+    "poc": {
+        # Lab-gated CVE PoC development harness. Disable to remove the
+        # `ot-recon poc` subcommands entirely for locked-down deployments.
+        "enabled": True,
+        # Where user-authored modules live (relative paths resolve against
+        # the project root).
+        "directory": "pocs",
+        # Upper bound a module can set for its own safety.timeout_s.
+        "default_timeout_s": 30,
     },
 }
 

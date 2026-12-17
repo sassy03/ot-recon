@@ -46,6 +46,15 @@ siemens:
     cvss: 9.3
     advisory: "https://www.cisa.gov/news-events/ics-advisories/icsa-26-071-04"
 
+  - id: "CVE-2026-136161"
+    title: "SIMATIC S7-1500 PUT/GET out-of-bounds read may disclose the request buffer (SSA-100665)"
+    match:
+      model_contains: ["S7-1500", "1500", "Drive Controller"]
+      firmware_lt: "4.2.0"
+    severity: "High"
+    cvss: 7.5
+    advisory: "https://cert-portal.siemens.com/productcert/html/ssa-100665.html"
+
   - id: "CVE-2013-Profinet-DoS"
     title: "SIMATIC S7-1500 CPU firmware <1.5.0 DoS via crafted Profinet packets (defect-mode transition)"
     match:

@@ -17,25 +17,31 @@ HISTORY_DIR = OUTPUT_DIR / "history"
 # Snapshot filenames sort correctly as strings because of this format.
 _TS_FORMAT = "%Y%m%d_%H%M%S"
 
+# Schema version for new snapshot files. Files written before this field
+# existed are treated as version 0 by load_snapshot().
+SCHEMA_VERSION = 1
+LEGACY_SCHEMA_VERSION = 0
+
 
 def _now_ts():
     return datetime.now().astimezone().strftime(_TS_FORMAT)
 
 
-def save_snapshot(data, history_dir=None, meta=None):
+def save_snapshot(data, history_dir=None, meta=None, keep=None):
     """Persist the current scan's dataset as a timestamped JSON snapshot.
     `meta` (optional) is the scan context - profile, scope, coverage gaps,
     tool version - stored under "scan" so a report can be re-rendered
     later with its methodology intact. Older snapshots simply lack it.
+    `keep` (optional) keeps only that many newest snapshots after writing.
     Returns the path written to."""
 
     history_dir = Path(history_dir) if history_dir else HISTORY_DIR
     history_dir.mkdir(parents=True, exist_ok=True)
 
     ts = _now_ts()
-    path = history_dir / f"{ts}.json"
 
     payload = {
+        "schema_version": SCHEMA_VERSION,
         "timestamp": ts,
         "host_count": len(data),
         "hosts": data,
@@ -43,11 +49,53 @@ def save_snapshot(data, history_dir=None, meta=None):
     if meta:
         payload["scan"] = meta
 
-    with open(path, "w") as f:
-        json.dump(payload, f, indent=2, default=str)
+    # Two runs can finish in the same second. Never overwrite an existing
+    # snapshot: add a zero-padded suffix so names still sort in write order.
+    # "x" mode also prevents a race when two runs write at the same time.
+    counter = 0
+    while True:
+        suffix = "" if counter == 0 else f"_{counter:04d}"
+        path = history_dir / f"{ts}{suffix}.json"
+        try:
+            with open(path, "x", encoding="utf-8") as f:
+                json.dump(payload, f, indent=2, default=str)
+            break
+        except FileExistsError:
+            counter += 1
+
+    prune_snapshots(history_dir, keep)
 
     print(f"[+] Snapshot saved to {path}")
     return path
+
+
+def prune_snapshots(history_dir=None, keep=None):
+    """Delete the oldest snapshots so at most `keep` remain.
+    None or a value below 1 leaves the history untouched."""
+
+    if keep is None:
+        return []
+
+    try:
+        keep = int(keep)
+    except (TypeError, ValueError):
+        return []
+
+    if keep < 1:
+        return []
+
+    snapshots = list_snapshots(history_dir)
+    if len(snapshots) <= keep:
+        return []
+
+    removed = snapshots[:-keep]
+    for path in removed:
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+
+    return removed
 
 
 def list_snapshots(history_dir=None):
@@ -62,10 +110,28 @@ def list_snapshots(history_dir=None):
 
 
 def load_snapshot(path):
-    with open(path, "r") as f:
+    with open(path, "r", encoding="utf-8") as f:
         payload = json.load(f)
 
+    payload.setdefault("schema_version", LEGACY_SCHEMA_VERSION)
     return payload
+
+
+def find_snapshot(argument, history_dir=None):
+    """Resolve a snapshot argument: a path, a file name, or a bare timestamp."""
+
+    path = Path(argument)
+
+    if path.is_file():
+        return path
+
+    history_dir = Path(history_dir) if history_dir else HISTORY_DIR
+
+    for candidate in (history_dir / path.name, history_dir / f"{path.name}.json"):
+        if candidate.is_file():
+            return candidate
+
+    raise FileNotFoundError(f"snapshot not found: {argument}")
 
 
 def _index_by_ip(hosts):

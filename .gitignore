@@ -16,6 +16,10 @@ dist/
 
 # Unit test / coverage
 .pytest_cache/
+.pytest_tmp*/
+.bt2/
+.pyrun_tmp/
+.tmprun/
 .coverage
 .coverage.*
 htmlcov/

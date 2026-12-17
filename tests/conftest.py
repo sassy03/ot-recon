@@ -1,11 +1,70 @@
+import getpass
+import os
 import sys
+import tempfile
 from pathlib import Path
+
+# pytest creates its base and per-test temp directories with mode 0o700. Under
+# Windows ACL configurations that map POSIX modes strictly (restricted tokens,
+# container or sandboxed shells), the resulting directory excludes the very
+# process that created it and every tmp_path fixture dies with
+# PermissionError: [WinError 5]. Widen the mode for directories the test run
+# creates; POSIX keeps pytest's restrictive default.
+if sys.platform == "win32":
+    _os_makedirs, _os_mkdir = os.makedirs, os.mkdir
+
+    def _permissive_makedirs(name, mode=0o777, exist_ok=False):
+        return _os_makedirs(name, mode=0o777, exist_ok=exist_ok)
+
+    def _permissive_mkdir(path, mode=0o777, *args, **kwargs):
+        return _os_mkdir(path, 0o777, *args, **kwargs)
+
+    os.makedirs, os.mkdir = _permissive_makedirs, _permissive_mkdir
 
 # Ensure the project root is importable as `ot_recon` regardless of where
 # pytest is invoked from.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+
+
+def _can_enter(path):
+    try:
+        with os.scandir(path) as entries:
+            next(entries, None)
+        return True
+    except OSError:
+        return False
+
+
+# A pytest temp root left behind by an earlier run under a different token is
+# both permanent (mode 0o700, owner not this user) and fatal: pytest reuses it
+# by name, cannot enter it, and every tmp_path fixture errors with WinError 5.
+# Fall back to a project-local root when the default one is unusable, so a
+# damaged %TEMP% cannot block the suite.
+_TEMP_ROOT = Path(os.environ.get("PYTEST_DEBUG_TEMPROOT") or tempfile.gettempdir())
+_STALE_ROOT = _TEMP_ROOT / f"pytest-of-{getpass.getuser()}"
+if _STALE_ROOT.exists() and not _can_enter(_STALE_ROOT):
+    _FALLBACK_ROOT = _TEMP_ROOT / "ot-recon-pytest"
+    _FALLBACK_ROOT.mkdir(parents=True, exist_ok=True)
+    os.environ["PYTEST_DEBUG_TEMPROOT"] = str(_FALLBACK_ROOT)
+
+
+def pytest_configure(config):
+    """Fall back when --basetemp points at a directory this process cannot use.
+
+    pytest reuses a given base temp directory, so one left behind by an earlier
+    run under a different token fails the whole session instead of one test.
+    """
+    given = config.option.basetemp
+    if not given:
+        return
+    path = Path(given)
+    if not path.is_absolute():
+        path = config.rootpath / path
+    if path.exists() and not _can_enter(path):
+        config.option.basetemp = None
+        print(f"warning: ignoring unusable --basetemp {path}", file=sys.stderr)
 
 
 import pytest

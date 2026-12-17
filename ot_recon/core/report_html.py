@@ -19,9 +19,11 @@ from collections import Counter
 from datetime import datetime, timezone
 
 from ot_recon import __version__
+from ot_recon.core.coverage import s7_cpu_state, s7_protection_reply_detail
 from ot_recon.core.risk import (
     DETECTION_LEVELS, SEVERITY_ORDER, SEVERITY_WEIGHTS, ASSET_MULTIPLIERS,
 )
+from ot_recon.core.protocols.s7 import is_remote_programmable
 
 SEV_CLASS = {
     "Critical": "sev-critical", "High": "sev-high", "Medium": "sev-medium",
@@ -118,6 +120,28 @@ def _purdue_level(device_type):
     return "Unclassified / IT Host", "purdue-na"
 
 
+def _has_open_unauthenticated_service(h):
+    """True if the host exposes cleartext/unauthenticated OT or management services."""
+    unauth_protos = {"Modbus", "S7", "EtherNet/IP", "HTTP", "Telnet", "FTP", "VNC"}
+    for p in h.get("ot_ports", []) or []:
+        if p.get("state", "open") == "open" and p.get("protocol") in unauth_protos:
+            return True
+    for s in h.get("services", []) or []:
+        if s.get("state", "open") == "open" and (
+            s.get("authentication") == "none" or s.get("protocol") in unauth_protos
+        ):
+            return True
+    return False
+
+
+def _has_protection_level_1(h):
+    prot = h.get("protection_level")
+    if prot is None:
+        return False
+    p_str = str(prot).strip()
+    return "LEVEL 1" in p_str.upper() or "NO PROTECTION" in p_str.upper() or p_str == "1"
+
+
 def _compute_iec62443_matrix(data):
     """Map detected assets and exposures against IEC 62443 Foundational Requirements."""
     reqs = [
@@ -125,33 +149,38 @@ def _compute_iec62443_matrix(data):
             "id": "FR 1",
             "name": "Identification & Authentication Control (IAC)",
             "standard": "IEC 62443-3-3 SR 1.1 / 1.2",
-            "condition": lambda h: any(p.get("protocol") in ("Modbus", "S7", "EtherNet/IP", "HTTP", "Telnet", "FTP")
-                                       for p in h.get("ot_ports", []) if p.get("state", "open") == "open"),
-            "risk": "Industrial control protocols operate in cleartext without cryptographic identification or mutual authentication, allowing unauthorized control commands.",
+            "condition": _has_open_unauthenticated_service,
+            "risk": "Industrial control or management protocols operate without cryptographic identification or mutual authentication, allowing unauthenticated commands.",
             "recommendation": "Deploy OT-aware micro-segmentation conduits, industrial firewall rules, and migrate to secure protocol profiles (CIP Security, S7comm TLS, Modbus Security) where supported."
         },
         {
             "id": "FR 2",
             "name": "Use Control & Mode Authorization (UC)",
             "standard": "IEC 62443-3-3 SR 2.1 / 2.3",
-            "condition": lambda h: "REMOTE" in str(h.get("keyswitch_mode") or "").upper() or "LEVEL 1" in str(h.get("protection_level") or "").upper() or str(h.get("protection_level")) == "1",
-            "risk": "Controllers operating in REMOTE mode or Protection Level 1 allow over-the-network ladder logic overwrites, diagnostic force-coils, and CPU halt commands.",
-            "recommendation": "Enforce physical keyswitch position in RUN (Hard Lock) during active plant production. Configure memory block and DB read/write protection passwords."
+            "condition": _has_protection_level_1,
+            "risk": "Controller Protection Level 1 (No Protection / Open) was directly observed, allowing unauthenticated read/write access to memory blocks without a password; user-level authorization policies are not assessed.",
+            "recommendation": "Configure PLC protection level 2 or 3 with strong passwords and verify operator authorization policies with plant engineering."
         },
         {
             "id": "FR 3",
             "name": "System Integrity & Vulnerability Management (SI)",
             "standard": "IEC 62443-4-2 EDR 3.1 / 3.2",
-            "condition": lambda h: any(f.get("severity") in ("Critical", "High") for f in h.get("risks", [])),
-            "risk": "Discovered field devices run vulnerable firmware versions with publicly cataloged CVEs, exposing systems to denial of service, memory corruption, or logic manipulation.",
+            "condition": lambda h: any(
+                f.get("cve") and f.get("severity") in ("Critical", "High")
+                for f in h.get("risks", [])
+            ),
+            "risk": "Discovered field devices match Critical/High cataloged CVEs, exposing systems to denial of service, memory corruption, or logic manipulation.",
             "recommendation": "Establish a validated firmware patch schedule for upcoming plant maintenance turnarounds; enforce virtual patching via deep packet inspection rules."
         },
         {
             "id": "FR 4",
             "name": "Data Confidentiality & Cleartext Control (DC)",
             "standard": "IEC 62443-3-3 SR 4.1",
-            "condition": lambda h: any(p.get("protocol") in ("HTTP", "Telnet", "FTP") or p.get("port") in (80, 23, 21)
-                                       for p in h.get("ot_ports", []) if p.get("state", "open") == "open"),
+            "condition": lambda h: any(
+                p.get("protocol") in ("HTTP", "Telnet", "FTP") or p.get("port") in (80, 23, 21)
+                for p in (h.get("ot_ports", []) + h.get("services", []))
+                if p.get("state", "open") == "open"
+            ),
             "risk": "Unencrypted administrative protocols transmit sensitive industrial setpoints, engineering telemetry, and credentials in plaintext across the LAN.",
             "recommendation": "Disable plaintext HTTP/Telnet/FTP management services on controllers; enforce encrypted HTTPS/SSH management sessions with strict cipher suites."
         },
@@ -159,9 +188,12 @@ def _compute_iec62443_matrix(data):
             "id": "FR 5",
             "name": "Restricted Data Flow & Conduit Separation (RDF)",
             "standard": "IEC 62443-3-2 Zone & Conduit Architecture",
-            "condition": lambda h: len(set(p.get("category") for p in h.get("services", []) if p.get("category"))) > 1
-                                   or any(p.get("port") in (80, 443, 22, 161) for p in h.get("ot_ports", []) if p.get("state", "open") == "open")
-                                   and any(p.get("protocol") in ("S7", "EtherNet/IP", "Modbus") for p in h.get("ot_ports", []) if p.get("state", "open") == "open"),
+            "condition": lambda h: (
+                len({s.get("category") for s in h.get("services", []) if s.get("category")}) > 1
+            ) or (
+                any(p.get("port") in (80, 443, 22, 161) for p in h.get("ot_ports", []) if p.get("state", "open") == "open")
+                and any(p.get("protocol") in ("S7", "EtherNet/IP", "Modbus") for p in h.get("ot_ports", []) if p.get("state", "open") == "open")
+            ),
             "risk": "Controllers expose dual IT and OT services on the same interface, bridging Level 1 control loops directly with supervisory or plant enterprise networks.",
             "recommendation": "Enforce ISA-95 zone boundaries; isolate real-time industrial control I/O from general management traffic using dedicated conduits and VLANs."
         },
@@ -170,11 +202,20 @@ def _compute_iec62443_matrix(data):
     matrix = []
     for r in reqs:
         affected = [h["ip"] for h in data if r["condition"](h)]
-        if not data:
+        if r["id"] == "FR 2":
+            if affected:
+                status = "Exposed"
+                status_css = "iec-status-exposed"
+            else:
+                status = "Not assessed"
+                status_css = "muted"
+                r["risk"] = "These checks do not establish who is authorized to operate the controller."
+                r["recommendation"] = "Verify access rights with plant engineering. Do not infer authorization from CPU state or selector position."
+        elif not data:
             status = "Compliant"
             status_css = "iec-status-compliant"
         elif affected:
-            status = "Non-Compliant" if r["id"] in ("FR 1", "FR 2", "FR 3") else "Exposed"
+            status = "Non-Compliant" if r["id"] in ("FR 1", "FR 3") else "Exposed"
             status_css = "iec-status-noncompliant" if status == "Non-Compliant" else "iec-status-exposed"
         else:
             status = "Compliant"
@@ -365,6 +406,7 @@ def _render_nav_bar():
         '<a href="#section-methodology">Scope &amp; Methodology</a>'
         '<a href="#section-inventory">Asset Inventory</a>'
         '<a href="#section-iec62443">IEC 62443 Matrix</a>'
+        '<a href="#section-segmentation">Zones &amp; Conduits</a>'
         '<a href="#section-remediation">Remediation Plan</a>'
         '<a href="#section-coverage">Coverage &amp; Limitations</a>'
         '<a href="#section-hosts">Detailed Host Assessments</a>'
@@ -520,7 +562,10 @@ def _section_inventory(data):
     if not data:
         return out[0] + '<p class="muted">No hosts were discovered.</p>'
 
-    out.append('<table class="data"><tr><th>Host</th><th>Purdue Level</th><th>Type</th><th>Vendor</th><th>Model</th><th>Firmware</th>'
+    show_zone = any(h.get("zone") for h in data)
+    out.append('<table class="data"><tr><th>Host</th>'
+               + ('<th>Zone</th>' if show_zone else '')
+               + '<th>Purdue Level</th><th>Type</th><th>Vendor</th><th>Model</th><th>Firmware</th>'
                '<th>Services</th><th>Risk</th><th>Coverage</th></tr>')
     for h in _sorted_hosts(data):
         protos = list(dict.fromkeys(
@@ -533,7 +578,8 @@ def _section_inventory(data):
         p_label, p_css = _purdue_level(h.get("type"))
         out.append(
             f'<tr><td><a href="#{_anchor(h["ip"])}">{_e(h.get("ip"))}</a></td>'
-            f'<td>{_badge(p_label, p_css)}</td>'
+            + (f'<td>{_e(h.get("zone") or "-")}</td>' if show_zone else '')
+            + f'<td>{_badge(p_label, p_css)}</td>'
             f'<td>{_e(h.get("type"))}</td>'
             f'<td>{_e(h.get("vendor") or "-")}</td><td>{_e(h.get("model") or "-")}</td>'
             f'<td>{_e(h.get("firmware") or "-")}</td><td>{_e(", ".join(protos) or "-")}</td>'
@@ -543,12 +589,27 @@ def _section_inventory(data):
     return "".join(out)
 
 
+def _estimate_sl_achieved(matrix):
+    """Estimate observed network-layer IEC 62443 Security Level (SL-A)."""
+    non_compliant = sum(1 for row in matrix if row["status"] == "Non-Compliant")
+    exposed = sum(1 for row in matrix if row["status"] == "Exposed")
+    if non_compliant > 0:
+        return "SL-A 0 (Critical / Unauthenticated OT Gaps)", "sev-critical"
+    if exposed > 0:
+        return "SL-A 1 (Partial Baseline — Exposed Management / Conduits)", "sev-medium"
+    return "SL-A 2+ (Observed Network Baseline Met)", "cov-full"
+
+
 def _section_iec62443(data):
     matrix = _compute_iec62443_matrix(data)
+    sl_label, sl_css = _estimate_sl_achieved(matrix)
     out = [
         '<h2 id="section-iec62443">IEC 62443 Security Posture &amp; Compliance</h2>',
         '<p class="muted">Alignment of discovered asset exposures and control architectures against '
         '<b>IEC 62443-3-3</b> (System Security Requirements) and <b>IEC 62443-4-2</b> (Technical Security Requirements for IACS Components).</p>',
+        f'<div class="security-posture"><b>Estimated Achieved Security Level (Network-Observed):</b> '
+        f'{_badge(sl_label, sl_css)} '
+        f'<span class="small muted">&mdash; Physical, personnel, and organizational controls require manual audit.</span></div>',
         '<table class="data">',
         '<tr><th>Requirement</th><th>Standard Ref</th><th>Compliance Status</th><th>Affected Assets</th><th>Primary Risk &amp; Recommended Engineering Controls</th></tr>'
     ]
@@ -569,6 +630,31 @@ def _section_iec62443(data):
             f'</tr>'
         )
     out.append('</table>')
+    return "".join(out)
+
+
+def _section_segmentation(ctx):
+    seg = ctx.get("segmentation")
+    if not seg:
+        return ""
+
+    out = [
+        '<h2 id="section-segmentation">Zones &amp; Conduits (IEC 62443-3-2)</h2>',
+        '<p class="muted">The site\'s declared zone model, checked against the traffic this run actually '
+        'observed. Configure it under <code>zones:</code> / <code>conduits:</code> in the config.</p>',
+        '<table class="data">'
+        f'<tr><th>Zones</th><th>Unzoned hosts</th><th>Declared conduits</th><th>Cross-zone flows checked</th><th>Violations</th></tr>'
+        f'<tr><td>{_e(", ".join(f"{n} ({c})" for n, c in seg.get("zones", {}).items()) or "-")}</td>'
+        f'<td>{seg.get("unzoned", 0)}</td>'
+        f'<td>{seg.get("conduits_declared", 0)}</td>'
+        f'<td>{seg.get("flows_checked", 0)}</td>'
+        f'<td>{_badge(str(seg.get("violations", 0)), "sev-critical" if seg.get("violations") else "cov-full")}</td></tr>'
+        '</table>',
+    ]
+
+    for note in ctx.get("segmentation_notes", []):
+        out.append(f'<p class="gap small">{_e(note)}</p>')
+
     return "".join(out)
 
 
@@ -645,9 +731,10 @@ def _section_coverage(data, ctx):
 
 def _render_finding(f):
     sev = f.get("severity", "Info")
+    kev_badge = ' ' + _badge("CISA KEV", "sev-critical") if f.get("kev") else ""
     out = [f'<div class="finding {SEV_CLASS.get(sev, "sev-info")}-b">'
            f'{_sev_badge(sev)} {_badge(f.get("remediation_priority") or "-", "det")} '
-           f'{_badge(f.get("detection") or "-", "det")} <b>{_e(f.get("finding"))}</b>']
+           f'{_badge(f.get("detection") or "-", "det")}{kev_badge} <b>{_e(f.get("finding"))}</b>']
     if f.get("impact") or f.get("likelihood"):
         out.append(f'<div class="small muted">Impact: {_e(f.get("impact") or "-")} &middot; '
                    f'Likelihood: {_e(f.get("likelihood") or "-")}'
@@ -724,24 +811,71 @@ def _render_host(h):
     if h.get("summary"):
         out.append(f'<p class="muted">{_e(h["summary"])}</p>')
 
+    if h.get("s7_szl_status") is not None:
+        state = s7_cpu_state(h)
+        rows = [
+            ("Installed firmware", h.get("s7_installed_firmware") or "Not verified", h.get("s7_firmware_source")),
+            ("Bootloader", h.get("s7_bootloader") or "Not verified", h.get("s7_bootloader_source")),
+            ("Basic hardware order number", h.get("s7_basic_hardware_order_number") or "Not reported", None),
+            ("CPU operating state", f"{state} (reported in SZL 0x0424)" if state else "Not established",
+             {"szl_id": "0x0424"} if state else None),
+            ("Physical selector", h.get("keyswitch_mode") or "Not assessed", None),
+            ("Access protection", h.get("protection_level") or "Not assessed", None),
+            ("TIA project name", "Not queried by the S7 diagnostic probe", None),
+        ]
+        protection_status = h["s7_szl_status"].get("0x0232")
+        if protection_status is not None:
+            protection = h.get("s7_current_protection") or {}
+            if protection.get("status") == "reported":
+                if h.get("protection_level"):
+                    protection_value = f"{h['protection_level']} (raw sch_rel code {protection['raw_code']})"
+                else:
+                    protection_value = f"Raw sch_rel code {protection['raw_code']} (meaning not independently verified)"
+            elif protection.get("status") == "indeterminate":
+                protection_value = "Indeterminate (sch_rel returned zero)"
+            else:
+                detail = s7_protection_reply_detail(h, str(protection_status).replace('_', ' '))
+                protection_value = f"Unavailable: {detail}"
+            rows.insert(6, ("Controller-reported protection (index 0x0004)",
+                            protection_value, {"szl_id": "0x0232"}))
+        transition = h.get("s7_operating_mode_transition") or {}
+        if transition:
+            requested = transition.get("requested_mode") or {}
+            previous = transition.get("previous_mode") or {}
+            detail = (f'{requested.get("label") or "Unrecognized"} (requested); '
+                      f'previous: {previous.get("label") or "not decoded"}; '
+                      f'mode byte: {transition.get("mode_byte")}; event: {transition.get("event_id")}')
+            rows.insert(4, ("Operating-mode transition (protocol evidence)",
+                            f"Mode byte: {transition.get('mode_byte')}; event: {transition.get('event_id')}" if state else detail,
+                            transition))
+        out.append('<h3>Siemens S7 diagnostic evidence</h3><table class="data kv">')
+        for label, value, source in rows:
+            source_text = ""
+            if source and source.get("szl_id"):
+                source_text = f' (SZL {source["szl_id"]}'
+                if source.get("record_id"):
+                    source_text += f', record {source["record_id"]}'
+                source_text += ')'
+            out.append(f'<tr><td>{_e(label)}</td><td>{_e(value)}{_e(source_text)}</td></tr>')
+        out.append('</table>')
+
     # High-Impact Operational Alerts
     alerts = []
     if h.get("keyswitch_mode"):
-        kw = str(h["keyswitch_mode"])
-        if "REMOTE" in kw.upper():
+        mode = str(h["keyswitch_mode"])
+        if is_remote_programmable(mode):
             alerts.append(
                 '<div class="op-alert op-alert-danger">'
-                '<div class="op-alert-title">⚠️ Operational Risk: CPU Keyswitch in REMOTE RUN Mode</div>'
-                'The controller keyswitch is set to <b>REMOTE RUN</b>, allowing unauthenticated ladder logic overwrites, '
-                'program downloads, and remote CPU state transitions (STOP/PAUSE) over the network without physical cabinet access. '
-                'Per <b>NIST SP 800-82 / IEC 62443</b>, rotate physical keyswitch to <b>RUN (Hard Lock)</b> during normal plant operation.'
+                f'<div class="op-alert-title">⚠️ Operational Risk: Mode Selector in {_e(mode)}</div>'
+                'A programming device on the network can download or change the program and switch the CPU '
+                'between RUN and STOP, unless password protection (level 2 or 3) is configured.'
                 '</div>'
             )
-        elif kw.upper() == "RUN":
+        elif mode.upper() == "RUN":
             alerts.append(
                 '<div class="op-alert op-alert-info">'
-                '<div class="op-alert-title">🔒 Physical Lock: CPU Keyswitch in RUN (Hard Lock)</div>'
-                'The controller keyswitch is physically set to RUN mode. Remote logic uploads and program modifications across the network are hardware-inhibited.'
+                '<div class="op-alert-title">🔒 Mode Selector in RUN</div>'
+                'Program changes from programming devices are blocked by the mode selector (S7-300/400).'
                 '</div>'
             )
 
@@ -759,12 +893,19 @@ def _render_host(h):
         out.append("".join(alerts))
 
     # Deep Inspection & Security Posture Card (Native S7/CIP SZL Inspection)
-    if h.get("keyswitch_mode") or h.get("protection_level") is not None or h.get("mlfb") or h.get("component_name"):
+    if (h.get("keyswitch_mode") or h.get("protection_level") is not None or h.get("mlfb")
+            or h.get("component_name") or h.get("rockwell_keyswitch") or h.get("cip_device_state")):
         sp = ['<div class="security-posture"><b>Deep Protocol Inspection &amp; Security Posture:</b><br>']
         if h.get("keyswitch_mode"):
             kw = str(h["keyswitch_mode"])
-            kw_badge = "sev-critical" if "REMOTE" in kw else ("sev-low" if kw == "RUN" else "sev-medium")
-            sp.append(f'Keyswitch Mode: {_badge(kw, kw_badge)} ')
+            kw_badge = "sev-critical" if is_remote_programmable(kw) else ("sev-low" if kw.upper() == "RUN" else "sev-medium")
+            sp.append(f'Mode selector: {_badge(kw, kw_badge)} ')
+        if h.get("rockwell_keyswitch"):
+            rk = str(h["rockwell_keyswitch"])
+            rk_badge = "sev-critical" if "REMOTE" in rk.upper() else ("sev-low" if rk.upper() == "RUN" else "sev-medium")
+            sp.append(f'Keyswitch: {_badge(rk, rk_badge)} ')
+        if h.get("cip_device_state"):
+            sp.append(f'&middot; Device state: <b>{_e(h["cip_device_state"])}</b> ')
         if h.get("protection_level") is not None:
             prot = str(h["protection_level"])
             prot_badge = "sev-critical" if ("Level 1" in prot or prot == "1") else ("sev-medium" if ("Level 2" in prot or prot == "2") else "sev-low")
@@ -811,6 +952,31 @@ def _render_host(h):
     else:
         out.append('<p class="muted">No findings were raised for this host'
                    + (" - but see its coverage gaps below." if cov.get("gaps") else ".") + "</p>")
+
+    app_items = h.get("cve_applicability") or h.get("applicability") or []
+    if app_items:
+        verdict_css = {
+            "confirmed": "sev-critical",
+            "likely": "sev-high",
+            "possible": "sev-medium",
+            "unknown": "det",
+            "not_applicable": "cov-full",
+        }
+        out.append("<h3>CVE Applicability Preconditions</h3>")
+        out.append('<table class="data"><tr><th>CVE</th><th>Verdict</th><th>Confidence</th><th>Preconditions (vendor / model / port / evidence / firmware)</th></tr>')
+        for item in app_items:
+            v = item.get("status", "unknown")
+            pcs = " &middot; ".join(
+                f'{_e(pc.get("name"))}: <b>{_e(pc.get("result"))}</b>'
+                for pc in (item.get("preconditions") or [])
+            )
+            out.append(
+                f'<tr><td>{_cve_links(item.get("cve"))}</td>'
+                f'<td>{_badge(v, verdict_css.get(v, "det"))}</td>'
+                f'<td>{_e(item.get("confidence") or "-")}</td>'
+                f'<td class="small">{pcs or "-"}</td></tr>'
+            )
+        out.append("</table>")
 
     if cov.get("gaps"):
         out.append("<h3>Coverage gaps</h3><ul>" + "".join(f'<li class="gap">{_e(g)}</li>' for g in cov["gaps"]) + "</ul>")
@@ -935,6 +1101,7 @@ def render_html(data, scan_ctx=None, diff=None, previous_timestamp=None, snapsho
         _section_methodology(scan_ctx),
         _section_inventory(data),
         _section_iec62443(data),
+        _section_segmentation(ctx),
         _section_remediation(data),
         _section_coverage(data, ctx),
         _section_hosts(data),

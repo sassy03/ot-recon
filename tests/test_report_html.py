@@ -314,7 +314,7 @@ def test_html_renders_security_posture_and_chassis_modules():
     )
     out = render_html([host], scan_ctx=_ctx())
     assert "Deep Protocol Inspection &amp; Security Posture" in out
-    assert "Keyswitch Mode:" in out
+    assert "Mode selector:" in out
     assert "REMOTE RUN" in out
     assert "Level 1 (No Protection / Open)" in out
     assert "Plant_Line_1" in out
@@ -393,8 +393,8 @@ def test_html_renders_operational_risk_alerts():
     )
     out = render_html([host], scan_ctx=_ctx())
     assert "op-alert op-alert-danger" in out
-    assert "CPU Keyswitch in REMOTE RUN Mode" in out
-    assert "Hard Lock" in out
+    assert "Mode Selector in REMOTE RUN" in out
+    assert "password protection (level 2 or 3)" in out
     assert "Controller Protection Level 1" in out
 
 
@@ -410,5 +410,81 @@ def test_html_renders_executive_header_and_navigation():
     assert "#section-iec62443" in out
     assert "#section-remediation" in out
 
+def test_html_run_p_mode_raises_danger_alert():
+    out = render_html([_host(ip="10.0.0.6", keyswitch_mode="RUN-P")], scan_ctx=_ctx())
+    assert "op-alert op-alert-danger" in out
+    assert "Mode Selector in RUN-P" in out
 
 
+def test_html_run_mode_is_info_not_danger():
+    out = render_html([_host(ip="10.0.0.7", keyswitch_mode="RUN")], scan_ctx=_ctx())
+    assert "op-alert op-alert-danger" not in out
+    assert "Mode Selector in RUN</div>" in out
+
+
+def test_html_iec62443_fr3_ignores_non_cve_high_findings():
+    # High-severity VNC finding without a CVE must not mark FR 3 (vulnerable firmware) Non-Compliant
+    host = _host(
+        ip="10.0.0.8",
+        ot_ports=[{"port": 5900, "state": "open", "protocol": "VNC"}],
+        services=[{"port": 5900, "state": "open", "protocol": "VNC", "category": "it", "authentication": "vnc"}],
+        risks=[_finding(finding="VNC open", severity="High", cve=None)],
+    )
+    matrix = report_html._compute_iec62443_matrix([host])
+    fr3 = next(r for r in matrix if r["id"] == "FR 3")
+    assert fr3["status"] == "Compliant"
+
+
+def test_html_iec62443_fr2_flags_protection_level_1_and_renders_sla():
+    host = _host(
+        ip="10.0.0.9",
+        protection_level="Level 1 (No Protection / Open)",
+    )
+    out = render_html([host], scan_ctx=_ctx())
+    matrix = report_html._compute_iec62443_matrix([host])
+    fr2 = next(r for r in matrix if r["id"] == "FR 2")
+    assert fr2["status"] == "Exposed"
+    assert "Estimated Achieved Security Level" in out
+    assert "SL-A 0" in out
+
+
+def test_html_renders_kev_badge_and_applicability_preconditions():
+    host = _host(
+        ip="10.0.0.12",
+        risks=[_finding(cve="CVE-2023-3595", severity="Critical", kev=True)],
+        cve_applicability=[{
+            "cve": "CVE-2023-3595",
+            "status": "confirmed",
+            "confidence": "high",
+            "preconditions": [
+                {"name": "vendor", "result": "met"},
+                {"name": "firmware", "result": "met"},
+            ],
+        }],
+    )
+    out = render_html([host], scan_ctx=_ctx())
+    assert "CISA KEV" in out
+    assert "CVE Applicability Preconditions" in out
+    assert "confirmed" in out
+
+
+def test_applicability_section_uses_field_set_by_pipeline():
+    from ot_recon.core import applicability
+
+    host = _host(ip="10.0.0.13", vendor="Siemens", model="S7-1500", firmware="1.2.0")
+    applicability.annotate([host])
+    assert host["cve_applicability"]
+    out = render_html([host], scan_ctx=_ctx())
+    assert "CVE Applicability Preconditions" in out
+    assert host["cve_applicability"][0]["cve"] in out
+
+
+def test_inventory_table_has_zone_column_only_when_zones_exist():
+    without = render_html([_host()], scan_ctx=_ctx())
+    inventory = without.split("3. Asset Inventory")[1].split("</table>")[0]
+    assert "<th>Zone</th>" not in inventory
+
+    with_zones = render_html([_host(zone="process")], scan_ctx=_ctx())
+    inventory = with_zones.split("3. Asset Inventory")[1].split("</table>")[0]
+    assert "<th>Zone</th>" in inventory
+    assert "<td>process</td>" in inventory

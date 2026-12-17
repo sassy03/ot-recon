@@ -1,12 +1,19 @@
 from ot_recon.core.classifier import classify
+from ot_recon.core.vendors import BR_CONFIRMED, BR_UNCONFIRMED
 
 
-def _host(evidence=None, protocols=None, vendor=None, model=None):
+def _host(evidence=None, protocols=None, vendor=None, model=None, ports=None):
+    ot_ports = [{"protocol": p} for p in (protocols or [])]
+    if ports:
+        ot_ports = [
+            {"port": p, "state": "open", "protocol": proto}
+            for p, proto in ports
+        ]
     h = {
         "ip": "10.0.0.1",
         "evidence": evidence or [],
         "vendor": vendor,
-        "ot_ports": [{"protocol": p} for p in (protocols or [])],
+        "ot_ports": ot_ports,
     }
     if model:
         h["model"] = model
@@ -35,10 +42,19 @@ def test_rockwell_plc_device_type_evidence():
 
 
 def test_br_safedesigner_takes_priority_as_safety_plc():
-    data = [_host(evidence=["B&R SafeDESIGNER port open (50000)"])]
+    # A probe-confirmed B&R device with an open SafeDESIGNER port: the
+    # safety-controller inference is port-only, so it is Medium confidence
+    # and evidence_based=False, but it still wins over mapp View (HMI).
+    data = [_host(
+        vendor=BR_CONFIRMED,
+        evidence=["B&R SafeDESIGNER port open (50000)"],
+        ports=[(50000, "B&R SafeDESIGNER"), (81, "B&R mapp View")],
+    )]
     result = classify(data)
     assert result[0]["type"] == "Safety PLC"
-    assert result[0]["confidence"] == "High"
+    assert result[0]["confidence"] == "Medium"
+    assert result[0]["detection_method"] == "port_signature"
+    assert result[0]["evidence_based"] is False
 
 
 def test_br_mapp_view_classified_as_hmi():
@@ -65,14 +81,14 @@ def test_br_port_signature_only_is_lower_confidence():
 
     data = [_host(
         evidence=["B&R PVI legacy port open (11159)"],
-        vendor="B&R Automation (unconfirmed - port signature only)",
+        vendor=BR_UNCONFIRMED,
     )]
     result = classify(data)
     assert result[0]["type"] == "PLC"
     assert result[0]["confidence"] == "Medium"
     assert result[0]["confidence_score"] == 50
     assert result[0]["detection_method"] == "port_signature"
-    assert result[0]["evidence_based"] is True
+    assert result[0]["evidence_based"] is False
 
 
 def test_modbus_fallback_when_no_evidence():

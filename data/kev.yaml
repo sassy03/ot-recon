@@ -1,0 +1,37 @@
+# =========================================================
+# OT-Recon offline CISA Known Exploited Vulnerabilities (KEV) reference
+#
+# Curated offline snapshot of industrial control system (ICS/OT) CVEs
+# cataloged in CISA's KEV list. Used to elevate remediation urgency on
+# actively exploited vulnerabilities in air-gapped environments.
+# =========================================================
+
+kev:
+  CVE-2019-10923:
+    vendor: "Siemens"
+    product: "SIMATIC S7-1200 / S7-1500"
+    note: "Listed in CISA KEV (active exploitation observed)"
+  CVE-2020-25223:
+    vendor: "Advantech / SCADA"
+    product: "WebAccess"
+    note: "Listed in CISA KEV (active exploitation observed)"
+  CVE-2021-22681:
+    vendor: "Rockwell Automation"
+    product: "Studio 5000 / RSLogix"
+    note: "Listed in CISA KEV (active exploitation observed)"
+  CVE-2022-1161:
+    vendor: "Rockwell Automation"
+    product: "ControlLogix / CompactLogix"
+    note: "Listed in CISA KEV (active exploitation observed)"
+  CVE-2023-3595:
+    vendor: "Rockwell Automation"
+    product: "1756-EN2T / 1756-EN3TR EtherNet/IP Modules"
+    note: "Listed in CISA KEV (active exploitation observed)"
+  CVE-2020-12004:
+    vendor: "Advantech"
+    product: "WebAccess/SCADA"
+    note: "Listed in CISA KEV (active exploitation observed)"
+  CVE-2017-12088:
+    vendor: "Rockwell Automation"
+    product: "Allen-Bradley MicroLogix"
+    note: "Listed in CISA KEV (active exploitation observed)"

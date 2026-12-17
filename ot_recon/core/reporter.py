@@ -31,7 +31,11 @@ def generate_report(data):
         box=box.ROUNDED,
     )
 
+    show_zone = any(host.get("zone") for host in sorted_data)
+
     table.add_column("IP")
+    if show_zone:
+        table.add_column("Zone")
     table.add_column("Type")
     table.add_column("Vendor")
     table.add_column("Model")
@@ -84,8 +88,12 @@ def generate_report(data):
         # Vendor/model/firmware come straight from the device - escape them
         # so a banner like "Acme [/x]" can't be parsed as Rich markup (that
         # used to raise MarkupError and kill the report after a full scan).
-        table.add_row(
+        row = [
             _e(str(host["ip"])),
+        ]
+        if show_zone:
+            row.append(_e(str(host.get("zone") or "-")))
+        row.extend([
             _e(str(host.get("type", "-"))),
             _e(str(host.get("vendor", "-") or "-")),
             _e(str(host.get("model", "-") or "-")),
@@ -94,7 +102,8 @@ def generate_report(data):
             _e(protocols),
             risk_display,
             findings_summary,
-        )
+        ])
+        table.add_row(*row)
 
     console.print(table)
 
@@ -108,7 +117,7 @@ def generate_report(data):
             score = host.get("risk_score", 0)
             console.print(
                 f"\n[bold]{_e(str(host['ip']))}[/bold] ({_e(str(host.get('type', '-')))}, {_e(str(host.get('vendor') or 'vendor unknown'))}) "
-                f"— [bold]Risk Score: {score}/100[/bold]"
+                f"- [bold]Risk Score: {score}/100[/bold]"
             )
             if host.get("summary"):
                 console.print(f"  [italic dim]{_e(str(host['summary']))}[/italic dim]")
@@ -117,6 +126,11 @@ def generate_report(data):
                 ks = host.get("keyswitch_mode") or "-"
                 prot = host.get("protection_level") or "-"
                 console.print(f"  [bold]Security Posture:[/bold] Keyswitch: [yellow]{_e(ks)}[/yellow] | Protection: [cyan]{_e(prot)}[/cyan]")
+            if host.get("rockwell_keyswitch") or host.get("cip_device_state"):
+                console.print(
+                    f"  [bold]CIP State:[/bold] Keyswitch: [yellow]{_e(host.get('rockwell_keyswitch') or '-')}[/yellow] "
+                    f"| Device state: [cyan]{_e(host.get('cip_device_state') or '-')}[/cyan]"
+                )
 
             for r in sorted(
                 host["risks"],
@@ -141,7 +155,7 @@ def generate_report(data):
                 if r.get("cve"):
                     line += f"\n        [dim]Ref: {_e(str(r['cve']))}"
                     if r.get("advisory"):
-                        line += f" — {_e(str(r['advisory']))}"
+                        line += f" - {_e(str(r['advisory']))}"
                     line += "[/dim]"
 
                 console.print(line)
@@ -150,7 +164,7 @@ def generate_report(data):
     if hosts_with_chassis:
         console.print("\n[bold]CIP Backplane Chassis Layouts[/bold]")
         for host in hosts_with_chassis:
-            console.print(f"\n[bold]{_e(str(host['ip']))}[/bold] — {_e(str(host.get('model', 'Chassis Adapter')))} ({len(host['chassis_modules'])} module(s))")
+            console.print(f"\n[bold]{_e(str(host['ip']))}[/bold] - {_e(str(host.get('model', 'Chassis Adapter')))} ({len(host['chassis_modules'])} module(s))")
             for m in host["chassis_modules"]:
                 cpu_tag = " [bold green][CPU][/bold green]" if "Programmable Logic Controller" in m.get("device_type", "") else ""
                 console.print(f"  Slot {m.get('slot', 0)}: {_e(m.get('model', '-'))}{cpu_tag} | {_e(m.get('device_type', '-'))} | FW {_e(m.get('firmware', '-'))}")
@@ -186,7 +200,7 @@ def generate_diff_report(diff, old_ts=None, new_ts=None):
 
     header = "=== OT Recon Diff Report ==="
     if old_ts and new_ts:
-        header += f"\n{old_ts}  →  {new_ts}"
+        header += f"\n{old_ts}  ->  {new_ts}"
 
     console.print(f"\n[bold cyan]{header}[/bold cyan]\n")
 
@@ -214,14 +228,14 @@ def generate_diff_report(diff, old_ts=None, new_ts=None):
                 new_style = SEVERITY_STYLE.get(new_sev, "white")
                 console.print(
                     f"  Risk severity: [{old_style}]{old_sev}[/{old_style}] "
-                    f"→ [{new_style}]{new_sev}[/{new_style}]"
+                    f"-> [{new_style}]{new_sev}[/{new_style}]"
                 )
 
             for field in ("vendor", "model", "firmware"):
                 key = f"{field}_change"
                 if key in change:
                     old_val, new_val = change[key]
-                    console.print(f"  {field.capitalize()}: {old_val or '-'} → {new_val or '-'}")
+                    console.print(f"  {field.capitalize()}: {old_val or '-'} -> {new_val or '-'}")
 
             if change.get("new_ports"):
                 ports = ", ".join(f"{p}/{t}" for p, t in change["new_ports"])
@@ -268,3 +282,28 @@ def print_coverage_summary(data, scan_ctx):
         console.print(f"  [yellow]![/yellow] {_e(g)}")
 
     console.print("[dim]Generate the full report with: --format html[/dim]")
+
+
+def print_segmentation_summary(data, scan_ctx):
+    """Console summary of the zone/conduit checks, when a policy is configured."""
+
+    seg = (scan_ctx or {}).get("segmentation")
+    if not seg:
+        return
+
+    console.print("\n[bold]IEC 62443 Segmentation[/bold]")
+    zone_counts = ", ".join(
+        f"{name}: {count}" for name, count in seg.get("zones", {}).items()
+    ) or "-"
+    console.print(f"Zones: {zone_counts}; unzoned hosts: {seg.get('unzoned', 0)}")
+
+    violations = seg.get("violations", 0)
+    violation_style = "red" if violations else "green"
+    console.print(
+        f"Conduits declared: {seg.get('conduits_declared', 0)}; "
+        f"cross-zone flows checked: {seg.get('flows_checked', 0)}; "
+        f"violations: [{violation_style}]{violations}[/{violation_style}]"
+    )
+
+    for note in (scan_ctx or {}).get("segmentation_notes", []):
+        console.print(f"  [yellow]![/yellow] {_e(note)}")

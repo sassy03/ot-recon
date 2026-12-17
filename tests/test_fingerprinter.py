@@ -358,7 +358,8 @@ def test_fingerprint_native_s7_success():
         "firmware": "V2.9.3",
         "mlfb": "6ES7 511-1AK02-0AB0",
         "component_name": "Line1_PLC",
-        "keyswitch_mode": "REMOTE RUN (Logic download allowed across network)",
+        "keyswitch_mode": "RUN-P",
+        "cpu_state": "RUN",
         "protection_level": "Level 1 (No Protection / Open)",
         "rack": 0,
         "slot": 1,
@@ -369,7 +370,8 @@ def test_fingerprint_native_s7_success():
     assert res["vendor"] == "Siemens"
     assert res["fingerprint_method"] == "native_s7comm"
     assert res["mlfb"] == "6ES7 511-1AK02-0AB0"
-    assert res["keyswitch_mode"] == "REMOTE RUN (Logic download allowed across network)"
+    assert res["keyswitch_mode"] == "RUN-P"
+    assert res["s7_cpu_state"] == "RUN"
     assert res["protection_level"] == "Level 1 (No Protection / Open)"
     assert any("Siemens MLFB: 6ES7 511-1AK02-0AB0" in e for e in res["evidence"])
     assert any(p["probe"] == "native-s7-szl" for p in res["probes"])
@@ -383,13 +385,21 @@ def test_fingerprint_native_cip_with_backplane():
         "firmware": "5.08",
         "device_type": "Communications Adapter",
         "serial_number": "AABBCCDD",
+        "keyswitch": "REMOTE RUN",
+        "device_state": "Operational",
     }
     fake_chassis = [
         {"slot": 0, "model": "1756-L72", "device_type": "Programmable Logic Controller", "firmware": "32.11"},
         {"slot": 1, "model": "1756-EN2T", "device_type": "Communications Adapter", "firmware": "5.08"},
     ]
+    fake_walk = {
+        "modules": fake_chassis,
+        "requests": 3,
+        "duration_s": 0.1,
+        "slot_status": {0: "module", 1: "module"},
+    }
     with patch("ot_recon.core.protocols.cip.query_cip_identity", return_value=fake_cip):
-        with patch("ot_recon.core.protocols.cip.scan_cip_backplane", return_value=fake_chassis):
+        with patch("ot_recon.core.protocols.cip.walk_backplane", return_value=fake_walk):
             res = fingerprinter._fingerprint_host(host, deep_inspection=True)
 
     assert res["vendor"] == "Rockwell Automation/Allen-Bradley"
@@ -397,6 +407,8 @@ def test_fingerprint_native_cip_with_backplane():
     assert res["model"] == "1756-EN2T"
     assert len(res["chassis_modules"]) == 2
     assert res["controller_cpu"]["model"] == "1756-L72"
+    assert res["rockwell_keyswitch"] == "REMOTE RUN"
+    assert res["cip_device_state"] == "Operational"
     assert any("Chassis Slot 0: 1756-L72" in e for e in res["evidence"])
     assert any(p["probe"] == "native-cip-identity" for p in res["probes"])
 
