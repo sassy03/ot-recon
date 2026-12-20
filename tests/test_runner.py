@@ -1,10 +1,13 @@
 import json
 import subprocess
+import sys
+import threading
+import time
 from unittest.mock import patch, MagicMock
 
 import pytest
 
-from ot_recon.core import runner
+from ot_recon.core import jobs, runner
 
 
 @pytest.fixture(autouse=True)
@@ -108,3 +111,57 @@ def test_concurrent_logging_produces_whole_lines(tmp_path):
     [t.start() for t in threads]; [t.join() for t in threads]
 
     assert len(_lines(tmp_path / "a.jsonl")) == 8 * 25
+
+
+# --- cancellation while a job is active -----------------------------------
+
+def test_active_job_cancel_kills_running_subprocess_right_away():
+    job = jobs.Job("scan")
+    jobs.set_active_job(job)
+    timer = threading.Timer(0.3, job.cancel)
+    timer.start()
+    try:
+        started = time.time()
+        with pytest.raises(jobs.JobCancelled):
+            runner.run(
+                [sys.executable, "-c", "import time; time.sleep(30)"],
+                purpose="t",
+            )
+        elapsed = time.time() - started
+    finally:
+        timer.cancel()
+        jobs.set_active_job(None)
+
+    assert elapsed < 5, f"took {elapsed:.1f}s; the child was not stopped"
+
+
+def test_active_job_uncancelled_subprocess_returns_output():
+    job = jobs.Job("scan")
+    jobs.set_active_job(job)
+    try:
+        result = runner.run(
+            [sys.executable, "-c", "print('hi there')"],
+            purpose="t", capture_output=True, text=True,
+        )
+    finally:
+        jobs.set_active_job(None)
+
+    assert result.returncode == 0
+    assert result.stdout.strip() == "hi there"
+
+
+def test_active_job_timeout_still_raises_timeout_expired():
+    job = jobs.Job("scan")
+    jobs.set_active_job(job)
+    try:
+        started = time.time()
+        with pytest.raises(subprocess.TimeoutExpired):
+            runner.run(
+                [sys.executable, "-c", "import time; time.sleep(30)"],
+                purpose="t", timeout=0.4,
+            )
+        elapsed = time.time() - started
+    finally:
+        jobs.set_active_job(None)
+
+    assert elapsed < 5

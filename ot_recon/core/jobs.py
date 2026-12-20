@@ -26,8 +26,33 @@ import threading
 import time
 
 
-class JobCancelled(Exception):
-    """Raised inside a job when the operator asked to cancel it."""
+class JobCancelled(BaseException):
+    """Raised inside a job when the operator asked to cancel it.
+
+    Inherits BaseException so broad `except Exception` handlers in pipeline
+    code do not swallow the cancellation and keep working.
+    """
+
+
+_active_job = None
+_active_lock = threading.Lock()
+
+
+def set_active_job(job):
+    """Bind the job that is currently running (one at a time)."""
+    global _active_job
+    with _active_lock:
+        _active_job = job
+
+
+def active_job():
+    with _active_lock:
+        return _active_job
+
+
+def cancel_requested():
+    job = active_job()
+    return bool(job is not None and job.cancelled)
 
 
 class _JobStream(io.TextIOBase):
@@ -222,6 +247,7 @@ class JobManager:
 
     def _run(self, job, work):
         job.set_status("running")
+        set_active_job(job)
         try:
             with capture_output(job):
                 result = work(job)
@@ -237,6 +263,7 @@ class JobManager:
             job.emit("result", **result.to_dict())
             job.set_status("done")
         finally:
+            set_active_job(None)
             with self._lock:
                 self._busy = False
 

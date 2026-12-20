@@ -259,6 +259,15 @@ def test_probe_timeout_is_recorded_not_lost():
     assert host["vendor"] is None            # and nothing was invented
 
 
+def test_probe_cancellation_is_not_swallowed():
+    from ot_recon.core import jobs, runner
+
+    host = _host([(102, "S7")])
+    with patch.object(runner, "run", side_effect=jobs.JobCancelled("job cancelled")):
+        with pytest.raises(jobs.JobCancelled):
+            fingerprinter._run_probe(host, "s7-info", ["nmap"], 5, False, ports="102")
+
+
 def test_probe_exception_is_recorded():
     host = _host([(102, "S7")])
     with patch("subprocess.run", side_effect=FileNotFoundError("nmap not installed")):

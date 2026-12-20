@@ -90,9 +90,14 @@ async function poll(jobId) {
     $("cancel").disabled = true;
     const result = await api(`/api/jobs/${jobId}/result`);
     $("result-box").hidden = false;
-    const payload = result.result ? result.result.data : { error: result.error };
-    const text = JSON.stringify(payload, null, 2) ?? "null";
-    $("result").textContent = text.length > 20000 ? text.slice(0, 20000) + "\n..." : text;
+    if (result.result) {
+      const text = JSON.stringify(result.result.data, null, 2) ?? "null";
+      $("result").textContent = text.length > 20000 ? text.slice(0, 20000) + "\n..." : text;
+    } else if (result.status === "cancelled") {
+      $("result").textContent = "Cancelled — no result was produced.";
+    } else {
+      $("result").textContent = result.error || `Job ended with status: ${result.status}`;
+    }
   } else {
     timer = setTimeout(() => poll(jobId).catch(showError), 500);
   }

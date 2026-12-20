@@ -189,6 +189,31 @@ def test_cancel_endpoint_stops_a_running_job():
         assert again.status_code == 409
 
 
+def test_cancel_stops_a_real_subprocess_in_a_manager_job():
+    from ot_recon.core import runner
+
+    manager = jobs.JobManager()
+    started = threading.Event()
+
+    def work(job):
+        started.set()
+        runner.run(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            purpose="test",
+        )
+        return jobs.JobResult(command="scan", data={})
+
+    job = manager.submit("scan", {}, work)
+    assert started.wait(2)
+    time.sleep(0.3)
+    cancelled_at = time.time()
+    job.cancel()
+    _wait(job, timeout=5)
+
+    assert job.status == "cancelled"
+    assert time.time() - cancelled_at < 5
+
+
 def test_scan_job_cancelled_before_start_sends_nothing():
     from ot_recon.webapp.api import parse_command_args
 
