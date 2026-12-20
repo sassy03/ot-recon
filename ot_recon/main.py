@@ -25,7 +25,7 @@ from ot_recon.core.paths import OUTPUT_DIR, AUDIT_DIR, PROJECT_ROOT
 from ot_recon.core.netutils import get_local_ips
 from ot_recon.core.config import load_config
 from ot_recon.core import history, runner, profiles, guardrails, coverage, plan, applicability
-from ot_recon.core import pcap, passive, drift, zones, alerting, demo
+from ot_recon.core import pcap, passive, drift, zones, alerting, demo, engine, jobs
 
 
 def banner():
@@ -449,26 +449,13 @@ def _resolve_output_base(base: Path, extensions: tuple[str, ...]) -> Path:
 
 
 def _open_audit(config, prefix="scan"):
-    """Start the per-scan audit log. Returns its path, or None if disabled.
-
-    If auditing is enabled but the log can't be created, the scan is
-    REFUSED rather than run unaudited - for a safety feature, failing
-    open would be worse than stopping."""
-
-    if not config.get("audit", {}).get("enabled", True):
-        return None
-
-    ts = datetime.now().astimezone().strftime("%Y%m%d_%H%M%S")
-    path = AUDIT_DIR / f"{prefix}_{ts}.jsonl"
+    """Start the per-scan audit log. Returns its path, or None if disabled."""
 
     try:
-        runner.configure(path)
-    except OSError as e:
-        print(f"[-] Cannot write the audit log ({path}): {e}")
-        print("    Refusing to scan unaudited. Fix the path, or set audit.enabled: false in config.")
+        return engine.open_audit(config, prefix=prefix, audit_dir=AUDIT_DIR)
+    except engine.EngineError as e:
+        print(f"[-] {e}")
         raise SystemExit(2)
-
-    return path
 
 
 def _refuse(config, args, reason):
@@ -1127,103 +1114,20 @@ def _select_host(loaded, ip=None):
 
 
 def run_tags(args):
-    """Read controller tags/blocks with read-only requests."""
-    import ipaddress
-
+    """CLI wrapper for engine.tags_job: same console output and exit codes."""
     from ot_recon.core import tags
 
-    config = load_config(getattr(args, "config", None))
-
+    job = jobs.ConsoleJob("tags")
     try:
-        addr = ipaddress.IPv4Address(str(args.target).strip())
-    except ValueError:
-        print("[-] tags needs one IPv4 address (no subnet or hostname).")
-        raise SystemExit(2)
-
-    scope_cfg = config.get("scope") or {}
-    try:
-        guardrails.check_target(
-            str(addr),
-            allowed=scope_cfg.get("allowed") or None,
-            cli_scope=getattr(args, "scope", None),
-            max_addresses=1,
-            force=getattr(args, "force", False),
-        )
-        excludes = guardrails.parse_exclusions(scope_cfg.get("exclude"))
-        if any(addr in net for net in excludes):
-            print(f"[-] {addr} is in the configured exclude list.")
-            raise SystemExit(2)
-    except guardrails.ScopeError as e:
+        result = engine.tags_job(args, job)
+    except engine.EngineError as e:
         print(f"[-] {e}")
-        raise SystemExit(2)
+        raise SystemExit(e.code)
 
-    db_reads = []
-    for spec in getattr(args, "db", None) or []:
-        try:
-            db_reads.append(tags.parse_db_spec(spec))
-        except ValueError as e:
-            print(f"[-] {e}")
-            raise SystemExit(2)
+    job.emit("result", **result.to_dict())
 
-    _open_audit(config, prefix="tags")
-    runner.log_event("tags_start", target=str(addr), vendor=args.vendor,
-                     values=bool(args.values), db=list(getattr(args, "db", None) or []))
-    try:
-        vendor = args.vendor
-        if vendor == "auto":
-            vendor, _ = tags.detect_vendor(str(addr), timeout=args.timeout)
-            if not vendor:
-                print(f"[-] No readable Siemens S7 or Rockwell EtherNet/IP identity from {addr}.")
-                raise SystemExit(1)
-
-        if vendor == "rockwell":
-            port = args.port or 44818
-            result = tags.read_rockwell(
-                str(addr), port=port, slot=args.slot, program=args.program,
-                values=args.values, timeout=args.timeout,
-                max_value_tags=args.max_value_tags,
-            )
-        else:
-            port = args.port or 102
-            result = tags.read_siemens(
-                str(addr), port=port, timeout=args.timeout,
-                db_reads=db_reads, include_blocks=not args.no_blocks,
-            )
-
-        runner.log_event("tags_result", target=str(addr), vendor=result.get("vendor"),
-                         summary=result.get("summary"), warnings=result.get("warnings"))
-    except tags.TagsError as e:
-        runner.log_event("tags_error", target=str(addr), error=str(e))
-        print(f"[-] {e}")
-        raise SystemExit(2)
-    finally:
-        runner.reset()
-
-    out_fmt = args.format
-    if args.out and out_fmt == "table":
-        out_fmt = "json"
-
-    if out_fmt == "table":
-        print(tags.format_result(result))
-        return
-
-    ts = datetime.now().astimezone().strftime("%Y%m%d_%H%M%S")
-    base = Path(args.out) if args.out else OUTPUT_DIR / f"tags_{str(addr).replace('.', '_')}_{ts}"
-    base.parent.mkdir(parents=True, exist_ok=True)
-    written = []
-    if out_fmt in ("json", "all"):
-        path = base.with_suffix(".json")
-        path.write_text(json.dumps(result, indent=2, ensure_ascii=False, default=str),
-                        encoding="utf-8")
-        written.append(str(path))
-    if out_fmt in ("csv", "all"):
-        path = base.with_suffix(".csv")
-        path.write_text(tags.result_to_csv(result), encoding="utf-8")
-        written.append(str(path))
-    for path in written:
-        print(f"[+] Wrote {path}")
-    if out_fmt == "all":
-        print(tags.format_result(result))
+    if result.output_format in ("table", "all"):
+        print(tags.format_result(result.data))
 
 
 def run_poc_command(args):

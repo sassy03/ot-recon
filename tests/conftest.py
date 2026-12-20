@@ -97,6 +97,7 @@ def _isolate_output_paths(tmp_path, monkeypatch):
         "ot_recon.core.history": {"HISTORY_DIR": out / "history"},
         "ot_recon.core.cve_cache": {"CVE_CACHE_JSON": out / "cve_cache.json"},
         "ot_recon.main": {"OUTPUT_DIR": out, "AUDIT_DIR": out / "audit"},
+        "ot_recon.core.engine": {"OUTPUT_DIR": out, "AUDIT_DIR": out / "audit"},
     }
 
     import importlib

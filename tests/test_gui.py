@@ -214,9 +214,11 @@ def test_gui_tags_namespace_satisfies_everything_run_tags_reads():
     import inspect
     import re
     from ot_recon import main as main_module
+    from ot_recon.core import engine
 
-    needed = set(re.findall(r"args\.(\w+)", inspect.getsource(main_module.run_tags)))
-    needed |= set(re.findall(r'getattr\(args, "(\w+)"', inspect.getsource(main_module.run_tags)))
+    source = inspect.getsource(main_module.run_tags) + inspect.getsource(engine.tags_job)
+    needed = set(re.findall(r"args\.(\w+)", source))
+    needed |= set(re.findall(r'getattr\(args, "(\w+)"', source))
     provided = set(_parse(gui.make_gui_parser(), ["tags", "10.0.0.5"]))
 
     assert needed <= provided, f"GUI tags form is missing: {sorted(needed - provided)}"

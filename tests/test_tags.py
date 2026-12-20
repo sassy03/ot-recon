@@ -1,3 +1,4 @@
+import os
 import struct
 import sys
 from unittest.mock import patch
@@ -243,3 +244,93 @@ def test_tags_command_rejects_subnet_target(capsys):
             main_module.main()
     assert e.value.code == 2
     assert "one IPv4 address" in capsys.readouterr().out
+
+
+class _SimpleArgs:
+    def __init__(self, **overrides):
+        self.target = "10.0.0.5"
+        self.config = None
+        self.scope = None
+        self.force = False
+        self.vendor = "siemens"
+        self.port = None
+        self.slot = None
+        self.program = "*"
+        self.values = False
+        self.max_value_tags = 200
+        self.db = []
+        self.no_blocks = False
+        self.timeout = 3.0
+        self.format = "table"
+        self.out = None
+        for key, value in overrides.items():
+            setattr(self, key, value)
+
+
+def _siemens_result():
+    return {
+        "vendor": "siemens",
+        "target": "10.0.0.5",
+        "controller": {"model": "6ES7 512-1AK02-0AB0"},
+        "summary": {"cpu_state": "RUN"},
+        "warnings": [],
+        "db_reads": [],
+        "blocks": {"blocks": {}},
+    }
+
+
+def test_tags_job_returns_result_and_emits_artifacts(tmp_path):
+    from ot_recon.core import engine, jobs
+
+    args = _SimpleArgs(format="all", out=str(tmp_path / "tags_out"))
+    job = jobs.ConsoleJob("tags")
+    with patch.object(engine, "open_audit", return_value=None), \
+         patch.object(engine.tags, "read_siemens", return_value=_siemens_result()):
+        result = engine.tags_job(args, job)
+
+    assert result.command == "tags"
+    assert result.output_format == "all"
+    assert result.data["vendor"] == "siemens"
+    kinds = [e.data["kind"] for e in job.events() if e.type == "artifact"]
+    assert kinds == ["json", "csv"]
+    assert all(a["path"] and os.path.exists(a["path"]) for a in result.artifacts)
+    assert any(e.type == "log" and "[+] Wrote" in e.data["text"] for e in job.events())
+    assert job.status == "queued"  # engine does not change job state; the runner does
+
+
+def test_run_tags_wrapper_keeps_cli_output(capsys, tmp_path):
+    from ot_recon.core import engine
+
+    args = _SimpleArgs(format="all", out=str(tmp_path / "tags_out"))
+    with patch.object(engine, "open_audit", return_value=None), \
+         patch.object(engine.tags, "read_siemens", return_value=_siemens_result()):
+        main_module.run_tags(args)
+
+    out = capsys.readouterr().out
+    json_path = tmp_path / "tags_out.json"
+    csv_path = tmp_path / "tags_out.csv"
+    assert f"[+] Wrote {json_path}" in out
+    assert f"[+] Wrote {csv_path}" in out
+    assert tags.format_result(_siemens_result()) in out
+    assert out.index("[+] Wrote") < out.index(tags.format_result(_siemens_result()))
+
+
+def test_job_manager_runs_job_and_emits_result():
+    import time as _time
+    from ot_recon.core import jobs
+
+    def work(job):
+        job.log("hello")
+        return jobs.JobResult(command="tags", data={"ok": True})
+
+    manager = jobs.JobManager()
+    job = manager.submit("tags", {}, work)
+    deadline = _time.time() + 2
+    while job.status not in ("done", "failed") and _time.time() < deadline:
+        _time.sleep(0.01)
+
+    assert job.status == "done"
+    assert job.result.data == {"ok": True}
+    types = [e.type for e in job.events()]
+    assert "log" in types and "result" in types
+    assert manager.get(job.id) is job
