@@ -42,7 +42,7 @@ label[hidden] {
   display: none;
 }
 
-input[type="text"], input:not([type]), select {
+input[type="text"], input[type="number"], input:not([type]), select {
   background: #1a222d;
   color: #dbe4ee;
   border: 1px solid #2f3d4f;

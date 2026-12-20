@@ -1,3 +1,4 @@
+import json
 import sys
 import threading
 import time
@@ -8,7 +9,7 @@ import pytest
 pytest.importorskip("flask")
 
 from ot_recon.core import engine, jobs
-from ot_recon.webapp.api import create_app
+from ot_recon.webapp.api import create_app, parse_command_args
 
 TOKEN = "test-token"
 HEADERS = {"X-OT-Token": TOKEN}
@@ -214,9 +215,78 @@ def test_cancel_stops_a_real_subprocess_in_a_manager_job():
     assert time.time() - cancelled_at < 5
 
 
-def test_scan_job_cancelled_before_start_sends_nothing():
-    from ot_recon.webapp.api import parse_command_args
+@pytest.mark.parametrize("command,args", [
+    ("scan", ["10.0.0.0/24"]),
+    ("tags", ["10.0.0.5"]),
+    ("passive", ["--pcap", "capture.pcap"]),
+    ("drift", []),
+    ("diff", []),
+    ("history", []),
+    ("report", []),
+    ("demo", []),
+])
+def test_every_web_command_dispatches_to_its_engine_job(command, args):
+    client, app = _client()
+    seen = {}
 
+    def fake(ns, job):
+        seen["command"] = ns.command
+        return jobs.JobResult(command=command, data={"ok": True})
+
+    with patch.object(engine, f"{command}_job", side_effect=fake):
+        r = client.post("/api/jobs", json={"command": command, "args": args},
+                        headers=HEADERS)
+        assert r.status_code == 202
+        job = _wait(app.config["OT_MANAGER"].get(r.get_json()["id"]))
+
+    assert job.status == "done"
+    assert seen["command"] == command
+
+
+def _write_snap(name, hosts):
+    d = engine.history.HISTORY_DIR
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{name}.json").write_text(json.dumps(
+        {"timestamp": name, "host_count": len(hosts), "hosts": hosts}))
+
+
+def test_history_diff_and_drift_jobs_read_saved_snapshots():
+    _write_snap("20260101_000000", [{"ip": "10.0.0.1"}])
+    _write_snap("20260102_000000", [{"ip": "10.0.0.1"}, {"ip": "10.0.0.2"}])
+
+    hist = engine.history_job(parse_command_args("history", []), jobs.Job("history"))
+    assert hist.data["total"] == 2
+    assert hist.data["snapshots"][0]["hosts"] == 2
+
+    diff = engine.diff_job(parse_command_args("diff", []), jobs.Job("diff"))
+    assert diff.data["new_hosts"] == ["10.0.0.2"]
+    assert diff.data["baseline_timestamp"] == "20260101_000000"
+
+    drift = engine.drift_job(parse_command_args("drift", []), jobs.Job("drift"))
+    assert drift.data["baseline"] == "20260101_000000"
+    assert drift.data["latest"] == "20260102_000000"
+    assert isinstance(drift.data["drift"], dict)
+
+
+def test_report_and_demo_jobs_write_html_files():
+    _write_snap("20260101_000000", [{"ip": "10.0.0.1"}])
+
+    rep = engine.report_job(parse_command_args("report", []), jobs.Job("report"))
+    assert rep.data["path"].endswith(".html")
+    assert engine.Path(rep.data["path"]).is_file()
+
+    demo = engine.demo_job(parse_command_args("demo", []), jobs.Job("demo"))
+    assert demo.data["path"].endswith(".html")
+    assert engine.Path(demo.data["path"]).is_file()
+
+
+def test_passive_job_missing_capture_is_a_clear_error():
+    ns = parse_command_args("passive", ["--pcap", "missing.pcap"])
+    with pytest.raises(engine.EngineError, match="Capture file not found"):
+        engine.passive_job(ns, jobs.Job("passive"))
+
+
+def test_scan_job_cancelled_before_start_sends_nothing():
     ns = parse_command_args("scan", ["10.0.0.0/24"])
     job = jobs.Job("scan")
     job.cancel()

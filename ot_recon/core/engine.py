@@ -19,8 +19,8 @@ from pathlib import Path
 
 from ot_recon import __version__
 from ot_recon.core import (
-    alerting, applicability, coverage, drift, guardrails, history, plan,
-    profiles, runner, tags, zones,
+    alerting, applicability, coverage, demo, drift, guardrails, history, pcap,
+    passive, plan, profiles, runner, tags, zones,
 )
 from ot_recon.core.classifier import classify
 from ot_recon.core.config import load_config
@@ -362,12 +362,22 @@ def export_outputs(data, scan_ctx, out_format, args, outfile=None, keep_snapshot
         base = resolve_output_base(base, tuple(active_exts))
 
     base.parent.mkdir(parents=True, exist_ok=True)
+    artifacts = []
+
+    def _written(kind, path):
+        artifacts.append({"kind": kind, "path": str(path)})
+        if job is not None:
+            job.artifact(kind, str(path))
 
     if out_format in ("json", "all"):
-        export_json(data, base.with_suffix(".json"), scan=scan_ctx)
+        path = base.with_suffix(".json")
+        export_json(data, path, scan=scan_ctx)
+        _written("json", path)
 
     if out_format in ("csv", "all"):
-        export_csv(data, base.with_suffix(".csv"))
+        path = base.with_suffix(".csv")
+        export_csv(data, path)
+        _written("csv", path)
 
     baseline_path = None
     compare = getattr(args, "compare", None)
@@ -383,14 +393,19 @@ def export_outputs(data, scan_ctx, out_format, args, outfile=None, keep_snapshot
             diff, prev_ts = _diff_against(baseline_path, data)
         else:
             diff, prev_ts = _diff_against_previous(data)
-        export_html(data, base.with_suffix(".html"), scan_ctx=scan_ctx,
+        path = base.with_suffix(".html")
+        export_html(data, path, scan_ctx=scan_ctx,
                     diff=diff, previous_timestamp=prev_ts)
+        _written("html", path)
 
     if not getattr(args, "no_history", False):
-        history.save_snapshot(data, meta=scan_ctx, keep=keep_snapshots)
+        snap_path = history.save_snapshot(data, meta=scan_ctx, keep=keep_snapshots)
+        _written("snapshot", snap_path)
 
     if baseline_path:
         _report_drift(baseline_path, data, args, job=job)
+
+    return artifacts
 
 
 def scan_job(args, job, on_report=None):
@@ -565,8 +580,9 @@ def scan_job(args, job, on_report=None):
             on_report(data, scan_ctx)
 
         job.progress("export", 0, 1, "Writing reports")
-        export_outputs(data, scan_ctx, out_format, args, outfile,
-                       keep_snapshots=config["output"].get("keep_snapshots"), job=job)
+        artifacts = export_outputs(data, scan_ctx, out_format, args, outfile,
+                                   keep_snapshots=config["output"].get("keep_snapshots"),
+                                   job=job)
         job.progress("export", 1, 1, "Reports written")
 
         runner.log_event(
@@ -581,6 +597,300 @@ def scan_job(args, job, on_report=None):
     return JobResult(
         command="scan",
         data={"hosts": data, "scan": scan_ctx},
-        artifacts=[],
+        artifacts=artifacts,
         output_format=out_format,
     )
+
+
+def passive_job(args, job):
+    """Analyse a capture file with no traffic sent (web + library use)."""
+
+    from ot_recon.core import applicability, zones
+
+    job.check_cancelled()
+    config = load_config(args.config)
+    cve_config = dict(config.get("cve", {}))
+    if getattr(args, "cve_live", None) is not None:
+        cve_config["live_lookup"] = args.cve_live
+    if getattr(args, "cve_timeout", None) is not None:
+        cve_config["request_timeout"] = args.cve_timeout
+    scope = config.get("scope", {}).get("allowed") or None
+
+    capture_path = Path(args.pcap)
+    if not capture_path.is_file():
+        raise EngineError(f"Capture file not found: {capture_path}")
+
+    started = datetime.now().astimezone().isoformat(timespec="seconds")
+    job.log(f"[+] Passive discovery: {capture_path}")
+    job.log("[+] No packets are sent - this reads traffic that was already captured")
+
+    counted = 0
+
+    def _counting_packets():
+        nonlocal counted
+        for packet in packets:
+            counted += 1
+            job.check_cancelled()
+            yield packet
+
+    try:
+        packets = pcap.read_packets(capture_path)
+        capture = passive.capture(_counting_packets(), scope=scope)
+        data = capture["hosts"]
+    except pcap.PcapError as e:
+        raise EngineError(str(e))
+
+    if not data:
+        raise EngineError(
+            f"{counted} packet(s) read, no hosts found. Passive mode needs a copy "
+            "of segment traffic (mirror/SPAN port or a tap).",
+            code=1,
+        )
+
+    job.log(f"[+] {counted} packet(s) analysed, {len(data)} host(s) observed")
+
+    data = enrich(data)
+    data = classify(data)
+    data = assess_risk(data, cve_config=cve_config, verbose=getattr(args, "verbose", False))
+    data = applicability.annotate(data)
+
+    summary = passive.capture_summary(counted, data)
+    tcp_ports = sorted({p["port"] for h in data for p in h["ports"] if p.get("transport") == "tcp"})
+    udp_ports = sorted({p["port"] for h in data for p in h["ports"] if p.get("transport") == "udp"})
+
+    scan_ctx = {
+        "tool_version": __version__,
+        "nmap_version": None,
+        "operator": runner.current_user(),
+        "target": str(capture_path),
+        "mode": "passive",
+        "started": started,
+        "finished": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "deep_inspection": False,
+        "profile": {
+            "name": "passive",
+            "description": "Read-only analysis of captured traffic",
+            "settings": {},
+        },
+        "tcp_ports": tcp_ports,
+        "udp_ports": udp_ports,
+        "udp_scanned": True,
+        "cve_live": bool(cve_config.get("live_lookup")),
+        "exclude_self": False,
+        "excluded": [],
+        "scope": {"allowed": scope} if scope else None,
+        "hosts_discovered": len(data),
+        "commands_run": 0,
+        "audit_log": None,
+        "passive": summary,
+    }
+
+    coverage.annotate(data, scan_ctx)
+
+    policy = zones.load_policy(config)
+    if policy:
+        zones.annotate(data, scan_ctx, policy, flows=capture.get("flows"))
+
+    out_format = args.format or config["output"]["format"]
+    outfile = args.outfile or config["output"]["outfile"]
+
+    job.progress("export", 0, 1, "Writing reports")
+    artifacts = export_outputs(data, scan_ctx, out_format, args, outfile,
+                               keep_snapshots=config["output"].get("keep_snapshots"),
+                               job=job)
+    job.progress("export", 1, 1, "Reports written")
+
+    return JobResult(
+        command="passive",
+        data={"hosts": data, "scan": scan_ctx},
+        artifacts=artifacts,
+        output_format=out_format,
+    )
+
+
+def history_job(args, job):
+    """List saved snapshots, most recent first."""
+
+    job.check_cancelled()
+    snapshots = history.list_snapshots()
+    limit = getattr(args, "limit", 20)
+
+    entries = []
+    for path in list(reversed(snapshots))[:limit]:
+        snap = history.load_snapshot(path)
+        hosts = snap.get("hosts", [])
+        high = sum(1 for h in hosts if h.get("risk_severity") in ("Critical", "High"))
+        entries.append({
+            "timestamp": snap.get("timestamp", path.stem),
+            "hosts": snap.get("host_count", len(hosts)),
+            "high_severity": high,
+            "path": str(path),
+        })
+
+    if not snapshots:
+        job.log("[-] No saved snapshots yet. Run a scan first.")
+    else:
+        job.log(f"[+] {len(snapshots)} snapshot(s) found (showing up to {limit}, most recent first):")
+        for e in entries:
+            job.log(f"  {e['timestamp']}  |  {e['hosts']} host(s)  |  "
+                    f"{e['high_severity']} Critical/High  |  {e['path']}")
+
+    return JobResult(command="history",
+                     data={"total": len(snapshots), "snapshots": entries},
+                     output_format="table")
+
+
+def diff_job(args, job):
+    """Compare two saved snapshots (default: the two most recent)."""
+
+    job.check_cancelled()
+    if args.from_snapshot and args.to_snapshot:
+        old_path, new_path = Path(args.from_snapshot), Path(args.to_snapshot)
+    else:
+        snapshots = history.list_snapshots()
+        if len(snapshots) < 2:
+            raise EngineError(
+                "Need at least 2 saved snapshots to diff "
+                f"(found {len(snapshots)}). Run a scan at least twice first.",
+                code=1,
+            )
+        old_path, new_path = snapshots[-2], snapshots[-1]
+
+    try:
+        old_snap = history.load_snapshot(old_path)
+        new_snap = history.load_snapshot(new_path)
+    except FileNotFoundError as e:
+        raise EngineError(f"Snapshot file not found: {e}")
+    except (OSError, ValueError) as e:
+        raise EngineError(f"Could not read snapshot: {e}")
+
+    diff = history.diff_snapshots(old_snap.get("hosts", []), new_snap.get("hosts", []))
+    job.log(f"[+] Comparing {old_path} -> {new_path}")
+    data = dict(diff)
+    data["baseline_timestamp"] = old_snap.get("timestamp")
+    data["latest_timestamp"] = new_snap.get("timestamp")
+
+    return JobResult(command="diff", data=data, output_format="json")
+
+
+def drift_job(args, job):
+    """Prioritised changes between two snapshots (default: two most recent)."""
+
+    job.check_cancelled()
+    snapshots = history.list_snapshots()
+
+    try:
+        if args.baseline:
+            baseline_path = history.find_snapshot(args.baseline)
+        elif len(snapshots) >= 2:
+            baseline_path = snapshots[-2]
+        else:
+            raise EngineError(
+                "Need at least 2 saved snapshots to compare "
+                f"(found {len(snapshots)}). Run a scan twice, or pass a baseline.",
+                code=1,
+            )
+        latest_path = history.find_snapshot(args.latest) if args.latest else snapshots[-1]
+    except FileNotFoundError as e:
+        raise EngineError(str(e))
+
+    try:
+        old_snapshot = history.load_snapshot(baseline_path)
+        new_snapshot = history.load_snapshot(latest_path)
+    except (OSError, ValueError) as e:
+        raise EngineError(f"Could not read snapshot: {e}")
+
+    old_hosts = old_snapshot.get("hosts", [])
+    new_hosts = new_snapshot.get("hosts", [])
+
+    diff = history.diff_snapshots(old_hosts, new_hosts)
+    result = drift.analyse(diff, new_hosts)
+
+    baseline_ts = old_snapshot.get("timestamp", baseline_path.name)
+    latest_ts = new_snapshot.get("timestamp", latest_path.name)
+    job.log(f"[+] Baseline: {baseline_ts} ({len(old_hosts)} host(s))")
+    job.log(f"[+] Latest:   {latest_ts} ({len(new_hosts)} host(s))")
+
+    if args.format == "json":
+        job.log(json.dumps(result, indent=2, default=str))
+    elif args.format == "csv":
+        csv_text = alerting.events_csv(result["events"])
+        for line in csv_text.splitlines():
+            job.log(line)
+    else:
+        for line in drift.format_lines(result):
+            job.log(line)
+
+    deliver_drift_alert(result, args, baseline_ts=old_snapshot.get("timestamp"),
+                        host_count=len(new_hosts), job=job)
+
+    return JobResult(command="drift",
+                     data={"baseline": baseline_ts, "latest": latest_ts, "drift": result},
+                     output_format=args.format)
+
+
+def report_job(args, job):
+    """Render an HTML report from a saved snapshot, with no rescan."""
+
+    job.check_cancelled()
+    snapshots = history.list_snapshots()
+
+    if args.snapshot:
+        path = Path(args.snapshot)
+    elif snapshots:
+        path = snapshots[-1]
+    else:
+        raise EngineError("No saved snapshots yet. Run a scan first.", code=1)
+
+    try:
+        snap = history.load_snapshot(path)
+    except FileNotFoundError:
+        raise EngineError(f"Snapshot file not found: {path}")
+    except ValueError as e:
+        raise EngineError(f"Snapshot is not valid JSON ({path}): {e}")
+
+    hosts = snap.get("hosts", [])
+    scan_ctx = snap.get("scan")
+
+    diff = prev_ts = None
+    if not args.no_diff:
+        try:
+            idx = [s.resolve() for s in snapshots].index(path.resolve())
+        except ValueError:
+            idx = -1
+        if idx > 0:
+            try:
+                prev = history.load_snapshot(snapshots[idx - 1])
+                diff = history.diff_snapshots(prev["hosts"], hosts)
+                prev_ts = prev.get("timestamp")
+            except Exception:
+                diff = None
+
+    base = Path(args.out) if args.out else OUTPUT_DIR / "report.html"
+    out = resolve_output_base(base, (".html",)).with_suffix(".html")
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    export_html(hosts, out, scan_ctx=scan_ctx, diff=diff,
+                previous_timestamp=prev_ts, snapshot_timestamp=snap.get("timestamp"))
+    job.artifact("html", str(out))
+    job.log(f"[+] Wrote HTML report: {out}")
+
+    return JobResult(command="report",
+                     data={"path": str(out), "snapshot": str(path), "hosts": len(hosts)},
+                     artifacts=[{"kind": "html", "path": str(out)}],
+                     output_format="html")
+
+
+def demo_job(args, job):
+    """Generate the demonstration HTML report from synthetic data."""
+
+    job.check_cancelled()
+    out = getattr(args, "out", None) or OUTPUT_DIR / "demonstration_ot_recon_report.html"
+    path, hosts, _scan_ctx = demo.generate_demo_report(str(out))
+    job.artifact("html", str(path))
+    job.log(f"[+] Demonstration report written to {path} ({len(hosts)} synthetic asset(s))")
+
+    return JobResult(command="demo",
+                     data={"path": str(path), "hosts": len(hosts)},
+                     artifacts=[{"kind": "html", "path": str(path)}],
+                     output_format="html")

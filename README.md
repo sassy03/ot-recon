@@ -123,7 +123,23 @@ python -m ot_recon.main diff --from snapshot_1.json --to snapshot_2.json
 
 # Launch the desktop graphical interface (or run run-gui.bat on Windows)
 python -m ot_recon.gui
+
+# Launch the local web UI (or run run-web.bat on Windows)
+python -m ot_recon.webapp.server
 ```
+
+### Local Web UI
+
+The web UI runs on this machine only (`127.0.0.1`) and needs Flask.
+Install it once with `python -m pip install -e ".[web]"`, then start it
+with `python -m ot_recon.webapp.server` (or `ot-recon-web`), or
+double-click `run-web.bat` on Windows. It prints a link with a random
+token and opens the browser. Use `--port 8765` to change the port and
+`--no-browser` to skip opening the browser.
+
+The page offers `scan`, `tags`, `passive`, `history`, `diff`, `drift`,
+`report` and `demo`. It shows live logs, a progress bar, a Cancel button
+and the result. The `poc` lab harness is CLI only.
 
 ### Controller Tags and Blocks (read-only)
 

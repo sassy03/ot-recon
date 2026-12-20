@@ -16,12 +16,21 @@
       <select id="command">
         <option value="scan">scan</option>
         <option value="tags">tags</option>
+        <option value="passive">passive</option>
+        <option value="history">history</option>
+        <option value="diff">diff</option>
+        <option value="drift">drift</option>
+        <option value="report">report</option>
+        <option value="demo">demo</option>
       </select>
     </label>
-    <label>Target
-      <input id="target" required placeholder="192.168.1.0/24 or 10.0.0.5">
+    <label id="target-row">Target
+      <input id="target" placeholder="192.168.1.0/24 or 10.0.0.5">
     </label>
-    <label>Format
+    <label id="pcap-row" hidden>Capture file
+      <input id="pcap" placeholder="path/to/capture.pcap">
+    </label>
+    <label id="format-row">Format
       <select id="format"></select>
     </label>
     <label id="profile-row">Profile
@@ -40,6 +49,28 @@
       </select>
     </label>
     <label id="values-row" hidden><input type="checkbox" id="values"> Read tag values</label>
+    <label id="baseline-row" hidden>Baseline snapshot
+      <input id="baseline" placeholder="optional: file, name or timestamp">
+    </label>
+    <label id="latest-row" hidden>Latest snapshot
+      <input id="latest" placeholder="optional: default newest">
+    </label>
+    <label id="from-row" hidden>From snapshot
+      <input id="from" placeholder="optional: older snapshot">
+    </label>
+    <label id="to-row" hidden>To snapshot
+      <input id="to" placeholder="optional: newer snapshot">
+    </label>
+    <label id="limit-row" hidden>Limit
+      <input id="limit" type="number" min="1" value="20">
+    </label>
+    <label id="snapshot-row" hidden>Snapshot
+      <input id="snapshot" placeholder="optional: default newest">
+    </label>
+    <label id="out-row" hidden>Output file
+      <input id="out" placeholder="optional: default under output/">
+    </label>
+    <label id="nodiff-row" hidden><input type="checkbox" id="nodiff"> Skip changes section</label>
     <button type="submit" id="start">Start</button>
     <button type="button" id="cancel" class="secondary" disabled>Cancel</button>
   </form>

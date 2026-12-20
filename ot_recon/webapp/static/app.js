@@ -4,32 +4,83 @@ const $ = (id) => document.getElementById(id);
 const FORMATS = {
   scan: ["table", "json", "csv", "html", "all"],
   tags: ["table", "json", "csv", "all"],
+  passive: ["table", "json", "csv", "html", "all"],
+  drift: ["text", "json", "csv"],
 };
+
+const ROWS = {
+  scan: ["target-row", "format-row", "profile-row", "deep-row"],
+  tags: ["target-row", "format-row", "vendor-row", "values-row"],
+  passive: ["pcap-row", "format-row"],
+  drift: ["baseline-row", "latest-row", "format-row"],
+  diff: ["from-row", "to-row"],
+  history: ["limit-row"],
+  report: ["snapshot-row", "out-row", "nodiff-row"],
+  demo: ["out-row"],
+};
+
+const ALL_ROWS = [...new Set(Object.values(ROWS).flat())];
 
 function syncForm() {
   const command = $("command").value;
-  $("format").innerHTML = FORMATS[command]
-    .map((f) => `<option value="${f}">${f}</option>`)
-    .join("");
-  const isTags = command === "tags";
-  $("profile-row").hidden = isTags;
-  $("deep-row").hidden = isTags;
-  $("vendor-row").hidden = !isTags;
-  $("values-row").hidden = !isTags;
+  const formats = FORMATS[command];
+
+  if (formats) {
+    $("format").innerHTML = formats
+      .map((f) => `<option value="${f}">${f}</option>`)
+      .join("");
+  }
+
+  const visible = new Set(ROWS[command]);
+  for (const row of ALL_ROWS) {
+    $(row).hidden = !visible.has(row);
+  }
+
+  $("target").required = command === "scan" || command === "tags";
+  $("pcap").required = command === "passive";
 }
+
+const val = (id) => $(id).value.trim();
+const opt = (args, flag, value) => { if (value) args.push(flag, value); };
 
 function buildArgs() {
   const command = $("command").value;
-  const args = [$("target").value.trim()];
-  const format = $("format").value;
-  if (format && format !== "table") args.push("--format", format);
+  const args = [];
+
+  if (command === "scan" || command === "tags") {
+    args.push(val("target"));
+  } else if (command === "passive") {
+    args.push("--pcap", val("pcap"));
+  } else if (command === "history") {
+    args.push("--limit", val("limit") || "20");
+  } else if (command === "diff") {
+    opt(args, "--from", val("from"));
+    opt(args, "--to", val("to"));
+  } else if (command === "drift") {
+    opt(args, "--baseline", val("baseline"));
+    opt(args, "--latest", val("latest"));
+  } else if (command === "report") {
+    opt(args, "--snapshot", val("snapshot"));
+    opt(args, "--out", val("out"));
+    if ($("nodiff").checked) args.push("--no-diff");
+  } else if (command === "demo") {
+    opt(args, "--out", val("out"));
+  }
+
+  if (FORMATS[command]) {
+    const format = $("format").value;
+    const defaultFormat = command === "drift" ? "text" : "table";
+    if (format && format !== defaultFormat) args.push("--format", format);
+  }
+
   if (command === "scan") {
     args.push("--profile", $("profile").value);
     if ($("deep").checked) args.push("--deep");
-  } else {
+  } else if (command === "tags") {
     args.push("--vendor", $("vendor").value);
     if ($("values").checked) args.push("--values");
   }
+
   return args;
 }
 
@@ -77,6 +128,8 @@ async function poll(jobId) {
         $("progress").value = done;
       }
       if (label) appendLog(`[${event.data.stage}] ${label}`);
+    } else if (event.type === "artifact") {
+      appendLog(`[file] ${event.data.kind}: ${event.data.path}`);
     } else if (event.type === "error") {
       appendLog("ERROR: " + event.data.message);
     }

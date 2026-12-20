@@ -3,10 +3,10 @@
 # Localhost JSON API for the OT-Recon web UI.
 #
 # Every job runs through the same engine functions as the CLI
-# (engine.scan_job, engine.tags_job) and the same argparse parser, so the
-# guardrails and input checks behave the same way. Jobs run one at a time on
-# a background thread (core/jobs.JobManager); the page polls the event list
-# for live log lines and progress.
+# (engine.<command>_job) and the same argparse parser, so the guardrails and
+# input checks behave the same way. Jobs run one at a time on a background
+# thread (core/jobs.JobManager); the page polls the event list for live log
+# lines and progress.
 #
 # Security: the caller must supply the random token printed at startup.
 # The server itself always binds to 127.0.0.1 (see server.py).
@@ -23,12 +23,12 @@ from ot_recon.main import build_parser
 
 STATIC_DIR = Path(__file__).with_name("static")
 
-COMMANDS = ("scan", "tags")
+COMMANDS = ("scan", "tags", "passive", "drift", "diff", "history", "report", "demo")
 
 
 def _engine_job(command):
-    """Resolve at call time so tests can patch engine.scan_job/tags_job."""
-    return engine.scan_job if command == "scan" else engine.tags_job
+    """Resolve at call time so tests can patch engine.<command>_job."""
+    return getattr(engine, f"{command}_job")
 
 
 def parse_command_args(command, args):
@@ -88,7 +88,7 @@ def create_app(token, manager=None):
         body = request.get_json(silent=True) or {}
         command = body.get("command")
         if command not in COMMANDS:
-            return jsonify({"error": "command must be 'scan' or 'tags'"}), 400
+            return jsonify({"error": "command must be one of: " + ", ".join(COMMANDS)}), 400
 
         raw_args = body.get("args") or []
         try:
