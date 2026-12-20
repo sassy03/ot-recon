@@ -7,6 +7,7 @@ import json
 import sys
 
 from ot_recon import main as main_module
+from ot_recon.core import engine as engine_module
 from ot_recon.core import history as history_module
 from tests.test_passive import (
     _enip_list_identity, _udp_frame, _write_pcap,
@@ -16,18 +17,18 @@ from tests.test_passive import (
 def test_active_scan_writes_matching_json_html_and_history(tmp_path, monkeypatch):
     output = tmp_path / "output"
     monkeypatch.setattr(main_module, "OUTPUT_DIR", output)
+    monkeypatch.setattr(engine_module, "OUTPUT_DIR", output)
     monkeypatch.setattr(history_module, "HISTORY_DIR", output / "history")
-    monkeypatch.setattr(main_module, "_open_audit", lambda *a, **k: None)
-    monkeypatch.setattr(main_module, "clear_artifacts", lambda: None)
-    monkeypatch.setattr(main_module, "get_nmap_version", lambda: "7.94")
-    monkeypatch.setattr(main_module, "discover_hosts", lambda *a, **k: ["10.0.0.1"])
-    monkeypatch.setattr(main_module, "scan_live_hosts", lambda *a, **k: None)
-    monkeypatch.setattr(main_module, "parse_results", lambda: [
+    monkeypatch.setattr(engine_module, "clear_artifacts", lambda: None)
+    monkeypatch.setattr(engine_module, "get_nmap_version", lambda: "7.94")
+    monkeypatch.setattr(engine_module, "discover_hosts", lambda *a, **k: ["10.0.0.1"])
+    monkeypatch.setattr(engine_module, "scan_live_hosts", lambda *a, **k: None)
+    monkeypatch.setattr(engine_module, "parse_results", lambda: [
         {"ip": "10.0.0.1", "ports": [
             {"port": 102, "state": "open", "service": "iso-tsap"},
         ]},
     ])
-    monkeypatch.setattr(main_module, "fingerprint", lambda data, *a, **k: data)
+    monkeypatch.setattr(engine_module, "fingerprint", lambda data, *a, **k: data)
     monkeypatch.setattr(sys, "argv", [
         "ot-recon", "scan", "10.0.0.1", "--format", "all",
     ])
