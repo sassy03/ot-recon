@@ -443,11 +443,17 @@ def _open_audit(config, prefix="scan"):
         raise SystemExit(2)
 
 
+def _render_scan_console(data, scan_ctx):
+    """Console rendering for an active scan; called by scan_job at the old point."""
+    generate_report(data)
+    print_coverage_summary(data, scan_ctx)
+
+
 def run_scan(args):
     """CLI wrapper for engine.scan_job: same console output and exit codes."""
     job = jobs.ConsoleJob("scan")
     try:
-        result = engine.scan_job(args, job)
+        result = engine.scan_job(args, job, on_report=_render_scan_console)
     except engine.EngineError as e:
         print(f"[-] {e}")
         raise SystemExit(e.code)

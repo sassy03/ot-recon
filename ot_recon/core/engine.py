@@ -32,7 +32,6 @@ from ot_recon.core.netutils import get_local_ips
 from ot_recon.core.parser import parse_results
 from ot_recon.core.paths import AUDIT_DIR, OUTPUT_DIR
 from ot_recon.core.report_html import export_html
-from ot_recon.core.reporter import generate_report, print_coverage_summary
 from ot_recon.core.risk import assess_risk
 from ot_recon.core.scanner import (
     clear_artifacts, discover_hosts, get_nmap_version, scan_live_hosts,
@@ -53,6 +52,15 @@ class ExitCode(Exception):
     def __init__(self, code):
         super().__init__(code)
         self.code = code
+
+
+def _log(job, text, level="info"):
+    """Send a line to the job. Without a job (legacy callers) print it."""
+
+    if job is not None:
+        job.log(text, level=level)
+    else:
+        print(text, file=sys.stderr if level == "stderr" else sys.stdout)
 
 
 def open_audit(config, prefix="scan", audit_dir=None):
@@ -86,6 +94,7 @@ def tags_job(args, job):
 
     import ipaddress
 
+    job.check_cancelled()
     config = load_config(getattr(args, "config", None))
 
     try:
@@ -124,11 +133,14 @@ def tags_job(args, job):
             job.progress("detect", 0, 1, f"Detecting vendor on {addr}")
             vendor, _ = tags.detect_vendor(str(addr), timeout=args.timeout)
             job.progress("detect", 1, 1, "Vendor detected" if vendor else "No vendor detected")
+            job.check_cancelled()
             if not vendor:
                 raise EngineError(
                     f"No readable Siemens S7 or Rockwell EtherNet/IP identity from {addr}.",
                     code=1,
                 )
+
+        job.check_cancelled()
 
         if vendor == "rockwell":
             port = args.port or 44818
@@ -275,7 +287,7 @@ def _diff_against(path, data):
     return history.diff_snapshots(snapshot.get("hosts", []), data), snapshot.get("timestamp")
 
 
-def deliver_drift_alert(result, args, baseline_ts=None, host_count=None):
+def deliver_drift_alert(result, args, baseline_ts=None, host_count=None, job=None):
     """Post the drift verdict to --webhook, if one was given. Never changes exit codes."""
 
     url = getattr(args, "webhook", None)
@@ -288,42 +300,42 @@ def deliver_drift_alert(result, args, baseline_ts=None, host_count=None):
     )
 
     # Keep stdout byte-clean for json/csv consumers; the confirmation is context.
-    stream = (
-        sys.stderr if getattr(args, "format", "text") in ("json", "csv") else sys.stdout
+    context_level = (
+        "stderr" if getattr(args, "format", "text") in ("json", "csv") else "info"
     )
 
     if sent:
-        print(f"[+] Drift webhook delivered ({detail})", file=stream)
+        _log(job, f"[+] Drift webhook delivered ({detail})", level=context_level)
     elif detail == "no drift events":
-        print("[i] No drift events this run: webhook not sent.", file=stream)
+        _log(job, "[i] No drift events this run: webhook not sent.", level=context_level)
     else:
-        print(f"[-] Drift webhook failed: {detail}", file=sys.stderr)
+        _log(job, f"[-] Drift webhook failed: {detail}", level="stderr")
 
 
-def _report_drift(baseline_path, data, args):
-    """Print what changed against an explicit baseline, and honour --fail-on-drift."""
+def _report_drift(baseline_path, data, args, job=None):
+    """Report changes against an explicit baseline, and honour --fail-on-drift."""
 
     try:
         diff, baseline_ts = _diff_against(baseline_path, data)
     except (OSError, ValueError) as e:
-        print(f"[-] Could not compare against {baseline_path}: {e}")
+        _log(job, f"[-] Could not compare against {baseline_path}: {e}")
         return
 
     result = drift.analyse(diff, data)
 
-    print(f"[+] Drift since {baseline_ts or baseline_path.name}:")
+    _log(job, f"[+] Drift since {baseline_ts or baseline_path.name}:")
 
     for line in drift.format_lines(result):
-        print(line)
+        _log(job, line)
 
-    deliver_drift_alert(result, args, baseline_ts=baseline_ts, host_count=len(data))
+    deliver_drift_alert(result, args, baseline_ts=baseline_ts, host_count=len(data), job=job)
 
     if drift.at_least(result, getattr(args, "fail_on_drift", "none")):
         raise ExitCode(3)
 
 
 def export_outputs(data, scan_ctx, out_format, args, outfile=None, keep_snapshots=None,
-                   output_dir=None):
+                   output_dir=None, job=None):
     """Write JSON/CSV/HTML and the history snapshot, for any pipeline source."""
 
     base_dir = Path(output_dir) if output_dir else OUTPUT_DIR
@@ -364,7 +376,7 @@ def export_outputs(data, scan_ctx, out_format, args, outfile=None, keep_snapshot
         try:
             baseline_path = history.find_snapshot(compare)
         except FileNotFoundError as e:
-            print(f"[-] {e}")
+            _log(job, f"[-] {e}")
 
     if out_format in ("html", "all"):
         if baseline_path:
@@ -378,12 +390,18 @@ def export_outputs(data, scan_ctx, out_format, args, outfile=None, keep_snapshot
         history.save_snapshot(data, meta=scan_ctx, keep=keep_snapshots)
 
     if baseline_path:
-        _report_drift(baseline_path, data, args)
+        _report_drift(baseline_path, data, args, job=job)
 
 
-def scan_job(args, job):
-    """Run an active scan: guardrails, discovery, fingerprint, risk, export."""
+def scan_job(args, job, on_report=None):
+    """Run an active scan: guardrails, discovery, fingerprint, risk, export.
 
+    Headless: writes nothing to stdout/stderr itself. Log lines go through
+    job.log. When given, on_report(data, scan_ctx) is called at the point
+    where a console table would be shown (the CLI wrapper passes it).
+    """
+
+    job.check_cancelled()
     config = load_config(args.config)
 
     # --- scan profile (CLI > explicit config value > profile) ---
@@ -465,6 +483,7 @@ def scan_job(args, job):
             pacing=tcp_pacing, exclude=exclude,
         )
         job.progress("discover", 1, 1, f"{len(hosts)} live host(s) found")
+        job.check_cancelled()
 
         job.progress("scan", 0, 1, "Scanning OT ports")
         scan_live_hosts(
@@ -474,6 +493,7 @@ def scan_job(args, job):
             pacing=tcp_pacing, udp_pacing=udp_pacing,
         )
         job.progress("scan", 1, 1, "Port scan complete")
+        job.check_cancelled()
 
         data = parse_results()
         # Only hosts discovered THIS run may enter the pipeline - the
@@ -490,6 +510,7 @@ def scan_job(args, job):
             deep_inspection=deep_mode,
         )
         job.progress("fingerprint", 1, 1, "Fingerprinting complete")
+        job.check_cancelled()
 
         job.progress("assess", 0, 1, "Classifying assets and assessing risk")
         data = classify(data)
@@ -499,6 +520,7 @@ def scan_job(args, job):
         # lands in JSON/HTML/history without changing the risk engine.
         data = applicability.annotate(data)
         job.progress("assess", 1, 1, "Risk assessment complete")
+        job.check_cancelled()
 
         scan_ctx = {
             "tool_version": __version__,
@@ -535,14 +557,16 @@ def scan_job(args, job):
         if policy:
             zones.annotate(data, scan_ctx, policy, flows=reachability_flows(data, policy))
 
-        # Console table is always shown, regardless of --format, so the
-        # operator always gets immediate feedback even when exporting.
-        generate_report(data)
-        print_coverage_summary(data, scan_ctx)
+        job.check_cancelled()
+
+        # Console rendering belongs to the caller. The CLI shows the table
+        # and coverage summary here; the web UI renders from the result.
+        if on_report is not None:
+            on_report(data, scan_ctx)
 
         job.progress("export", 0, 1, "Writing reports")
         export_outputs(data, scan_ctx, out_format, args, outfile,
-                       keep_snapshots=config["output"].get("keep_snapshots"))
+                       keep_snapshots=config["output"].get("keep_snapshots"), job=job)
         job.progress("export", 1, 1, "Reports written")
 
         runner.log_event(

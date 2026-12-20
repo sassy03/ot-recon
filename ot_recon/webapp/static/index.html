@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OT-Recon</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main>
+  <h1>OT-Recon</h1>
+  <p class="hint">Localhost only. The same guardrails and parser as the CLI apply.</p>
+
+  <form id="job-form">
+    <label>Command
+      <select id="command">
+        <option value="scan">scan</option>
+        <option value="tags">tags</option>
+      </select>
+    </label>
+    <label>Target
+      <input id="target" required placeholder="192.168.1.0/24 or 10.0.0.5">
+    </label>
+    <label>Format
+      <select id="format"></select>
+    </label>
+    <label id="profile-row">Profile
+      <select id="profile">
+        <option value="safe">safe</option>
+        <option value="standard">standard</option>
+        <option value="fast">fast</option>
+      </select>
+    </label>
+    <label id="deep-row"><input type="checkbox" id="deep"> Deep inspection</label>
+    <label id="vendor-row" hidden>Vendor
+      <select id="vendor">
+        <option value="auto">auto</option>
+        <option value="siemens">siemens</option>
+        <option value="rockwell">rockwell</option>
+      </select>
+    </label>
+    <label id="values-row" hidden><input type="checkbox" id="values"> Read tag values</label>
+    <button type="submit" id="start">Start</button>
+    <button type="button" id="cancel" class="secondary" disabled>Cancel</button>
+  </form>
+
+  <section id="status-box" hidden>
+    <p>Job <code id="job-id"></code>: <strong id="job-status">starting</strong></p>
+    <progress id="progress" max="1" value="0"></progress>
+    <pre id="log"></pre>
+  </section>
+
+  <section id="result-box" hidden>
+    <h2>Result</h2>
+    <pre id="result"></pre>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

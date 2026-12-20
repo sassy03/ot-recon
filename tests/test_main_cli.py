@@ -22,7 +22,7 @@ def _run_main(argv, tmp_path):
          patch.object(engine_module, "fingerprint", side_effect=lambda d, *a, **kw: d) as m_fp, \
          patch.object(engine_module, "classify", side_effect=lambda d: d) as m_classify, \
          patch.object(engine_module, "assess_risk", side_effect=lambda d, *a, **kw: d) as m_risk, \
-         patch.object(engine_module, "generate_report") as m_report, \
+         patch.object(main_module, "generate_report") as m_report, \
          patch.object(engine_module, "export_json") as m_json, \
          patch.object(engine_module, "export_csv") as m_csv, \
          patch.object(main_module.history, "save_snapshot") as m_snapshot, \
@@ -476,7 +476,7 @@ def test_artifacts_cleared_before_discovery(tmp_path):
          _patch.object(engine_module, "scan_live_hosts"), \
          _patch.object(engine_module, "parse_results", return_value=[]), \
          _patch.object(engine_module, "get_nmap_version", return_value=None), \
-         _patch.object(engine_module, "generate_report"), \
+         _patch.object(main_module, "generate_report"), \
          _patch.object(main_module.history, "save_snapshot"), \
          _patch.object(sys, "argv", ["ot-recon", "scan", "10.0.0.0/24"]):
         main_module.main()
@@ -496,7 +496,7 @@ def test_hosts_not_discovered_this_run_never_reach_the_fingerprinter(tmp_path):
          _patch.object(engine_module, "parse_results", return_value=[
              {"ip": "10.0.0.1", "ports": []}, {"ip": "10.9.9.9", "ports": []}]), \
          _patch.object(engine_module, "fingerprint", side_effect=lambda d, *a, **k: leaked.setdefault("ips", [h["ip"] for h in d]) and d), \
-         _patch.object(engine_module, "generate_report"), \
+         _patch.object(main_module, "generate_report"), \
          _patch.object(main_module.history, "save_snapshot"), \
          _patch.object(sys, "argv", ["ot-recon", "scan", "10.0.0.0/24"]):
         main_module.main()

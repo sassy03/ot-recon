@@ -16,11 +16,73 @@
 # use Job directly: it keeps every event in order and lets callers subscribe
 # to new ones.
 
+import contextlib
 from dataclasses import dataclass, field
+import io
 import itertools
 import queue
+import sys
 import threading
 import time
+
+
+class JobCancelled(Exception):
+    """Raised inside a job when the operator asked to cancel it."""
+
+
+class _JobStream(io.TextIOBase):
+    """sys.stdout/sys.stderr stand-in that turns each line into a job log event."""
+
+    def __init__(self, job, level):
+        self.job = job
+        self.level = level
+        self._buffer = ""
+
+    @property
+    def encoding(self):
+        return "utf-8"
+
+    errors = "replace"
+
+    def isatty(self):
+        return False
+
+    def writable(self):
+        return True
+
+    def write(self, text):
+        text = str(text)
+        self._buffer += text
+        while "\n" in self._buffer:
+            line, self._buffer = self._buffer.split("\n", 1)
+            self.job.log(line, level=self.level)
+        return len(text)
+
+    def flush(self):
+        if self._buffer:
+            line, self._buffer = self._buffer, ""
+            self.job.log(line, level=self.level)
+
+
+@contextlib.contextmanager
+def capture_output(job, stdout_level="info", stderr_level="stderr"):
+    """Route all print() output in this process to job.log for the block.
+
+    One job runs at a time, so swapping the global streams is safe. Worker
+    threads spawned by the job (fingerprinting) use the same sys.stdout and
+    are captured too. Always restores the real streams.
+    """
+
+    old_out, old_err = sys.stdout, sys.stderr
+    out = _JobStream(job, stdout_level)
+    err = _JobStream(job, stderr_level)
+    sys.stdout, sys.stderr = out, err
+    try:
+        yield
+    finally:
+        out.flush()
+        err.flush()
+        sys.stdout, sys.stderr = old_out, old_err
 
 
 @dataclass
@@ -108,12 +170,21 @@ class Job:
     def cancel(self):
         self.cancelled = True
 
+    def check_cancelled(self):
+        """Raise JobCancelled when cancel() was called. Call between stages."""
+        if self.cancelled:
+            raise JobCancelled("job cancelled")
+
 
 class ConsoleJob(Job):
-    """CLI job: each log line is printed exactly as given."""
+    """CLI job: each log line is printed exactly as given.
+
+    Level 'stderr' goes to stderr (context lines kept out of json/csv output);
+    every other level goes to stdout.
+    """
 
     def log(self, text, level="info"):
-        print(text)
+        print(text, file=sys.stderr if level == "stderr" else sys.stdout)
         return super().log(text, level=level)
 
 
@@ -152,7 +223,11 @@ class JobManager:
     def _run(self, job, work):
         job.set_status("running")
         try:
-            result = work(job)
+            with capture_output(job):
+                result = work(job)
+        except JobCancelled:
+            job.log("[-] Job cancelled.")
+            job.set_status("cancelled")
         except Exception as e:
             job.error = str(e)
             job.emit("error", message=str(e))

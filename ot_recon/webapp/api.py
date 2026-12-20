@@ -1,0 +1,167 @@
+# ot_recon/webapp/api.py
+#
+# Localhost JSON API for the OT-Recon web UI.
+#
+# Every job runs through the same engine functions as the CLI
+# (engine.scan_job, engine.tags_job) and the same argparse parser, so the
+# guardrails and input checks behave the same way. Jobs run one at a time on
+# a background thread (core/jobs.JobManager); the page polls the event list
+# for live log lines and progress.
+#
+# Security: the caller must supply the random token printed at startup.
+# The server itself always binds to 127.0.0.1 (see server.py).
+
+import contextlib
+import io
+import secrets
+from pathlib import Path
+
+from flask import Flask, jsonify, request, send_from_directory
+
+from ot_recon.core import engine, jobs
+from ot_recon.main import build_parser
+
+STATIC_DIR = Path(__file__).with_name("static")
+
+COMMANDS = ("scan", "tags")
+
+
+def _engine_job(command):
+    """Resolve at call time so tests can patch engine.scan_job/tags_job."""
+    return engine.scan_job if command == "scan" else engine.tags_job
+
+
+def parse_command_args(command, args):
+    """Build the argparse namespace for one command from a list of CLI args.
+
+    Raises ValueError with the parser message when the arguments are invalid.
+    """
+
+    if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
+        raise ValueError("args must be a list of strings")
+
+    parser = build_parser()
+    err = io.StringIO()
+
+    try:
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            ns = parser.parse_args([command] + args)
+    except SystemExit:
+        message = err.getvalue().strip() or "invalid arguments"
+        raise ValueError(message)
+
+    if ns.command != command:
+        raise ValueError(f"unexpected command: {ns.command}")
+
+    return ns
+
+
+def create_app(token, manager=None):
+    app = Flask(__name__, static_folder=str(STATIC_DIR), static_url_path="/static")
+    app.json.default = str
+    manager = manager or jobs.JobManager()
+    app.config["OT_TOKEN"] = token
+    app.config["OT_MANAGER"] = manager
+
+    def authorized():
+        supplied = request.headers.get("X-OT-Token") or request.args.get("token") or ""
+        return secrets.compare_digest(supplied.encode("utf-8"), token.encode("utf-8"))
+
+    @app.before_request
+    def _require_token():
+        if request.path.startswith("/static/") or request.path == "/api/health":
+            return None
+        if not authorized():
+            return jsonify({"error": "unauthorized"}), 401
+        return None
+
+    @app.get("/")
+    def index():
+        return send_from_directory(STATIC_DIR, "index.html")
+
+    @app.get("/api/health")
+    def health():
+        return jsonify({"status": "ok"})
+
+    @app.post("/api/jobs")
+    def start_job():
+        body = request.get_json(silent=True) or {}
+        command = body.get("command")
+        if command not in COMMANDS:
+            return jsonify({"error": "command must be 'scan' or 'tags'"}), 400
+
+        raw_args = body.get("args") or []
+        try:
+            ns = parse_command_args(command, raw_args)
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+
+        work = _engine_job(command)
+        try:
+            job = manager.submit(
+                command, {"args": raw_args}, lambda j: work(ns, j),
+            )
+        except RuntimeError as e:
+            return jsonify({"error": str(e)}), 409
+
+        return jsonify({"id": job.id, "status": job.status}), 202
+
+    def _lookup(job_id):
+        job = manager.get(job_id)
+        if job is None:
+            return None, (jsonify({"error": "job not found"}), 404)
+        return job, None
+
+    @app.get("/api/jobs")
+    def list_jobs():
+        return jsonify({"jobs": [
+            {"id": j.id, "command": j.command, "status": j.status, "error": j.error}
+            for j in manager.jobs()
+        ]})
+
+    @app.get("/api/jobs/<job_id>")
+    def job_info(job_id):
+        job, error = _lookup(job_id)
+        if error:
+            return error
+        return jsonify({
+            "id": job.id, "command": job.command, "status": job.status, "error": job.error,
+        })
+
+    @app.get("/api/jobs/<job_id>/events")
+    def job_events(job_id):
+        job, error = _lookup(job_id)
+        if error:
+            return error
+        try:
+            after = int(request.args.get("after", 0))
+        except ValueError:
+            return jsonify({"error": "after must be an integer"}), 400
+        return jsonify({
+            "events": [e.to_dict() for e in job.events(after)],
+            "status": job.status,
+            "error": job.error,
+        })
+
+    @app.get("/api/jobs/<job_id>/result")
+    def job_result(job_id):
+        job, error = _lookup(job_id)
+        if error:
+            return error
+        return jsonify({
+            "status": job.status,
+            "error": job.error,
+            "result": job.result.to_dict() if job.result is not None else None,
+        })
+
+    @app.post("/api/jobs/<job_id>/cancel")
+    def cancel_job(job_id):
+        job, error = _lookup(job_id)
+        if error:
+            return error
+        if job.status in ("done", "failed", "cancelled"):
+            return jsonify({"error": "job already finished", "status": job.status}), 409
+        job.cancel()
+        return jsonify({"status": job.status, "cancel_requested": True})
+
+    return app
