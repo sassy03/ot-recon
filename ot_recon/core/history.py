@@ -9,6 +9,7 @@
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 
 from ot_recon.core.identity import normalized
 from ot_recon.core.paths import OUTPUT_DIR
@@ -44,6 +45,7 @@ def save_snapshot(data, history_dir=None, meta=None, keep=None):
     payload = {
         "schema_version": SCHEMA_VERSION,
         "timestamp": ts,
+        "snapshot_id": uuid4().hex,
         "host_count": len(data),
         "hosts": data,
     }

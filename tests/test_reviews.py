@@ -1,0 +1,98 @@
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from ot_recon.core import drift, history, reviews
+
+
+IP = "10.0.0.1"
+START = "2026-06-01T10:00:00Z"
+END = "2026-06-01T11:00:00Z"
+
+
+def decide(action, **options):
+    fields = dict(name="line1", note="work order 123", snapshot=None, ip=None,
+                  kind=None, start=START, end=END, event=None, window_id=None)
+    return reviews.execute(SimpleNamespace(action=action, **{**fields, **options}))
+
+
+@pytest.fixture
+def pair(tmp_path, monkeypatch):
+    monkeypatch.setattr(reviews, "DATABASE", tmp_path / "reviews.sqlite3")
+    monkeypatch.setattr(history, "HISTORY_DIR", tmp_path / "history")
+    monkeypatch.setattr(reviews.runner, "current_user", lambda: "engineer")
+    meta = {"mode": "active", "target": IP, "tcp_ports": "102", "udp_scanned": False,
+            "started": START, "finished": "2026-06-01T10:20:00Z"}
+    old = history.save_snapshot([{"ip": IP, "firmware": "1"}], meta=meta)
+    decide("approve", snapshot=old)
+    latest = history.save_snapshot([{"ip": IP, "firmware": "2"}], meta=meta, keep=1)
+    assert not old.exists()
+    return latest
+
+
+def verdict(path):
+    diff, _ = reviews.compare("approved:line1", history.load_snapshot(path))
+    return diff["reviewed_drift"]
+
+
+def test_approval_retention_no_overwrite_and_revocation(pair):
+    assert verdict(pair)["worst"] == "high"
+    with pytest.raises(ValueError, match="already used"):
+        decide("approve", snapshot=pair)
+    assert decide("list")["baselines"][0]["approval"]["operator"] == "engineer"
+    decide("revoke")
+    with pytest.raises(ValueError, match="revoked"):
+        verdict(pair)
+    assert decide("show")["revoked"]
+
+
+@pytest.mark.parametrize("start,end,status", [
+    (START, "2026-06-01T10:01:00Z", "inside"),
+    ("2026-06-01T12:00:00+02:00", "2026-06-01T12:01:00+02:00", "inside"),
+    (END, END, "outside"), (START, END, "overlap"), (None, None, "unknown"),
+])
+def test_passive_uses_observation_interval_not_analysis_time(pair, start, end, status):
+    window = decide("window", ip=IP, kind="firmware_change")
+    snap = history.load_snapshot(pair)
+    snap["scan"]["mode"] = "passive"
+    snap["hosts"][0].update(first_seen=start, last_seen=end)
+    diff, _ = reviews.compare("approved:line1", snap)
+    event = diff["reviewed_drift"]["events"][0]
+    assert event["maintenance"] == status
+    assert event["window_ids"] == ([window["id"]] if status in {"inside", "overlap"} else [])
+
+
+def test_window_scope_cancellation_and_validation(pair):
+    decide("window", ip="10.0.0.2")
+    decide("window", kind="new_port")
+    assert verdict(pair)["events"][0]["maintenance"] == "no_window"
+    window = decide("window")
+    assert verdict(pair)["events"][0]["maintenance"] == "inside"
+    decide("cancel", window_id=window["id"])
+    assert verdict(pair)["events"][0]["maintenance"] == "no_window"
+    for invalid in ({"start": END}, {"end": "2026-06-01T11:00:00"}, {"note": "  "}):
+        with pytest.raises(ValueError):
+            decide("window", **invalid)
+    assert len(decide("show")["history"]) == 5
+
+
+def test_acknowledgement_is_scoped_audited_and_does_not_change_threshold(pair):
+    key = verdict(pair)["events"][0]["event_id"]
+    decide("ack", snapshot=pair, event=key)
+    result = verdict(pair)
+    assert result["review"]["pending"] == 0
+    assert result["events"][0]["acknowledgement"]["operator"] == "engineer"
+    assert drift.at_least(result, "high")
+    with pytest.raises(ValueError, match="already"):
+        decide("ack", snapshot=pair, event=key)
+    new = history.load_snapshot(pair)
+    new["snapshot_id"] = "later"
+    later = pair.with_name("later.json")
+    later.write_text(json.dumps(new))
+    assert verdict(later)["review"]["pending"] == 1
+    with pytest.raises(ValueError, match="stale"):
+        decide("ack", snapshot=later, event=key)
+    decide("reopen", snapshot=pair, event=key)
+    assert verdict(pair)["review"]["pending"] == 1
+    assert [e["action"] for e in decide("show")["history"]] == ["approve", "ack", "reopen"]
