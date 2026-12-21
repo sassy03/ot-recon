@@ -13,17 +13,14 @@ from uuid import uuid4
 
 from ot_recon.core.identity import normalized
 from ot_recon.core.paths import OUTPUT_DIR
+from ot_recon.core.snapshot_schema import (
+    LEGACY_SCHEMA_VERSION, SCHEMA_VERSION, SnapshotError, migrate_snapshot, source_version,
+)
 
 HISTORY_DIR = OUTPUT_DIR / "history"
 
 # Snapshot filenames sort correctly as strings because of this format.
 _TS_FORMAT = "%Y%m%d_%H%M%S"
-
-# Schema version for new snapshot files. Files written before this field
-# existed are treated as version 0 by load_snapshot().
-SCHEMA_VERSION = 1
-LEGACY_SCHEMA_VERSION = 0
-
 
 def _now_ts():
     return datetime.now().astimezone().strftime(_TS_FORMAT)
@@ -51,6 +48,7 @@ def save_snapshot(data, history_dir=None, meta=None, keep=None):
     }
     if meta:
         payload["scan"] = meta
+    source_version(payload)
 
     # Two runs can finish in the same second. Never overwrite an existing
     # snapshot: add a zero-padded suffix so names still sort in write order.
@@ -115,15 +113,30 @@ def list_snapshots(history_dir=None):
 
 
 def load_snapshot(path):
+    """Read a supported snapshot at its original version (legacy API)."""
     with open(path, "r", encoding="utf-8") as f:
         payload = json.load(f)
-
-    if not isinstance(payload, dict) or not isinstance(payload.get("hosts"), list):
-        raise ValueError("Snapshot must contain a host list.")
-    if payload.get("scan") is not None and not isinstance(payload["scan"], dict):
-        raise ValueError("Invalid snapshot scan metadata.")
-    payload.setdefault("schema_version", LEGACY_SCHEMA_VERSION)
+    version = source_version(payload)
+    payload.setdefault("schema_version", version)
     return payload
+
+
+def load_current_snapshot(path):
+    """Application read boundary. Migration is in memory only."""
+    return migrate_snapshot(load_snapshot(path))
+
+
+def migrate_copy(source, destination):
+    """Write a separate current-schema JSON file without overwriting any file."""
+    raw = load_snapshot(source)
+    current = migrate_snapshot(raw)
+    text = json.dumps(current, indent=2, allow_nan=False)
+    target = Path(destination)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("x", encoding="utf-8") as stream:
+        stream.write(text)
+    return {"source": str(source), "path": str(target), "from_version": raw["schema_version"],
+            "schema_version": current["schema_version"], "hosts": current["host_count"]}
 
 
 def find_snapshot(argument, history_dir=None):

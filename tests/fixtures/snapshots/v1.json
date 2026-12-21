@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "timestamp": "20260102_080000",
+  "scan": {"mode": "passive", "passive": {"packets_analysed": 2}},
+  "hosts": [{
+    "ip": "10.0.0.1",
+    "firmware": "2.0",
+    "identity_evidence": {"firmware": [
+      {"source": "fixture", "value": "2.0", "kind": "observed", "count": 2}
+    ]},
+    "ot_ports": [],
+    "risks": []
+  }]
+}

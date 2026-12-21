@@ -148,6 +148,8 @@ def _compare(db, state, latest):
     baseline = json.loads(payload)
     if _digest(baseline) != digest or digest != state["approval"]["digest"]:
         raise ValueError("Approved baseline integrity check failed.")
+    # Check the frozen bytes' original JSON representation before migration.
+    baseline = history.migrate_snapshot(baseline)
     diff = history.compare_snapshots(baseline, latest)
     result = drift.analyse(diff, latest["hosts"])
     hosts = {h["ip"]: h for h in latest["hosts"]}
@@ -187,7 +189,7 @@ def execute(args):
         if not args.snapshot:
             raise ValueError("Specify --snapshot explicitly.")
         path = history.find_snapshot(args.snapshot)
-        snapshot = history.load_snapshot(path)
+        snapshot = history.load_current_snapshot(path)
         _validate_inventory(snapshot)
     with _database(write) as db:
         if action == "list":

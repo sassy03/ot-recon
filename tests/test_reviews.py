@@ -195,6 +195,7 @@ def test_decision_retains_context_after_window_cancellation(pair):
 def test_ambiguous_inventory_refused_before_approval(pair):
     snap = history.load_snapshot(pair)
     snap["hosts"] *= 2
+    snap["host_count"] = len(snap["hosts"])
     pair.write_text(json.dumps(snap))
     with pytest.raises(ValueError, match="one host"):
         decide("approve", name="duplicate", snapshot=pair)

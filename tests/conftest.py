@@ -94,6 +94,8 @@ def _isolate_output_paths(tmp_path, monkeypatch):
             "SCAN_XML": out / "scan.xml",
             "UDP_SCAN_XML": out / "scan_udp.xml",
         },
+        "ot_recon.core.reviews": {"DATABASE": out / "reviews.sqlite3"},
+        "ot_recon.core.demo": {"OUTPUT_DIR": out},
         "ot_recon.core.history": {"HISTORY_DIR": out / "history"},
         "ot_recon.core.cve_cache": {"CVE_CACHE_JSON": out / "cve_cache.json"},
         "ot_recon.main": {"OUTPUT_DIR": out, "AUDIT_DIR": out / "audit"},

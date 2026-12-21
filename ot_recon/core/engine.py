@@ -284,7 +284,7 @@ def compare_reference(reference, latest):
         except (OSError, ValueError) as exc:
             raise EngineError(str(exc)) from exc
     path = reference if isinstance(reference, Path) else history.find_snapshot(reference)
-    baseline = history.load_snapshot(path)
+    baseline = history.load_current_snapshot(path)
     return history.compare_snapshots(baseline, latest), baseline.get("timestamp", path.name)
 
 
@@ -716,7 +716,7 @@ def history_job(args, job):
 
     entries = []
     for path in list(reversed(snapshots))[:limit]:
-        snap = history.load_snapshot(path)
+        snap = history.load_current_snapshot(path)
         hosts = snap.get("hosts", [])
         high = sum(1 for h in hosts if h.get("risk_severity") in ("Critical", "High"))
         entries.append({
@@ -763,7 +763,7 @@ def diff_job(args, job):
     try:
         if not isinstance(new_path, Path):
             new_path = history.find_snapshot(new_path)
-        new_snap = history.load_snapshot(new_path)
+        new_snap = history.load_current_snapshot(new_path)
         diff, old_ts = compare_reference(old_path, new_snap)
     except FileNotFoundError as e:
         raise EngineError(f"Snapshot file not found: {e}")
@@ -790,7 +790,7 @@ def drift_job(args, job):
         raise EngineError("Specify --latest or save a snapshot first.", code=1)
     try:
         latest_path = history.find_snapshot(args.latest) if args.latest else snapshots[-1]
-        new_snapshot = history.load_snapshot(latest_path)
+        new_snapshot = history.load_current_snapshot(latest_path)
         diff, baseline_ts = compare_reference(args.baseline or snapshots[-2], new_snapshot)
     except (OSError, ValueError) as e:
         raise EngineError(f"Could not read snapshot: {e}") from e
@@ -845,7 +845,7 @@ def report_job(args, job):
         raise EngineError("No saved snapshots yet. Run a scan first.", code=1)
 
     try:
-        snap = history.load_snapshot(path)
+        snap = history.load_current_snapshot(path)
     except FileNotFoundError:
         raise EngineError(f"Snapshot file not found: {path}")
     except ValueError as e:
@@ -864,7 +864,7 @@ def report_job(args, job):
             idx = -1
         if idx > 0:
             try:
-                prev = history.load_snapshot(snapshots[idx - 1])
+                prev = history.load_current_snapshot(snapshots[idx - 1])
                 diff = history.compare_snapshots(prev, snap)
                 prev_ts = prev.get("timestamp")
             except Exception:
