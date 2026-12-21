@@ -125,6 +125,32 @@ failed: ...` on stderr and leaves the exit code alone, because gating belongs to
 `--fail-on`. `--format json`/`--format csv` write only the payload to stdout (the
 human context lines move to stderr) so the output can be piped as is.
 
+### Approved baselines and change review
+
+Approve a saved inventory under a permanent name, then use `approved:NAME`
+instead of a snapshot path. Replace the timestamps and event ID below with
+your local values. These commands read saved files.
+
+```bash
+ot-recon review approve --name line1-v1 --snapshot 20261120_090000 --note "Accepted after FAT"
+ot-recon review window --name line1-v1 --start 2026-12-01T09:00:00Z --end 2026-12-01T11:00:00Z --ip 10.0.0.5 --kind firmware_change --note "WO-418"
+ot-recon drift --baseline approved:line1-v1 --latest 20261201_093000
+ot-recon review ack --name line1-v1 --snapshot 20261201_093000 --event EVENT_ID --note "Revision verified against WO-418"
+ot-recon report --baseline approved:line1-v1 --snapshot output/history/20261201_093000.json --out reviewed.html
+ot-recon review show --name line1-v1
+```
+
+**Maintenance and acknowledgement leave severity, webhooks and exit codes
+unchanged.** An acknowledgement applies to one comparison. The next run gets
+its own decisions. Approval copies the baseline into `output/reviews.sqlite3`
+so ordinary snapshot retention cannot remove it. Existing commands continue
+to compare ordinary snapshots unless you select an approved name.
+
+The local web UI offers the same actions under **review**. Run **drift** with
+an approved baseline, choose **Acknowledge** or **Reopen** on an event, enter
+a reason and submit. See [review semantics](docs/DOCUMENTATION.md#approved-baselines-and-change-review)
+for window boundaries, output fields and audit history.
+
 ### Basic Commands
 
 ```bash
@@ -161,7 +187,7 @@ token and opens the browser. Use `--port 8765` to change the port and
 `--no-browser` to skip opening the browser.
 
 The page offers `scan`, `tags`, `passive`, `history`, `diff`, `drift`,
-`report` and `demo`. It shows live logs, a progress bar, a Cancel button
+`review`, `report` and `demo`. It shows live logs, a progress bar, a Cancel button
 and the result. The `poc` lab harness is CLI only.
 
 ### Controller Tags and Blocks (read-only)

@@ -528,7 +528,7 @@ precision. Use the ISO strings in JavaScript to avoid integer precision loss.
 Re-renders the most recent scan snapshot into an audit-grade HTML report without re-scanning the network.
 
 ```bash
-ot-recon report [--snapshot <path>] [--out <path>] [--no-diff]
+ot-recon report [--snapshot <path>] [--out <path>] [--baseline <snapshot-or-approved-name> | --no-diff]
 ```
 
 ---
@@ -557,6 +557,84 @@ Shows prioritised changes between two snapshots.
 ```bash
 ot-recon drift [--baseline <snapshot>] [--latest <snapshot>] [--format text|json|csv] [--fail-on <level>] [--webhook <url>] [--webhook-timeout <s>]
 ```
+
+---
+
+### Approved baselines and change review
+
+Use `ot-recon review` to record local decisions. It writes JSON to stdout.
+Use a bare name such as `line1-v1` with `--name`, and `approved:line1-v1`
+when selecting the approved copy for a comparison. Names are case-sensitive,
+1 to 64 ASCII characters, starting with a letter or digit. Remaining characters
+may also include dots, underscores and hyphens.
+
+| Action | Required options | Effect |
+| --- | --- | --- |
+| `list` | None | List approvals and revocation status. |
+| `show` | `--name` | Show approval, current windows, acknowledgements and decision history. |
+| `approve` | `--name --snapshot --note` | Freeze a copy of an explicit snapshot. A name can only be issued once. |
+| `revoke` | `--name --note` | Retire the approval. Choose a fresh name for a replacement. History remains readable. |
+| `window` | `--name --start --end --note` | Record maintenance. Optional `--ip` and `--kind` narrow its scope to one address and an exact event kind. |
+| `cancel` | `--name --window-id --note` | Remove the window from future evaluations. Use the numeric ID from `show`. |
+| `ack` | `--name --snapshot --event --note` | Acknowledge one event returned by drift for this exact snapshot. |
+| `reopen` | Same as `ack` | Return the event to pending and preserve the earlier decision. |
+
+Select the approved copy with `drift --baseline`, `diff --from`, `report --baseline`,
+or `scan` and `passive` with `--compare`. The comparison uses the latest saved
+inventory by default for drift, diff and report. Pin it explicitly with
+`--latest`, `--to` or `--snapshot` respectively for reproducibility. Missing,
+revoked or damaged approved baselines cause an error. Ordinary paths and
+timestamp references do not opt into review. Report rendering reads current
+decisions when the approved reference is supplied.
+
+#### Maintenance and observation time
+
+Use ISO 8601 with an explicit offset, for example `2026-12-01T09:00:00-05:00`
+or `2026-12-01T14:00:00Z`. Windows include the start and exclude the end.
+The end must be later than the start. Boundaries support microsecond precision.
+The latest active scan supplies start and finish times. Passive comparisons
+use the host's first and last observations, falling back to capture bounds.
+Legacy timestamps without a UTC offset cannot establish a window match.
+
+| Event label | Meaning |
+| --- | --- |
+| `inside` | One applicable window contains the entire observation interval. |
+| `overlap` | The interval intersects one or more windows without full containment in any single one. |
+| `outside` | Applicable windows exist, all disjoint from the observation. |
+| `unknown` | Applicable windows exist but reliable times are missing or reversed. |
+| `no_window` | No active window matches the baseline, address and event kind. |
+
+A label describes when evidence was collected. It cannot establish when the
+actual change occurred or whether the work order authorized it. Acknowledging
+an event records operator review. Neither action changes severity, findings,
+webhook eligibility or threshold exit code 3.
+
+#### Decision records and outputs
+
+Approved drift JSON includes `review` with approval metadata, windows and
+pending/acknowledged counts. Each event includes `event_id`, `observation`,
+`maintenance`, `window_ids` and `acknowledgement`. Reviewed CSV appends
+`baseline,event_id,maintenance,window_ids,acknowledged` to the four legacy
+columns. Webhooks include counts and event status but omit operator names
+and review notes. Local HTML and JSON may contain these notes. Inline JSON
+reports and job results expose `scan.change_review`. Preserve the latest
+snapshot or inline JSON export for later decisions. The approved copy alone
+does not preserve the newer inventory.
+
+The event ID binds the baseline name and content, latest run and evidence,
+and the specific event. A later run requires fresh acknowledgement. New history
+files include `snapshot_id`. Inline comparisons share a `review_run_id` across
+exports and history. Legacy snapshots without IDs use timestamp and content,
+so identical legacy copies can share a decision. Changes to window rules
+recompute labels, while the journal preserves the window context at decision time.
+
+The SQLite database lives under `OT_RECON_OUTPUT_ROOT` (default
+`output/reviews.sqlite3`). It stores approved copies independently of history
+retention. The application appends decisions with UTC time, local process
+account and a required reason. The web UI records the account running the
+server. This is a local audit trail under filesystem access controls. It
+does not authenticate individual browser users or enforce separate approvers.
+Protect and back up the database along with the relevant snapshots.
 
 ---
 
@@ -680,7 +758,7 @@ Every run writes `output/audit/tags_*.jsonl`. JSON and CSV exports go under
 
 The GUI is a Gooey form on top of the same commands as the CLI. It has no separate scanning logic.
 
-1. **Actions sidebar**: pick one command: `scan`, `passive`, `drift`, `diff`, `history`, `report`, `demo`, `tags`, or `poc`.
+1. **Actions sidebar**: pick one command: `scan`, `passive`, `drift`, `diff`, `history`, `review`, `report`, `demo`, `tags`, or `poc`.
 2. **Command form**: each action shows the same options and defaults as the CLI. File paths use native file pickers. `poc` has its own sub-actions: `list`, `scaffold`, `assess`, and `validate`.
 3. **Start**: the form runs the matching CLI handler and shows its console output in the built-in log panel. Progress comes from the fingerprinter's `Fingerprinted N/M` lines.
 4. **Exports and history**: results go to the same `output/` files as the CLI (`report`, `history`, HTML/JSON/CSV), so reports from both front ends are identical.
