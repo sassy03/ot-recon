@@ -10,6 +10,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ot_recon.core.identity import normalized
 from ot_recon.core.paths import OUTPUT_DIR
 
 HISTORY_DIR = OUTPUT_DIR / "history"
@@ -296,10 +297,35 @@ def _port_assessed(scan, host, port, transport):
                if (p.get("port"), p.get("transport", "tcp")) == (port, transport))
 
 
+def _compare_conflicts(diff, previous, hosts):
+    """Compare sets, ignoring capture order, repetition, and source timestamps."""
+    for ip, host in hosts.items():
+        prior = previous.get(ip, {}).get("identity_conflicts") or {}
+        current = host.get("identity_conflicts") or {}
+        if not prior and not current:
+            continue
+        change = diff["host_changes"].setdefault(ip, {})
+        for field in sorted(prior.keys() | current.keys()):
+            # The scalar winner may depend entirely on packet order.
+            change.pop(f"{field}_change", None)
+            old = prior.get(field, [])
+            new = current.get(field, [])
+            if {normalized(field, v) for v in old} != {normalized(field, v) for v in new}:
+                change.setdefault("identity_conflict_changes", {})[field] = {
+                    "before": old, "after": new,
+                }
+        if "resolved_findings" in change:
+            change["unverified_findings"] = change.pop("resolved_findings")
+        if not change:
+            del diff["host_changes"][ip]
+
+
 def compare_snapshots(old, new):
     """Qualify list-level deltas with acquisition context without mutating inputs."""
     before, after = old.get("scan") or {}, new.get("scan") or {}
     diff = diff_snapshots(old["hosts"], new["hosts"])
+    hosts = _index_by_ip(new["hosts"])
+    _compare_conflicts(diff, _index_by_ip(old["hosts"]), hosts)
     if not before and not after:
         return diff  # Preserve pre-metadata automation, including severity gates.
 
@@ -311,7 +337,6 @@ def compare_snapshots(old, new):
         diff["unobserved_hosts"] = diff["removed_hosts"]
         diff["removed_hosts"] = []
 
-    hosts = _index_by_ip(new["hosts"])
     for ip, change in list(diff["host_changes"].items()):
         host = hosts[ip]
         coverage = host.get("coverage") or {}

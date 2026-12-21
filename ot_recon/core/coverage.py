@@ -221,8 +221,15 @@ def build_host_coverage(host, scan_ctx=None):
     elif live and live.get("state") == "skipped" and ot_services:
         gaps.append(f"Live NVD lookup skipped: {live.get('reason', 'insufficient identification')}.")
 
+    for field in sorted(host.get("identity_conflicts") or {}):
+        gaps.append(f"Conflicting {field} observations. Verify identity before relying on the selected value.")
+        checks.append({"check": f"Identity consistency: {field}", "status": "inconclusive",
+                       "detail": "Multiple observed values"})
+
     # --- overall status -------------------------------------------------------
-    if not ot_services and not vendor:
+    if host.get("identity_conflicts") and not ot_services and not vendor:
+        status = "limited"
+    elif not ot_services and not vendor:
         status = "n/a"
     elif not probe_data and not confirmed_vendor:
         status = "limited"

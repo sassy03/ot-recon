@@ -31,6 +31,12 @@ _OT_PROTOCOLS = {
 
 def evidence_notes(change):
     """Shared wording for qualified observations in reports and drift events."""
+    for field, delta in change.get("identity_conflict_changes", {}).items():
+        if delta["after"]:
+            values = " | ".join(map(str, delta["after"]))
+            yield "identity_conflict", f"Identity conflict for {field}: {values}"
+        else:
+            yield "identity_conflict_unobserved", f"Conflict no longer observed for {field}"
     for field in change.get("identity_unavailable", []):
         yield "identity_unavailable", f"{field} unavailable in latest assessment"
     for field, value in change.get("identity_observed", {}).items():
@@ -78,7 +84,8 @@ def analyse(diff, new_hosts):
 
     for ip, change in diff.get("host_changes", {}).items():
         for kind, summary in evidence_notes(change):
-            events.append({"kind": kind, "severity": "info", "ip": ip, "summary": summary})
+            severity = "medium" if kind == "identity_conflict" else "info"
+            events.append({"kind": kind, "severity": severity, "ip": ip, "summary": summary})
 
 
         firmware = change.get("firmware_change")
