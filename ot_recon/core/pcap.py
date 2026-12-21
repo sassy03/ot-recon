@@ -21,6 +21,7 @@
 
 import ipaddress
 import struct
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 
@@ -52,113 +53,256 @@ ETHERTYPE_IPV6 = 0x86DD
 ETHERTYPE_PROFINET = 0x8892
 
 
-def read_packets(path):
-    """Yield every packet in a pcap or pcapng capture."""
+# Bound single allocations and section state, independently of file size.
+MAX_FRAME_BYTES = 16 * 1024 * 1024
+MAX_INTERFACES = 4096
+_NS = 1_000_000_000
 
+
+@dataclass
+class CaptureQuality:
+    """One reader's file-wide counters. Packet issue categories may overlap."""
+
+    format: str = ""
+    sections: int = 0
+    interfaces: int = 0
+    records: int = 0
+    decoded: int = 0
+    short_records: int = 0
+    snaplen_truncated: int = 0
+    invalid_lengths: int = 0
+    unknown_interface: int = 0
+    undecodable: int = 0
+    untimed: int = 0
+    invalid_timestamps: int = 0
+    out_of_order: int = 0
+    skipped_blocks: int = 0
+    unsupported_packets: int = 0
+    first_ts_ns: int | None = None
+    last_ts_ns: int | None = None
+
+    def summary(self):
+        result = asdict(self)
+        result["skipped_records"] = self.records - self.decoded
+        result["warnings"] = [
+            f"{label}: {result[key]}" for key, label in (
+                ("short_records", "Incomplete final records"),
+                ("snaplen_truncated", "Frames shorter than wire length"),
+                ("invalid_lengths", "Invalid packet lengths"),
+                ("unknown_interface", "Unknown interface references"),
+                ("undecodable", "Undecodable frames"),
+                ("untimed", "Packets without timestamps"),
+                ("invalid_timestamps", "Invalid timestamps"),
+                ("out_of_order", "Timestamp regressions within an interface"),
+                ("unsupported_packets", "Unsupported legacy packet blocks"),
+            ) if result[key]
+        ]
+        return result
+
+
+@dataclass
+class _Interface:
+    linktype: int
+    snaplen: int
+    ticks_per_second: int = 1_000_000
+    offset: int = 0
+    previous_ns: int | None = None
+
+    def timestamp(self, ticks, quality):
+        # Integer arithmetic avoids loss of sub-microsecond bits at Unix epochs.
+        ns = self.offset * _NS + ticks * _NS // self.ticks_per_second
+        if not -62135596800 * _NS <= ns < 253402300800 * _NS:
+            quality.invalid_timestamps += 1
+            return None
+        if self.previous_ns is not None and ns < self.previous_ns:
+            quality.out_of_order += 1
+        self.previous_ns = ns
+        if quality.first_ts_ns is None or ns < quality.first_ts_ns:
+            quality.first_ts_ns = ns
+        if quality.last_ts_ns is None or ns > quality.last_ts_ns:
+            quality.last_ts_ns = ns
+        return ns
+
+
+def read_packets(path, *, quality=None, check_cancelled=None):
+    """Stream local capture records. Pass a fresh CaptureQuality for diagnostics."""
+    stats = quality if quality is not None else CaptureQuality()
     try:
-        raw = Path(path).read_bytes()
-    except OSError as e:
-        raise PcapError(f"cannot read capture {path}: {e}") from e
+        with Path(path).open("rb") as stream:
+            magic = stream.read(4)
+            if len(magic) < 4:
+                raise PcapError(f"capture file is too short to be pcap or pcapng: {path}")
+            if magic in (_MAGIC_US_LE, _MAGIC_US_BE, _MAGIC_NS_LE, _MAGIC_NS_BE):
+                stats.format = "pcap"
+                yield from _iter_pcap(stream, path, magic, stats, check_cancelled)
+            elif magic == struct.pack("<I", _PCAPNG_SHB):
+                stats.format = "pcapng"
+                stream.seek(0)
+                yield from _iter_pcapng(stream, path, stats, check_cancelled)
+            else:
+                raise PcapError(f"not a pcap or pcapng capture: {path}")
+    except OSError as exc:
+        raise PcapError(f"cannot read capture {path}: {exc}") from exc
 
-    if len(raw) < 4:
-        raise PcapError(f"capture file is too short to be pcap or pcapng: {path}")
 
-    magic = raw[:4]
-
-    if magic in (_MAGIC_US_LE, _MAGIC_US_BE, _MAGIC_NS_LE, _MAGIC_NS_BE):
-        return _iter_pcap(raw, path)
-
-    if magic == b"\x0a\x0d\x0d\x0a":
-        return _iter_pcapng(raw, path)
-
-    raise PcapError(f"not a pcap or pcapng capture: {path}")
+def _read(stream, size, path):
+    data = stream.read(size)
+    if len(data) != size:
+        raise PcapError(f"truncated capture {path} at byte {stream.tell()}")
+    return data
 
 
-def _iter_pcap(raw, path):
+def _decode_frame(interface, frame, original, ns, stats):
+    if len(frame) < original:
+        stats.snaplen_truncated += 1
+    if len(frame) > original or (interface.snaplen and len(frame) > interface.snaplen):
+        stats.invalid_lengths += 1
+        return None
+    packet = _decode_link(interface.linktype, frame)
+    if packet is None:
+        stats.undecodable += 1
+        return None
+    stats.decoded += 1
+    packet["ts_ns"] = ns
+    packet["ts"] = ns / _NS if ns is not None else 0.0
+    return packet
 
-    magic = raw[:4]
+
+def _iter_pcap(stream, path, magic, stats, check):
     endian = ">" if magic in (_MAGIC_US_BE, _MAGIC_NS_BE) else "<"
     nano = magic in (_MAGIC_NS_LE, _MAGIC_NS_BE)
-
-    if len(raw) < 24:
-        raise PcapError(f"truncated pcap header: {path}")
-
-    linktype = struct.unpack_from(endian + "I", raw, 20)[0]
+    header = _read(stream, 20, path)
+    snaplen, network = struct.unpack_from(endian + "II", header, 12)
+    linktype = network & 0xffff  # upper bits may encode FCS metadata
     _check_linktype(linktype, path)
-
-    offset = 24
-
-    while offset + 16 <= len(raw):
-
-        ts_sec, ts_frac, incl_len, _orig_len = struct.unpack_from(
-            endian + "IIII", raw, offset
-        )
-        offset += 16
-
-        frame = raw[offset: offset + incl_len]
-        offset += incl_len
-
-        if len(frame) < incl_len:
+    interface = _Interface(linktype, snaplen, _NS if nano else 1_000_000)
+    stats.interfaces = stats.sections = 1
+    while header := stream.read(16):
+        if check:
+            check()
+        stats.records += 1
+        if len(header) < 16:
+            stats.short_records += 1
             break
+        sec, frac, size, original = struct.unpack(endian + "IIII", header)
+        if size > MAX_FRAME_BYTES:
+            raise PcapError(f"frame exceeds {MAX_FRAME_BYTES} bytes in {path}")
+        frame = stream.read(size)
+        if len(frame) < size:
+            stats.short_records += 1
+            break
+        if frac >= interface.ticks_per_second:
+            stats.invalid_timestamps += 1
+            ns = None
+        else:
+            ns = interface.timestamp(sec * interface.ticks_per_second + frac, stats)
+        packet = _decode_frame(interface, frame, original, ns, stats)
+        if packet is not None:
+            yield packet
 
-        packet = _decode_link(linktype, frame)
-        if packet is None:
-            continue
 
-        packet["ts"] = ts_sec + ts_frac / (1e9 if nano else 1e6)
-        yield packet
+def _read_interface(stream, end, endian, path, check):
+    if end - stream.tell() < 8:
+        raise PcapError(f"short interface description in {path}")
+    linktype, _, snaplen = struct.unpack(endian + "HHI", _read(stream, 8, path))
+    _check_linktype(linktype, path)
+    interface = _Interface(linktype, snaplen)
+    seen = set()
+    while stream.tell() < end:
+        if check:
+            check()
+        code, size = struct.unpack(endian + "HH", _read(stream, 4, path))
+        following = stream.tell() + ((size + 3) & ~3)
+        if following > end or (code == 0 and size):
+            raise PcapError(f"invalid interface option length in {path}")
+        if code == 0:
+            break
+        if code in (9, 14):
+            if code in seen or size != (1 if code == 9 else 8):
+                raise PcapError(f"invalid interface time option {code} in {path}")
+            seen.add(code)
+            if code == 9:  # if_tsresol: high bit selects base 2 rather than 10
+                resolution = _read(stream, 1, path)[0]
+                interface.ticks_per_second = (2 if resolution & 128 else 10) ** (resolution & 127)
+            else:  # if_tsoffset is signed seconds, not ticks
+                interface.offset = struct.unpack(endian + "q", _read(stream, 8, path))[0]
+        stream.seek(following)
+    return interface
 
 
-def _iter_pcapng(raw, path):
+def _packet_block(stream, end, kind, interfaces, endian, path, stats):
+    stats.records += 1
+    simple = kind == _PCAPNG_SPB
+    size = 4 if simple else 20
+    if end - stream.tell() < size:
+        stats.invalid_lengths += 1
+        return None
+    header = _read(stream, size, path)
+    if simple:
+        index = 0
+        original, = struct.unpack(endian + "I", header)
+        stats.untimed += 1
+    else:
+        index, high, low, captured, original = struct.unpack(endian + "IIIII", header)
+    if index >= len(interfaces):
+        stats.unknown_interface += 1
+        return None
+    interface = interfaces[index]
+    if simple:
+        captured = min(original, interface.snaplen or original)
+    padded = (captured + 3) & ~3
+    available = end - stream.tell()
+    if padded > available or (simple and padded != available):
+        stats.invalid_lengths += 1
+        return None
+    if captured > MAX_FRAME_BYTES:
+        raise PcapError(f"frame exceeds {MAX_FRAME_BYTES} bytes in {path}")
+    ns = None if simple else interface.timestamp((high << 32) | low, stats)
+    return _decode_frame(interface, _read(stream, captured, path), original, ns, stats)
 
-    offset = 0
+
+def _iter_pcapng(stream, path, stats, check):
     endian = "<"
-    linktypes = []
-
-    while offset + 12 <= len(raw):
-
-        block_type = struct.unpack_from(endian + "I", raw, offset)[0]
-
-        if block_type == _PCAPNG_SHB:
-            byte_order_magic = raw[offset + 8: offset + 12]
-            if byte_order_magic == _PCAPNG_BOM_LE:
-                endian = "<"
-            else:
-                endian = ">"
-            linktypes = []
-
-        block_len = struct.unpack_from(endian + "I", raw, offset + 4)[0]
-
-        if block_len < 12 or offset + block_len > len(raw):
-            raise PcapError(f"truncated or corrupt pcapng block in {path}")
-
-        body = raw[offset + 8: offset + block_len - 4]
-
-        if block_type == _PCAPNG_IDB and len(body) >= 8:
-            linktype = struct.unpack_from(endian + "H", body, 0)[0]
-            _check_linktype(linktype, path)
-            linktypes.append(linktype)
-
-        elif block_type == _PCAPNG_EPB and len(body) >= 20:
-            interface_id, ts_high, ts_low, caplen, _orig = struct.unpack_from(
-                endian + "IIIII", body, 0
-            )
-            frame = body[20: 20 + caplen]
-            if linktypes and interface_id < len(linktypes):
-                packet = _decode_link(linktypes[interface_id], frame)
-                if packet is not None:
-                    packet["ts"] = ((ts_high << 32) | ts_low) / 1e6
-                    yield packet
-
-        elif block_type == _PCAPNG_SPB and len(body) >= 4 and linktypes:
-            orig_len = struct.unpack_from(endian + "I", body, 0)[0]
-            frame = body[4: 4 + orig_len]
-            packet = _decode_link(linktypes[0], frame)
-            if packet is not None:
-                packet["ts"] = 0.0
-                yield packet
-
-        offset += block_len
+    interfaces = []
+    while header := stream.read(8):
+        if check:
+            check()
+        start = stream.tell() - len(header)
+        if len(header) != 8:
+            raise PcapError(f"truncated pcapng block header in {path} at byte {start}")
+        kind = struct.unpack_from(endian + "I", header)[0]
+        if kind == _PCAPNG_SHB:
+            # SHB type is endian invariant. Its length belongs to the NEW section.
+            bom = _read(stream, 4, path)
+            if bom not in (_PCAPNG_BOM_LE, _PCAPNG_BOM_LE[::-1]):
+                raise PcapError(f"invalid pcapng byte-order magic in {path}")
+            endian = "<" if bom == _PCAPNG_BOM_LE else ">"
+        length = struct.unpack_from(endian + "I", header, 4)[0]
+        if length % 4 or length < (28 if kind == _PCAPNG_SHB else 12):
+            raise PcapError(f"invalid pcapng block length in {path} at byte {start}")
+        end = start + length - 4
+        packet = None
+        if kind == _PCAPNG_SHB:
+            stats.sections += 1
+            interfaces.clear()
+        elif kind == _PCAPNG_IDB:
+            if len(interfaces) >= MAX_INTERFACES:
+                raise PcapError(f"too many interfaces in pcapng section in {path}")
+            interfaces.append(_read_interface(stream, end, endian, path, check))
+            stats.interfaces += 1
+        elif kind in (_PCAPNG_EPB, _PCAPNG_SPB):
+            packet = _packet_block(stream, end, kind, interfaces, endian, path, stats)
+        elif kind == 2:  # obsolete Packet Block
+            stats.records += 1
+            stats.unsupported_packets += 1
+        else:
+            stats.skipped_blocks += 1
+        # Seek over metadata, options and packet padding without allocating them.
+        stream.seek(end)
+        if _read(stream, 4, path) != header[4:]:
+            raise PcapError(f"mismatched pcapng block length in {path} at byte {start}")
+        if packet is not None:
+            yield packet
 
 
 def _check_linktype(linktype, path):
