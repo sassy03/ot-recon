@@ -1,4 +1,7 @@
-from ot_recon.core import coverage, drift, history, identity
+import csv
+import json
+
+from ot_recon.core import coverage, drift, exporter, history, identity, reporter, report_html
 
 
 IP = "10.0.0.1"
@@ -54,3 +57,33 @@ def test_conflicts_block_resolution_even_on_legacy_comparison():
     assert change["unverified_findings"] == old["hosts"][0]["risks"]
     assert "firmware_change" not in change
     assert "resolved_findings" not in change
+
+
+def test_reports_and_exports_preserve_hostile_evidence(tmp_path, capsys):
+    hostile = "<script>alert(1)</script>[bold]"
+    hosts = snapshot("1.0", hostile)["hosts"]
+    host = hosts[0]
+    host.update(type="PLC", vendor="Example", confidence="High", risks=[])
+    page = report_html.render_html(hosts)
+    assert "Identity conflict for firmware" in page
+    assert "Identity provenance" in page and "fixture" in page
+    assert hostile not in page and "&lt;script&gt;" in page
+    reporter.generate_report(hosts)
+    output = capsys.readouterr().out
+    assert "Identity conflict for firmware" in output and hostile in output
+    assert "fixture" in output
+
+    exporter.export_csv(hosts, tmp_path / "out.csv")
+    exporter.export_json(hosts, tmp_path / "out.json")
+    with (tmp_path / "out.csv").open(newline="") as stream:
+        row = next(csv.DictReader(stream))
+    saved = json.loads((tmp_path / "out.json").read_text())["hosts"][0]
+    for key in ("identity_evidence", "identity_conflicts"):
+        assert json.loads(row[key]) == saved[key] == host[key]
+
+
+def test_legacy_exports_do_not_invent_evidence(tmp_path):
+    hosts = [{"ip": IP, "model": "Legacy"}]
+    exporter.export_csv(hosts, tmp_path / "legacy.csv")
+    assert "identity_evidence" not in (tmp_path / "legacy.csv").read_text()
+    assert "Identity provenance" not in report_html.render_html(hosts)

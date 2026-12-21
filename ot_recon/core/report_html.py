@@ -809,6 +809,11 @@ def _render_host(h):
     head.append("</div></div><div class=\"host-body\">")
     out = ["".join(head)]
 
+    for field, values in sorted((h.get("identity_conflicts") or {}).items()):
+        out.append(f'<p class="gap"><b>Identity conflict for {_e(field)}</b> &mdash; '
+                   + " | ".join(_e(value) for value in values)
+                   + ". Verify identity before relying on the inventory value.</p>")
+
     if h.get("summary"):
         out.append(f'<p class="muted">{_e(h["summary"])}</p>')
 
@@ -985,8 +990,20 @@ def _render_host(h):
     # --- evidence: what the device actually told us ---
     probes = h.get("probes") or []
     evidence = h.get("evidence") or []
-    if probes or evidence or cov.get("checks"):
+    observations = h.get("identity_evidence") or {}
+    if observations or probes or evidence or cov.get("checks"):
         ev = ["<details><summary>Evidence &amp; checks performed</summary>"]
+        if observations:
+            ev.append('<h3>Identity provenance</h3><table class="data"><tr>'
+                      '<th>Attribute</th><th>Inventory value</th><th>Evidence value</th>'
+                      '<th>Source</th><th>Kind</th><th>Count</th>'
+                      '<th>First seen (UTC)</th><th>Last seen (UTC)</th></tr>')
+            for field, rows in sorted(observations.items()):
+                for row in rows:
+                    cells = (field, h.get(field) or "-", row["value"], row["source"], row["kind"],
+                             row["count"], row.get("first_seen") or "-", row.get("last_seen") or "-")
+                    ev.append("<tr>" + "".join(f"<td>{_e(cell)}</td>" for cell in cells) + "</tr>")
+            ev.append("</table>")
         if evidence:
             ev.append("<h3>Identification evidence</h3><ul>" + "".join(f"<li>{_e(x)}</li>" for x in evidence) + "</ul>")
         if h.get("detection_method"):

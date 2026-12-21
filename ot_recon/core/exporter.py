@@ -92,6 +92,11 @@ def export_csv(data, path):
         "cve", "advisory",
     ]
 
+    include_identity = any("identity_evidence" in host or "identity_conflicts" in host
+                           for host in sorted_hosts)
+    if include_identity:
+        fieldnames.extend(("identity_evidence", "identity_conflicts"))
+
     with open(path, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
@@ -119,6 +124,10 @@ def export_csv(data, path):
                 "risk_score": host.get("risk_score", 0),
                 "summary": host.get("summary", ""),
             }
+
+            if include_identity:
+                for key in ("identity_evidence", "identity_conflicts"):
+                    base_row[key] = json.dumps(host.get(key) or {}, separators=(",", ":"))
 
             risks = host.get("risks", [])
 

@@ -109,6 +109,17 @@ def generate_report(data):
 
     console.print(table)
 
+    for host in sorted_data:
+        conflicts = host.get("identity_conflicts") or {}
+        for field, values in sorted(conflicts.items()):
+            console.print(f"{host['ip']} Identity conflict for {field}: " + " | ".join(map(str, values)),
+                          style="bold yellow", markup=False)
+        for field, rows in sorted((host.get("identity_evidence") or {}).items()):
+            for row in rows:
+                console.print(f"  {host['ip']} {field}={row['value']}  "
+                              f"{row['source']} ({row['kind']}, count {row['count']})",
+                              markup=False)
+
     # --- Detailed findings, one block per host with any risk (sorted by risk_score) ---
     hosts_with_findings = [h for h in sorted_data if h.get("risks")]
 
