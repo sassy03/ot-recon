@@ -47,3 +47,36 @@ def test_history_survives_pruning_and_missing_hosts(tmp_path):
     assets.ingest("a", saved(tmp_path, "three", dict(DEVICE, ip="10.0.0.2")))
     assert assets.inspect("a", "conflicts")["pending"][0]["candidates"] == [first]
     assert assets.inspect("b", "list")["assets"] == []
+
+
+def test_decisions_audited_scoped_and_reversible(tmp_path, monkeypatch):
+    monkeypatch.setattr(assets.runner, "current_user", lambda: "operator")
+    original = assets.ingest("a", saved(tmp_path, "one", DEVICE))["observations"][0]
+    first = original["asset"]
+    moved = dict(DEVICE, ip="10.0.0.2")
+    obs = assets.ingest("a", saved(tmp_path, "two", moved))["observations"][0]["observation"]
+    for site, note in (("b", "wrong site"), ("a", " ")):
+        with pytest.raises(ValueError):
+            assets.decide(site, "confirm", first, obs, note)
+    assets.decide("a", "confirm", first, obs, "ticket 123")
+    with pytest.raises(ValueError):
+        assets.decide("a", "confirm", first, obs, "duplicate")
+    result = assets.inspect("a", "timeline", first)
+    assert result["timeline"][1]["events"][0]["kind"] == "address_changed"
+    assert result["journal"][1]["detail"]["note"] == "ticket 123"
+    assert result["journal"][1]["operator"] == "operator"
+    assets.decide("a", "unlink", first, obs, "correction")
+    other = assets.decide("a", "separate", None, obs, "confirmed different")["id"]
+    assert other != first
+    assert assets.inspect("a", "show", first)["observations"] == 1
+    assert not assets.inspect("a", "conflicts")["pending"]
+
+
+def test_retire_reappearance(tmp_path):
+    first = assets.ingest("a", saved(tmp_path, "one", DEVICE))["observations"][0]["asset"]
+    assets.decide("a", "retire", first, note="decommissioned")
+    assert assets.inspect("a", "show", first)["status"] == "retired"
+    assets.ingest("a", saved(tmp_path, "two", DEVICE))
+    timeline = assets.inspect("a", "timeline", first)
+    assert timeline["journal"][-1]["kind"] == "reappeared"
+    assert timeline["status"] == "active"

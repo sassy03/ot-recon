@@ -185,3 +185,47 @@ def inspect(site, action, identifier=None):
         else:
             raise ValueError("Unknown asset action.")
         return result
+
+
+def decide(site, action, identifier=None, observation=None, note=None):
+    """Decide only pending links. Undo requires the currently linked asset."""
+    if not (note or "").strip():
+        raise ValueError("An operator --note is required.")
+    with registry(site) as db:
+        if action == "separate":
+            if identifier:
+                raise ValueError("Separate creates a new asset. Omit --id.")
+            asset = db.execute("INSERT INTO assets(site) VALUES(?)", (site,)).lastrowid
+        else:
+            asset = lookup(db, site, identifier)["id"]
+        if action == "retire":
+            if observation is not None:
+                raise ValueError("Retirement applies to an asset. Omit --observation.")
+            updated = db.execute("""UPDATE assets SET retired=1 WHERE id=? AND retired=0
+                                  AND EXISTS (SELECT 1 FROM observations WHERE asset=?)""",
+                                 (asset, asset)).rowcount
+            if not updated:
+                raise ValueError("Only active assets may be retired.")
+        else:
+            row = db.execute("""SELECT o.* FROM observations o JOIN runs r ON r.id=o.run
+                                WHERE r.site=? AND o.id=?""", (site, observation)).fetchone()
+            if not row:
+                raise ValueError("Unknown --observation in this site.")
+            if action == "unlink":
+                if row["asset"] != asset:
+                    raise ValueError("Observation is not linked to this asset.")
+                target = None
+            elif action in ("confirm", "separate"):
+                if row["asset"] is not None:
+                    raise ValueError("Observation already linked. Unlink it first.")
+                if db.execute("SELECT 1 FROM observations WHERE run=? AND asset=?",
+                              (row["run"], asset)).fetchone():
+                    raise ValueError("Asset already linked within this snapshot.")
+                target = asset
+            else:
+                raise ValueError("Unknown decision.")
+            db.execute("UPDATE observations SET asset=? WHERE id=?", (target, observation))
+        record(db, site, asset, observation, action, note=note.strip())
+        if action in ("confirm", "separate"):
+            observe(db, site, asset, observation, "operator")
+        return {"site": site, "action": action, "id": label(asset), "observation": observation}
