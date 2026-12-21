@@ -17,7 +17,7 @@ from gooey import Gooey, GooeyParser
 
 from ot_recon.main import (
     run_scan, run_diff, run_history, run_report, run_demo,
-    run_passive, run_drift, run_poc_command, run_tags,
+    run_passive, run_drift, run_poc_command, run_tags, add_review_parser, run_review,
 )
 
 
@@ -215,6 +215,8 @@ def make_gui_parser():
         help="Timeout for the webhook POST (default: 5s)."
     )
 
+    add_review_parser(subparsers, **no_color)
+
     # --- drift ---
     drift_p = subparsers.add_parser(
         "drift",
@@ -287,6 +289,8 @@ def make_gui_parser():
         "--no-diff", action="store_true",
         help="Leave out the 'changes since the previous scan' section."
     )
+
+    report_p.add_argument("--baseline", help="Snapshot or approved:NAME for comparison")
 
     # --- demo ---
     demo_p = subparsers.add_parser(
@@ -480,6 +484,8 @@ def gui_main():
         run_demo(args)
     elif args.command == "passive":
         run_passive(args)
+    elif args.command == "review":
+        run_review(args)
     elif args.command == "drift":
         run_drift(args)
     elif args.command == "tags":

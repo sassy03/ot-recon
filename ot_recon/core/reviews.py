@@ -141,7 +141,8 @@ def _compare(db, state, latest):
     scan = latest.get("scan") or {}
     # Inline comparisons acquire a run ID before export, before a snapshot timestamp exists.
     run = scan.get("review_run_id") or latest.get("snapshot_id") or latest.get("timestamp")
-    comparison = _digest([name, digest, run, scan, latest["hosts"]])
+    context = {k: v for k, v in scan.items() if k != "change_review"}
+    comparison = _digest([name, digest, run, context, sorted(latest["hosts"], key=lambda h: h["ip"])])
     pending = 0
     for index, event in enumerate(result["events"]):
         event_id = _digest([comparison, index, event])[:24]

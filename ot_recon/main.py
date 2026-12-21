@@ -25,7 +25,7 @@ from ot_recon.core.paths import OUTPUT_DIR, AUDIT_DIR, PROJECT_ROOT
 from ot_recon.core.netutils import get_local_ips
 from ot_recon.core.config import load_config
 from ot_recon.core import history, runner, profiles, guardrails, coverage, plan, applicability
-from ot_recon.core import pcap, passive, drift, zones, alerting, demo, engine, jobs
+from ot_recon.core import pcap, passive, drift, zones, demo, engine, jobs, reviews
 
 
 def banner():
@@ -49,6 +49,20 @@ def banner():
     t.append("  Vendor Profiles: Siemens S7 | Rockwell EtherNet/IP | B&R Automation", style="dim white")
 
     console.print(Panel(t, border_style="cyan", box=box.ROUNDED, expand=False))
+
+
+def add_review_parser(subparsers, **kwargs):
+    parser = subparsers.add_parser("review", help="Manage approved baselines and decisions", **kwargs)
+    parser.add_argument("action", choices=reviews.ACTIONS)
+    parser.add_argument("--name", help="Baseline name without approved: prefix")
+    parser.add_argument("--snapshot", help="Explicit snapshot for approve, ack or reopen")
+    parser.add_argument("--note", help="Required for changes. Include reason or ticket")
+    parser.add_argument("--start", help="Window start with UTC offset (inclusive)")
+    parser.add_argument("--end", help="Window end with UTC offset (exclusive)")
+    parser.add_argument("--ip", help="Optional window restriction to one address")
+    parser.add_argument("--kind", help="Optional window restriction to one drift kind")
+    parser.add_argument("--window-id", type=int, help="Window ID to cancel")
+    parser.add_argument("--event", help="Event ID for ack or reopen")
 
 
 def build_parser():
@@ -227,6 +241,8 @@ def build_parser():
         help="Timeout for the webhook POST (default: 5s)."
     )
 
+    add_review_parser(subparsers)
+
     # --- drift ---
     drift_p = subparsers.add_parser(
         "drift",
@@ -293,6 +309,8 @@ def build_parser():
         "--no-diff", action="store_true",
         help="Don't include the 'changes since the previous scan' section."
     )
+
+    report_p.add_argument("--baseline", help="Snapshot or approved:NAME for the changes section")
 
     # --- demo ---
     demo_p = subparsers.add_parser(
@@ -463,74 +481,21 @@ def run_scan(args):
     job.emit("result", **result.to_dict())
 
 
-_deliver_drift_alert = engine.deliver_drift_alert
+def run_review(args):
+    try:
+        engine.review_job(args, jobs.ConsoleJob("review"))
+    except engine.EngineError as exc:
+        print(f"[-] {exc}", file=sys.stderr)
+        raise SystemExit(exc.code) from exc
 
 
 def run_drift(args):
-    """Show only what changed between two snapshots, worst change first."""
-
-    snapshots = history.list_snapshots()
-
     try:
-        if args.baseline:
-            baseline_path = history.find_snapshot(args.baseline)
-        elif len(snapshots) >= 2:
-            baseline_path = snapshots[-2]
-        else:
-            print(
-                "[-] Need at least 2 saved snapshots to compare "
-                f"(found {len(snapshots)}). Run 'ot-recon scan' twice, or pass --baseline."
-            )
-            raise SystemExit(1)
-
-        latest_path = history.find_snapshot(args.latest) if args.latest else snapshots[-1]
-    except FileNotFoundError as e:
-        print(f"[-] {e}")
-        raise SystemExit(2)
-
-    try:
-        old_snapshot = history.load_snapshot(baseline_path)
-        new_snapshot = history.load_snapshot(latest_path)
-    except (OSError, ValueError) as e:
-        print(f"[-] Could not read snapshot: {e}")
-        raise SystemExit(2)
-
-    old_hosts = old_snapshot.get("hosts", [])
-    new_hosts = new_snapshot.get("hosts", [])
-
-    diff = history.compare_snapshots(old_snapshot, new_snapshot)
-    result = drift.analyse(diff, new_hosts)
-
-    # Human context goes to stderr for machine-readable formats so a pipe or a
-    # CI annotation never has to strip it back out.
-    context_stream = sys.stderr if args.format in ("json", "csv") else sys.stdout
-
-    print(
-        f"[+] Baseline: {old_snapshot.get('timestamp', baseline_path.name)} "
-        f"({len(old_hosts)} host(s))",
-        file=context_stream,
-    )
-    print(
-        f"[+] Latest:   {new_snapshot.get('timestamp', latest_path.name)} "
-        f"({len(new_hosts)} host(s))",
-        file=context_stream,
-    )
-
-    if args.format == "json":
-        print(json.dumps(result, indent=2, default=str))
-    elif args.format == "csv":
-        for reason in result.get("limitations", []):
-            print(f"[i] Limited comparison: {reason}", file=sys.stderr)
-        print(alerting.events_csv(result["events"]), end="")
-    else:
-        for line in drift.format_lines(result):
-            print(line)
-
-    _deliver_drift_alert(
-        result, args, baseline_ts=old_snapshot.get("timestamp"), host_count=len(new_hosts),
-    )
-
-    if drift.at_least(result, args.fail_on):
+        result = engine.drift_job(args, jobs.ConsoleJob("drift"))
+    except engine.EngineError as exc:
+        print(f"[-] {exc}", file=sys.stderr if args.format in ("csv", "json") else sys.stdout)
+        raise SystemExit(exc.code) from exc
+    if drift.at_least(result.data["drift"], args.fail_on):
         raise SystemExit(3)
 
 
@@ -540,6 +505,9 @@ def _export(data, scan_ctx, out_format, args, outfile=None, keep_snapshots=None)
     try:
         return engine.export_outputs(data, scan_ctx, out_format, args, outfile,
                                      keep_snapshots, output_dir=OUTPUT_DIR)
+    except engine.EngineError as exc:
+        print(f"[-] {exc}")
+        raise SystemExit(exc.code) from exc
     except engine.ExitCode as exc:
         raise SystemExit(exc.code) from exc
 
@@ -671,7 +639,13 @@ def run_report(args):
     scan_ctx = snap.get("scan")
 
     diff = prev_ts = None
-    if not args.no_diff:
+    if getattr(args, "baseline", None):
+        try:
+            diff, prev_ts = engine.report_comparison(args, snap)
+        except engine.EngineError as exc:
+            print(f"[-] {exc}")
+            raise SystemExit(exc.code) from exc
+    elif not args.no_diff:
         try:
             idx = [s.resolve() for s in snapshots].index(path.resolve())
         except ValueError:
@@ -692,32 +666,15 @@ def run_report(args):
 
 
 def run_diff(args):
-    if args.from_snapshot and args.to_snapshot:
-        old_path, new_path = Path(args.from_snapshot), Path(args.to_snapshot)
-    else:
-        snapshots = history.list_snapshots()
-
-        if len(snapshots) < 2:
-            print(
-                "[-] Need at least 2 saved snapshots to diff "
-                f"(found {len(snapshots)} in output/history/). Run 'ot-recon scan' at least twice first."
-            )
-            return
-
-        old_path, new_path = snapshots[-2], snapshots[-1]
-
     try:
-        old_snap = history.load_snapshot(old_path)
-        new_snap = history.load_snapshot(new_path)
-    except ValueError as e:
-        print(f"[-] Could not read snapshot: {e}")
-        raise SystemExit(2) from e
-    except FileNotFoundError as e:
-        print(f"[-] Snapshot file not found: {e}")
+        result = engine.diff_job(args, jobs.Job("diff"))
+    except engine.EngineError as exc:
+        print(f"[-] {exc}")
+        if reviews.approved(args.from_snapshot) or isinstance(exc.__cause__, ValueError):
+            raise SystemExit(exc.code) from exc
         return
-
-    diff = history.compare_snapshots(old_snap, new_snap)
-    generate_diff_report(diff, old_snap.get("timestamp"), new_snap.get("timestamp"))
+    data = result.data
+    generate_diff_report(data, data["baseline_timestamp"], data["latest_timestamp"])
 
 
 def run_history(args):
@@ -922,13 +879,15 @@ def main():
     args = parser.parse_args()
 
     # Machine-readable drift output stays byte-clean for pipes and CI.
-    if not (args.command == "drift" and args.format in ("json", "csv")):
+    if args.command != "review" and not (args.command == "drift" and args.format in ("json", "csv")):
         banner()
 
     if args.command == "scan":
         run_scan(args)
     elif args.command == "passive":
         run_passive(args)
+    elif args.command == "review":
+        run_review(args)
     elif args.command == "drift":
         run_drift(args)
     elif args.command == "diff":

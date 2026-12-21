@@ -1,9 +1,11 @@
 import json
+import sys
 from types import SimpleNamespace
 
 import pytest
 
-from ot_recon.core import drift, history, reviews
+from ot_recon import main
+from ot_recon.core import drift, engine, history, reviews
 
 
 IP = "10.0.0.1"
@@ -96,3 +98,45 @@ def test_acknowledgement_is_scoped_audited_and_does_not_change_threshold(pair):
     decide("reopen", snapshot=pair, event=key)
     assert verdict(pair)["review"]["pending"] == 1
     assert [e["action"] for e in decide("show")["history"]] == ["approve", "ack", "reopen"]
+
+
+def cli(monkeypatch, *argv):
+    monkeypatch.setattr(sys, "argv", ["ot-recon", *map(str, argv)])
+    main.main()
+
+
+def test_cli_review_and_high_gate(pair, capsys, monkeypatch):
+    capsys.readouterr()
+    cli(monkeypatch, "review", "window", "--name", "line1", "--note", "test",
+        "--start", START, "--end", END)
+    assert json.loads(capsys.readouterr().out)["action"] == "window"
+    args = ("drift", "--baseline", "approved:line1", "--latest", pair, "--format", "json")
+    cli(monkeypatch, *args)
+    event = json.loads(capsys.readouterr().out)["events"][0]
+    assert event["maintenance"] == "inside"
+    cli(monkeypatch, "review", "ack", "--name", "line1", "--snapshot", pair,
+        "--event", event["event_id"], "--note", "verified")
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as exc:
+        cli(monkeypatch, *args, "--fail-on", "high")
+    assert exc.value.code == 3
+    assert json.loads(capsys.readouterr().out)["review"]["acknowledged"] == 1
+
+
+def test_inline_event_matches_retained_snapshot_and_export(pair, tmp_path):
+    latest = history.load_snapshot(pair)
+    args = SimpleNamespace(compare="approved:line1", report_name="result", fail_on_drift="none")
+    engine.export_outputs(latest["hosts"], latest["scan"], "json", args, output_dir=tmp_path)
+    report = tmp_path / "result.json"
+    event = json.loads(report.read_text())["scan"]["change_review"]["events"][0]
+    saved = history.list_snapshots()[-1]
+    assert verdict(saved)["events"][0]["event_id"] == event["event_id"]
+    decide("ack", snapshot=saved, event=event["event_id"])
+    assert verdict(report)["review"]["acknowledged"] == 1
+
+
+def test_missing_approved_reference_never_falls_back(pair, monkeypatch):
+    for command in (("drift", "--baseline"), ("diff", "--from"), ("report", "--baseline")):
+        with pytest.raises(SystemExit) as exc:
+            cli(monkeypatch, *command, "approved:missing")
+        assert exc.value.code == 2
