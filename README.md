@@ -214,6 +214,18 @@ traffic, plus ARP for MAC addresses. Confidence is deliberately capped at
 medium: a capture proves a device talks, not that every service it exposes was
 seen.
 
+The capture reader streams records and honors each PCAPNG interface's clock
+resolution and signed time offset. Memory for the inventory grows with distinct
+hosts, conversations and evidence. The reader limits each frame to 16 MiB and
+each PCAPNG section to 4,096 interfaces.
+
+Check **Capture quality** in the console or HTML coverage section before
+interpreting gaps. JSON and history store the counters and UTC time window at
+`scan.passive.quality`. A short final classic PCAP record leaves earlier
+observations available with a warning. Broken PCAPNG framing stops analysis.
+See [capture quality and timestamps](docs/DOCUMENTATION.md#capture-quality-and-timestamps)
+for details.
+
 ### Zones & Conduits (IEC 62443-3-2)
 
 Describe the segmentation the site is *supposed* to have, and `ot-recon` checks

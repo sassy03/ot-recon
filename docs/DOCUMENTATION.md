@@ -474,6 +474,54 @@ Analyses a capture file and sends no packets. Options follow `scan`: `--pcap <fi
 ot-recon passive --pcap plant.pcap --format all
 ```
 
+#### Capture quality and timestamps
+
+The CLI and web job share a streaming reader for local, seekable classic PCAP
+and PCAPNG files. It reads one record at a time and seeks past packet padding,
+unused options and unrecognized metadata. Captured frames over 16 MiB and
+sections exceeding 4,096 interfaces raise `PcapError`. These limits bound reader
+buffers and interface state. The final inventory, distinct flows, evidence and
+exported reports still scale with the data they contain.
+
+The console prints a file-wide summary. HTML includes it under **Coverage &
+Limitations**. JSON, web job results and history store the following fields in
+`scan.passive.quality`. Older snapshots can omit this object. Existing inventory
+CSV columns are unchanged. Drift includes baseline and latest warnings as
+comparison limitations without creating events solely from those warnings.
+
+| Fields | Interpretation |
+| --- | --- |
+| `format`, `sections`, `interfaces` | Classic PCAP counts as one section and one interface. PCAPNG interface counts accumulate across sections. |
+| `records`, `decoded`, `skipped_records` | Packet records encountered, yielded, and skipped before scope filtering. Existing `packets_analysed` equals `decoded`. |
+| `first_seen`, `last_seen`, `first_ts_ns`, `last_ts_ns` | Earliest and latest usable record times in UTC and integer Unix nanoseconds. Null when unknown. |
+| `short_records`, `snaplen_truncated` | Incomplete classic file tail versus a complete record holding fewer bytes than the wire length. A shortened frame can still decode. |
+| `invalid_lengths`, `unknown_interface`, `undecodable` | Invalid packet sizes, missing interface descriptions, or frames the link/network decoder could not return. |
+| `untimed`, `invalid_timestamps`, `out_of_order` | Simple Packet Blocks, unusable timestamps, and backward time steps relative to the preceding timed record on the same interface. |
+| `unsupported_packets`, `skipped_blocks` | Obsolete Packet Blocks and other skipped blocks such as metadata, respectively. |
+| `warnings` | Human-readable quality issues. Counters can overlap. Use `skipped_records` for the skipped total. |
+
+A short final classic record preserves earlier results. Packet-level errors
+with a known next boundary can be skipped. The reader rejects unsupported
+link types, malformed interface clock options, invalid section byte order,
+truncated PCAPNG blocks and inconsistent block lengths. A clean summary cannot
+establish that a mirror port saw all traffic. The counters describe the file
+and decoder, without estimating packets lost before recording.
+
+Classic PCAP supports both byte orders and microsecond or nanosecond clocks.
+Each PCAPNG section resets its interface table. Enhanced Packet Blocks use the
+referenced interface's `if_tsresol` (decimal or binary, default microseconds)
+and signed `if_tsoffset` in seconds. Conversion uses integer arithmetic and
+rounds sub-nanosecond fractions down. Out-of-order packets update host and
+identity time ranges using minima and maxima. Simple Packet Blocks use
+interface zero and contribute no timestamp.
+
+Python consumers can call `pcap.read_packets(path, quality=stats)` with a fresh
+`pcap.CaptureQuality()` and read `stats.summary()` after iteration. Consume the
+iterator inside the error handler and close it on early exit. The legacy
+packet field `ts` remains float epoch seconds with a zero fallback. Use
+`ts_ns` to distinguish the Unix epoch from missing time (`None`) and retain
+precision. Use the ISO strings in JavaScript to avoid integer precision loss.
+
 ---
 
 ### 10.3 `ot-recon report`
