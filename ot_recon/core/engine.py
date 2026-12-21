@@ -401,6 +401,9 @@ def export_outputs(data, scan_ctx, out_format, args, outfile=None, keep_snapshot
         _written("snapshot", snap_path)
 
     if compare and diff is not None:
+        # Return the live review to the job without persisting decisions in raw history.
+        if diff.get("reviewed_drift"):
+            scan_ctx["change_review"] = diff["reviewed_drift"]
         _report_drift(compare, prev_ts, diff, data, args, job=job)
 
     return artifacts

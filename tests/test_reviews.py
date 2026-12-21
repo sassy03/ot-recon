@@ -1,5 +1,6 @@
 import csv
 import json
+import sqlite3
 import sys
 from types import SimpleNamespace
 
@@ -132,6 +133,8 @@ def test_inline_event_matches_retained_snapshot_and_export(pair, tmp_path):
     report = tmp_path / "result.json"
     event = json.loads(report.read_text())["scan"]["change_review"]["events"][0]
     saved = history.list_snapshots()[-1]
+    assert latest["scan"]["change_review"]["events"][0] == event
+    assert "change_review" not in history.load_snapshot(saved)["scan"]
     assert verdict(saved)["events"][0]["event_id"] == event["event_id"]
     decide("ack", snapshot=saved, event=event["event_id"])
     assert verdict(report)["review"]["acknowledged"] == 1
@@ -176,3 +179,34 @@ def test_empty_review_still_names_approval(pair):
     result = diff["reviewed_drift"]
     assert not result["events"]
     assert "Approved baseline line1" in drift.format_lines(result)[0]
+
+
+def test_decision_retains_context_after_window_cancellation(pair):
+    window = decide("window")
+    key = verdict(pair)["events"][0]["event_id"]
+    decide("ack", event=key, snapshot=pair)
+    decide("cancel", window_id=window["id"])
+    event = verdict(pair)["events"][0]
+    assert event["maintenance"] == "no_window"
+    assert event["acknowledgement"]["maintenance"] == "inside"
+    assert event["acknowledgement"]["window_ids"] == [window["id"]]
+
+
+def test_ambiguous_inventory_refused_before_approval(pair):
+    snap = history.load_snapshot(pair)
+    snap["hosts"] *= 2
+    pair.write_text(json.dumps(snap))
+    with pytest.raises(ValueError, match="one host"):
+        decide("approve", name="duplicate", snapshot=pair)
+    assert len(decide("list")["baselines"]) == 1
+
+
+def test_damaged_baseline_rejected(pair):
+    db = sqlite3.connect(reviews.DATABASE)
+    try:
+        with db:
+            db.execute("UPDATE baselines SET snapshot='{}'")
+    finally:
+        db.close()
+    with pytest.raises(ValueError, match="integrity"):
+        verdict(pair)

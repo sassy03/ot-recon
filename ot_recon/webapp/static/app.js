@@ -117,11 +117,13 @@ function buildArgs() {
   return args;
 }
 
-function showReview(data) {
+function showReview(data, artifacts = []) {
   const box = $("review-events");
   box.replaceChildren();
-  const result = data?.drift;
+  const result = data?.drift || data?.scan?.change_review;
   if (!result?.review) return;
+  const snapshot = data.latest_file || artifacts.find(a => a.kind === "snapshot")?.path;
+  if (!snapshot) return;
   const heading = document.createElement("h3");
   heading.textContent = result.review.baseline + " - " + result.review.pending + " pending";
   box.append(heading);
@@ -134,7 +136,7 @@ function showReview(data) {
       $("command").value = "review";
       $("action").value = event.acknowledgement ? "reopen" : "ack";
       $("name").value = result.review.baseline;
-      $("snapshot").value = data.latest_file;
+      $("snapshot").value = snapshot;
       $("event").value = event.event_id;
       $("note").value = "";
       syncForm();
@@ -207,7 +209,7 @@ async function poll(jobId) {
     $("result-box").hidden = false;
     if (result.result) {
       if (result.result.command === "review") $("note").value = "";
-      showReview(result.result.data);
+      showReview(result.result.data, result.result.artifacts);
       const text = JSON.stringify(result.result.data, null, 2) ?? "null";
       $("result").textContent = text.length > 20000 ? text.slice(0, 20000) + "\n..." : text;
     } else if (result.status === "cancelled") {

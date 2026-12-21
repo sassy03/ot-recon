@@ -127,11 +127,24 @@ def _maintenance(windows, event, interval):
     return ("overlap", overlap) if overlap else ("outside", [])
 
 
+def _validate_inventory(snapshot):
+    hosts = snapshot["hosts"]
+    if any(not isinstance(h, dict) or not isinstance(h.get("ip"), str) or not h["ip"].strip()
+           for h in hosts):
+        raise ValueError("Invalid snapshot host.")
+    if len({h["ip"] for h in hosts}) != len(hosts):
+        raise ValueError("Review requires one host record per IP address.")
+
+
 def _compare(db, state, latest):
+    _validate_inventory(latest)
     if state["revoked"]:
         raise ValueError("Approved baseline has been revoked.")
     name = state["name"]
-    digest, payload = db.execute("SELECT digest, snapshot FROM baselines WHERE name=?", (name,)).fetchone()
+    frozen = db.execute("SELECT digest, snapshot FROM baselines WHERE name=?", (name,)).fetchone()
+    if not frozen:
+        raise ValueError("Missing approved baseline data.")
+    digest, payload = frozen
     baseline = json.loads(payload)
     if _digest(baseline) != digest or digest != state["approval"]["digest"]:
         raise ValueError("Approved baseline integrity check failed.")
@@ -175,8 +188,7 @@ def execute(args):
             raise ValueError("Specify --snapshot explicitly.")
         path = history.find_snapshot(args.snapshot)
         snapshot = history.load_snapshot(path)
-        if any(not isinstance(h, dict) or not h.get("ip") for h in snapshot["hosts"]):
-            raise ValueError("Invalid snapshot host.")
+        _validate_inventory(snapshot)
     with _database(write) as db:
         if action == "list":
             names = db.execute("SELECT name FROM baselines ORDER BY name")
@@ -216,7 +228,9 @@ def execute(args):
                 if bool(event["acknowledgement"]) == (action == "ack"):
                     raise ValueError("Event already has the requested review status.")
                 entry.update(event_id=args.event, source=path.name, kind=event["kind"],
-                             ip=event["ip"], summary=event["summary"])
+                             ip=event["ip"], summary=event["summary"], severity=event["severity"],
+                             observation=event["observation"], maintenance=event["maintenance"],
+                             window_ids=event["window_ids"])
             elif action != "revoke":
                 raise ValueError("Invalid review action.")
         cursor = db.execute("INSERT INTO journal(name, entry) VALUES (?, ?)", (name, json.dumps(entry)))
