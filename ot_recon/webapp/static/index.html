@@ -20,6 +20,7 @@
         <option value="history">history</option>
         <option value="diff">diff</option>
         <option value="drift">drift</option>
+        <option value="evidence">evidence</option>
         <option value="assets">assets</option>
         <option value="review">review</option>
         <option value="report">report</option>
@@ -51,6 +52,15 @@
       </select>
     </label>
     <label id="values-row" hidden><input type="checkbox" id="values"> Read tag values</label>
+    <label id="evidence-action-row" hidden>Evidence action
+      <select id="evidence-action">
+        <option value="pack">Package snapshot</option>
+        <option value="verify">Verify bundle</option>
+      </select>
+    </label>
+    <label id="capture-row" hidden>Include original capture (optional)<input id="capture"></label>
+    <label id="bundle-row" hidden>Evidence ZIP<input id="bundle"></label>
+    <label id="sha256-row" hidden>Trusted SHA-256 (optional)<input id="sha256"></label>
     <label id="asset-action-row" hidden>Asset action
       <select id="asset-action">
         <option value="list">List assets</option>

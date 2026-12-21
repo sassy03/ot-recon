@@ -23,7 +23,7 @@ from ot_recon.main import build_parser
 
 STATIC_DIR = Path(__file__).with_name("static")
 
-COMMANDS = ("assets", "scan", "tags", "passive", "drift", "review", "diff", "history", "report", "demo")
+COMMANDS = ("evidence", "assets", "scan", "tags", "passive", "drift", "review", "diff", "history", "report", "demo")
 
 
 def _engine_job(command):

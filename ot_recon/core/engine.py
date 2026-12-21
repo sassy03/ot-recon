@@ -14,6 +14,7 @@
 
 import json
 import sqlite3
+import zipfile
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -285,6 +286,26 @@ def reachability_flows(data, policy, local_ips=None):
                 })
 
     return flows
+
+
+def evidence_job(args, job):
+    job.check_cancelled()
+    artifacts = []
+    try:
+        if args.action == "pack":
+            if not args.snapshot or not args.out or args.bundle or args.sha256:
+                raise ValueError("Use pack --snapshot SOURCE --out NEW.zip [--capture FILE].")
+            result = evidence.package(args.snapshot, args.out, args.capture, job.check_cancelled)
+            artifacts.append({"kind": "evidence", "path": args.out})
+            job.artifact("evidence", args.out)
+        else:
+            if not args.bundle or args.snapshot or args.out or args.capture:
+                raise ValueError("Use verify --bundle FILE.zip [--sha256 DIGEST].")
+            result = evidence.verify(args.bundle, args.sha256, job.check_cancelled)
+    except (OSError, ValueError, zipfile.BadZipFile, NotImplementedError) as exc:
+        raise EngineError(str(exc)) from exc
+    job.log(json.dumps(result, indent=2))
+    return JobResult(command="evidence", data=result, artifacts=artifacts, output_format="json")
 
 
 def assets_job(args, job):

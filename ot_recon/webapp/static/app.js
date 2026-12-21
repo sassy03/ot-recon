@@ -18,6 +18,7 @@ const ROWS = {
   report: ["snapshot-row", "out-row", "nodiff-row", "baseline-row"],
   review: ["action-row", "name-row", "note-row", "event-row", "snapshot-row",
            "window-id-row", "window-start-row", "window-end-row", "ip-row", "kind-row"],
+  evidence: ["evidence-action-row", "capture-row", "bundle-row", "sha256-row"],
   assets: ["asset-action-row", "asset-id-row", "site-row", "observation-row", "snapshot-row", "note-row"],
   demo: ["out-row"],
 };
@@ -58,6 +59,19 @@ function syncForm() {
     : command === "review" ? REVIEW_FIELDS[action] : [];
   const visible = new Set(command === "review" || assets
     ? [assets ? "asset-action-row" : "action-row", ...fields.map(id => id + "-row")] : ROWS[command]);
+  const pack = command === "evidence" && $("evidence-action").value === "pack";
+  $("bundle").required = command === "evidence" && !pack;
+  $("out").required = pack;
+  $("out").placeholder = pack ? "New evidence ZIP" : "optional: default under output/";
+  if (command === "evidence") {
+    if (pack) {
+      visible.add("snapshot-row");
+      visible.add("out-row");
+      visible.delete("bundle-row");
+      visible.delete("sha256-row");
+      fields.push("snapshot");
+    } else visible.delete("capture-row");
+  }
   const migrate = command === "history" && $("history-action").value === "migrate";
   if (migrate) visible.delete("limit-row");
   for (const id of ["migrate", "migration-out"]) {
@@ -67,7 +81,7 @@ function syncForm() {
   for (const id of ["site", "observation", "asset-id", ...Object.values(REVIEW_FIELDS).flat()]) {
     $(id).required = fields.includes(id) && !["ip", "kind"].includes(id);
   }
-  $("snapshot").placeholder = command === "review" || assets ? "Explicit snapshot path or name" : "optional: default newest";
+  $("snapshot").placeholder = command === "review" || assets || pack ? "Explicit snapshot path or name" : "optional: default newest";
   $("start").textContent = command === "review"
     ? $("action").selectedOptions[0].textContent : "Start";
   for (const row of ALL_ROWS) {
@@ -85,6 +99,14 @@ function buildArgs() {
   const command = $("command").value;
   const args = [];
 
+  if (command === "evidence") {
+    const action = val("evidence-action");
+    args.push(action);
+    for (const id of action === "pack" ? ["snapshot", "out", "capture"] : ["bundle", "sha256"]) {
+      if (val(id)) args.push("--" + id + "=" + val(id));
+    }
+    return args;
+  }
   if (command === "assets") {
     const action = val("asset-action");
     args.push(action, "--site=" + val("site"));
@@ -290,9 +312,10 @@ $("cancel").addEventListener("click", async () => {
   }
 });
 
-for (const id of ["command", "asset-action"]) {
+for (const id of ["command", "asset-action", "evidence-action"]) {
   $(id).addEventListener("change", () => {
     $("note").value = "";
+    $("capture").value = "";
     syncForm();
   });
 }

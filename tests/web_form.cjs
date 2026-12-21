@@ -45,3 +45,17 @@ assert.equal(fields["out-row"].hidden, false);
 assert.deepEqual([...context.buildArgs()], ["timeline", "--site=line1", "--id=ASSET-000001"]);
 fields.out.value = "local report.html";
 assert.equal(context.buildArgs().at(-1), "--out=local report.html");
+
+fields.command.value = "evidence";
+fields["evidence-action"].value = "pack";
+fields.snapshot.value = "run.json";
+fields.out.value = "test.zip";
+context.syncForm();
+assert.equal(fields.snapshot.required, true);
+assert.deepEqual([...context.buildArgs()], ["pack", "--snapshot=run.json", "--out=test.zip"]);
+fields["evidence-action"].value = "verify";
+fields.bundle.value = "test.zip";
+context.syncForm();
+assert.equal(fields.snapshot.required, false);
+assert.equal(fields.out.required, false);
+assert.deepEqual([...context.buildArgs()], ["verify", "--bundle=test.zip"]);

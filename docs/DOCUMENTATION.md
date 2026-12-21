@@ -582,6 +582,43 @@ ot-recon drift [--baseline <snapshot>] [--latest <snapshot>] [--format text|json
 
 ---
 
+### Evidence integrity
+
+```bash
+ot-recon evidence pack --snapshot 20261120_090000 --out output/evidence.zip
+ot-recon evidence verify --bundle output/evidence.zip
+ot-recon evidence verify --bundle output/evidence.zip --sha256 YOUR_RECORDED_DIGEST
+```
+
+Both actions are available in the GUI and web forms. Pack preserves original
+snapshot bytes, including older formats. The new ZIP contains `snapshot.json`
+and `manifest.json` with member sizes and SHA-256 digests. The optional
+`--capture FILE` adds `capture.bin` only when the snapshot's recorded digest
+and byte length match. Existing destinations are refused. Verification reads
+the stored members without extracting paths and rejects extra members,
+duplicates, corruption and manifest mismatches.
+
+Store the returned archive SHA-256 externally. Without that trusted value,
+verification checks internal consistency only. Packages are unsigned and
+unencrypted. A replacement archive can carry a replacement manifest.
+The bundle excludes the local asset and review databases. The original
+snapshot may already contain sensitive metadata. Keep it and any raw capture
+under the site's evidence-handling controls.
+
+Each new job records `scan.assessment` with hashes of selected effective
+settings, the configured zone policy, six local assessment modules and the
+bundled CVE, KEV and port files. Missing files have null fingerprints.
+These describe local inputs at export time. Live API responses, caches,
+dependencies and operator secrets are outside this fingerprint. A changed
+fingerprint limits resolution claims when both inventories carry metadata.
+For passive jobs use closed capture files. OT-Recon streams a second pass
+for `scan.capture_digest` and checks file identity, size and modification time.
+
+Built-in host findings receive a `rule_id` and an address-scoped `finding_id`
+based on rule, slot and subject. Detailed comparisons use these IDs when
+present and unique on both sides. Mixed legacy comparisons fall back to the
+description and CVE with additional evidence for collisions.
+
 ### Asset registry
 
 The optional `assets` workflow reads saved snapshots. Normal acquisition,
@@ -846,7 +883,7 @@ Every run writes `output/audit/tags_*.jsonl`. JSON and CSV exports go under
 
 The CLI and Gooey share argument definitions. The desktop form adds native widgets and runs the CLI handlers. The local web service parses supported commands with the CLI parser and calls the same engine jobs.
 
-1. **Actions sidebar**: pick one command: `scan`, `passive`, `drift`, `diff`, `history`, `assets`, `review`, `report`, `demo`, `tags`, or `poc`.
+1. **Actions sidebar**: pick one command: `scan`, `passive`, `drift`, `diff`, `history`, `evidence`, `assets`, `review`, `report`, `demo`, `tags`, or `poc`.
 2. **Command form**: each action shows the same options and defaults as the CLI. File paths use native file pickers. `poc` has its own sub-actions: `list`, `scaffold`, `assess`, and `validate`.
 3. **Start**: the form runs the matching CLI handler and shows its console output in the built-in log panel. Progress comes from the fingerprinter's `Fingerprinted N/M` lines.
 4. **Exports and history**: results go to the same `output/` files as the CLI (`report`, `history`, HTML/JSON/CSV), so reports from both front ends are identical.

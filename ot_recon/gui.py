@@ -17,7 +17,7 @@ from gooey import Gooey, GooeyParser
 
 from ot_recon.main import (
     run_scan, run_diff, run_history, run_report, run_demo,
-    run_passive, run_drift, run_poc_command, run_tags, register_commands, run_review, run_assets,
+    run_passive, run_drift, run_poc_command, run_tags, register_commands, run_review, run_assets, run_evidence,
 )
 
 
@@ -44,7 +44,7 @@ class _DesktopParser(GooeyParser):
     def add_argument(self, *args, **kwargs):
         if args[0] in {"--out", "--outfile"}:
             kwargs["widget"] = "FileSaver"
-        elif args[0] in {"--config", "--pcap", "--latest", "--snapshot", "--to",
+        elif args[0] in {"--config", "--capture", "--bundle", "--pcap", "--latest", "--snapshot", "--to",
                          "--dir", "--module", "--context", "--migrate", "--from", "--baseline"}:
             kwargs["widget"] = "FileChooser"
         return super().add_argument(*args, **kwargs)
@@ -96,6 +96,8 @@ def gui_main():
         run_demo(args)
     elif args.command == "passive":
         run_passive(args)
+    elif args.command == "evidence":
+        run_evidence(args)
     elif args.command == "assets":
         run_assets(args)
     elif args.command == "review":

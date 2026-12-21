@@ -125,6 +125,20 @@ failed: ...` on stderr and leaves the exit code alone, because gating belongs to
 `--fail-on`. `--format json`/`--format csv` write only the payload to stdout (the
 human context lines move to stderr) so the output can be piped as is.
 
+### Offline evidence packages
+
+New snapshots carry assessment fingerprints. Passive runs also hash the capture
+in a second streaming pass. Package a snapshot and keep its returned SHA-256
+in a separate trusted record. Replace the sample timestamp and digest.
+
+```bash
+ot-recon evidence pack --snapshot 20261120_090000 --out output/evidence.zip
+ot-recon evidence verify --bundle output/evidence.zip --sha256 YOUR_RECORDED_DIGEST
+```
+
+Optional `--capture FILE` includes a matching original capture. Treat packages
+as sensitive, unencrypted data. See [evidence integrity](docs/DOCUMENTATION.md#evidence-integrity).
+
 ### Persistent asset identity
 
 Import saved snapshots in observation order. Each site has an independent

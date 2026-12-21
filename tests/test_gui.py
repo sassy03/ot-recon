@@ -173,6 +173,7 @@ def _parse(parser, argv):
     ["scan", "10.0.0.0/24"],
     ["passive", "--pcap", "capture.pcap"],
     ["drift"],
+    ["evidence", "verify", "--bundle", "run.zip"],
     ["assets", "timeline", "--id", "ASSET-000001"],
     ["review", "list"],
     ["review", "show", "--name", "line1"],

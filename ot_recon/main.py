@@ -234,6 +234,14 @@ def register_commands(parser):
         help="Timeout for the webhook POST (default: 5s)."
     )
 
+    bundle = subparsers.add_parser("evidence", help="Package or verify local evidence")
+    bundle.add_argument("action", choices=("pack", "verify"))
+    bundle.add_argument("--snapshot", help="Snapshot path or archive name to pack")
+    bundle.add_argument("--out", help="New ZIP file")
+    bundle.add_argument("--capture", help="Optional original capture matching the snapshot digest")
+    bundle.add_argument("--bundle", help="ZIP file to verify")
+    bundle.add_argument("--sha256", help="Expected whole-file digest from a trusted record")
+
     asset = subparsers.add_parser("assets", help="Manage the offline asset registry")
     asset.add_argument("action", choices=assets.ACTIONS)
     asset.add_argument("--site", default="default", help="Isolated site namespace")
@@ -466,7 +474,7 @@ def _console_job(command, args, **options):
     except engine.ExitCode as exc:
         raise SystemExit(exc.code) from exc
     except engine.EngineError as exc:
-        machine = command in ("assets", "review") or (command == "drift" and args.format in ("csv", "json"))
+        machine = command in ("assets", "review", "evidence") or (command == "drift" and args.format in ("csv", "json"))
         print(f"[-] {exc}", file=sys.stderr if machine else sys.stdout)
         if isinstance(exc, engine.SnapshotUnavailable):
             return None
@@ -477,6 +485,10 @@ def _console_job(command, args, **options):
 
 def run_scan(args):
     _console_job("scan", args, on_report=_render_scan_console)
+
+
+def run_evidence(args):
+    _console_job("evidence", args)
 
 
 def run_assets(args):
@@ -697,13 +709,15 @@ def main():
     args = parser.parse_args()
 
     # Machine-readable drift output stays byte-clean for pipes and CI.
-    if args.command not in ("assets", "review") and not (args.command == "drift" and args.format in ("json", "csv")):
+    if args.command not in ("assets", "review", "evidence") and not (args.command == "drift" and args.format in ("json", "csv")):
         banner()
 
     if args.command == "scan":
         run_scan(args)
     elif args.command == "passive":
         run_passive(args)
+    elif args.command == "evidence":
+        run_evidence(args)
     elif args.command == "assets":
         run_assets(args)
     elif args.command == "review":
