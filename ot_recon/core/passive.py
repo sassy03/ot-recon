@@ -17,10 +17,10 @@
 
 import ipaddress
 from collections import Counter
-from datetime import datetime, timezone
+from contextlib import closing
 
 from ot_recon.core import pcap
-from ot_recon.core.identity import Observations, capture_time
+from ot_recon.core.identity import Observations, capture_time_ns
 from ot_recon.core.enricher import load_port_map
 from ot_recon.core.protocols import cip
 
@@ -65,6 +65,34 @@ _MODBUS_DEVICE_ID_OBJECTS = {
 }
 
 
+def read_capture(path, scope=None, check_cancelled=None):
+    """Stream the same file-wide diagnostics to CLI and job callers."""
+    stats = pcap.CaptureQuality()
+    with closing(pcap.read_packets(path, quality=stats, check_cancelled=check_cancelled)) as packets:
+        result = capture(packets, scope=scope)
+    quality = stats.summary()
+    quality["first_seen"] = capture_time_ns(stats.first_ts_ns)
+    quality["last_seen"] = capture_time_ns(stats.last_ts_ns)
+    result["quality"] = quality
+    return result
+
+
+def quality_line(quality):
+    start, end = quality["first_seen"], quality["last_seen"]
+    window = f"{start} to {end}" if start else "no usable timestamps"
+    return (f"Capture quality ({quality['format']}): {quality['decoded']}/{quality['records']} "
+            f"records decoded, {quality['skipped_records']} skipped, "
+            f"{quality['interfaces']} interface(s), {window}")
+
+
+def _timestamp_ns(packet):
+    if "ts_ns" in packet:
+        return packet["ts_ns"]
+    # Hand-built and older packet dictionaries used zero for untimed records.
+    ts = packet.get("ts")
+    return round(ts * 1_000_000_000) if ts else None
+
+
 def analyse(packets, scope=None):
     """Turn captured packets into host dicts only (see capture() for flows)."""
 
@@ -88,6 +116,7 @@ def capture(packets, scope=None):
     profinet_sources = Counter()
 
     for packet in packets:
+        timestamp = _timestamp_ns(packet)
 
         if packet.get("ethertype") == pcap.ETHERTYPE_PROFINET and packet.get("src_mac"):
             profinet_sources[packet["src_mac"]] += 1
@@ -96,9 +125,9 @@ def capture(packets, scope=None):
         if arp and arp.get("ip"):
             if not _in_scope(arp["ip"], networks):
                 continue
-            host = _host(hosts, arp["ip"], packet.get("ts"))
+            host = _host(hosts, arp["ip"], timestamp)
             if arp.get("mac"):
-                host["_identity"].record("passive:arp", {"mac": arp["mac"]}, capture_time(packet.get("ts")))
+                host["_identity"].record("passive:arp", {"mac": arp["mac"]}, capture_time_ns(timestamp))
             if arp.get("mac") and not host["mac"]:
                 host["mac"] = arp["mac"]
                 _note(host, f"ARP from {arp['mac']}")
@@ -113,7 +142,7 @@ def capture(packets, scope=None):
         if not _in_scope(src, networks):
             continue
 
-        host = _host(hosts, src, packet.get("ts"))
+        host = _host(hosts, src, timestamp)
         host["packets_observed"] += 1
 
         dst = packet.get("dst")
@@ -140,7 +169,7 @@ def capture(packets, scope=None):
             identity = observed["identity"]
             source = f"passive:{observed['protocol']}:{port}/{transport}"
             host["_identity"].record(source, {**identity, "component_name": identity.get("product_name")},
-                                     capture_time(packet.get("ts")))
+                                     capture_time_ns(timestamp))
             _apply_identity(host, identity)
 
         # A reply or a well-known/privileged source port means the host offers
@@ -331,8 +360,11 @@ def _host(hosts, ip, ts):
     host = hosts.get(ip)
 
     if host is not None:
-        if ts:
-            host["_last_seen"] = max(host["_last_seen"], ts)
+        if ts is not None:
+            if host["_first_seen"] is None or ts < host["_first_seen"]:
+                host["_first_seen"] = ts
+            if host["_last_seen"] is None or ts > host["_last_seen"]:
+                host["_last_seen"] = ts
         return host
 
     host = {
@@ -399,8 +431,8 @@ def _finish(host):
         "probes": host["probes"],
         "passive_protocols": sorted(host["passive_protocols"]),
         "packets_observed": host["packets_observed"],
-        "first_seen": _iso(host["_first_seen"]),
-        "last_seen": _iso(host["_last_seen"]),
+        "first_seen": capture_time_ns(host["_first_seen"]),
+        "last_seen": capture_time_ns(host["_last_seen"]),
         "discovery": "passive",
     }
 
@@ -412,14 +444,6 @@ def _note(host, message):
 
     if message and message not in host["evidence"]:
         host["evidence"].append(message)
-
-
-def _iso(ts):
-
-    if not ts:
-        return None
-
-    return datetime.fromtimestamp(ts, tz=timezone.utc).astimezone().isoformat(timespec="seconds")
 
 
 def _service_from_port_map(port_map, port):

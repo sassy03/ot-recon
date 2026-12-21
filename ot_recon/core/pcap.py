@@ -10,7 +10,8 @@
 # a passive survey that quietly reports zero assets is worse than a refusal.
 #
 # Each packet is yielded as a dict:
-#   ts         capture timestamp (float, epoch seconds)
+#   ts         capture timestamp (float, epoch seconds, zero if unavailable)
+#   ts_ns      integer epoch nanoseconds, None if untimed or invalid
 #   src/dst    IP addresses (None for non-IP frames)
 #   transport  "tcp" | "udp" | None
 #   sport/dport TCP/UDP ports (None for non-TCP/UDP)

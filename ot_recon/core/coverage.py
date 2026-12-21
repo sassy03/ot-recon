@@ -246,6 +246,8 @@ def build_scan_coverage(data, scan_ctx):
     and neutral notes (context that isn't a deficiency)."""
 
     gaps, notes = [], []
+    quality = (scan_ctx.get("passive") or {}).get("quality") or {}
+    gaps.extend(f"Capture quality: {warning}" for warning in quality.get("warnings", []))
 
     if not scan_ctx.get("udp_scanned"):
         gaps.append(

@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from ot_recon.core import pcap
-from tests.test_passive import _udp_frame, _write_pcap
+from ot_recon.core import passive, pcap
+from tests.test_passive import _enip_list_identity, _udp_frame, _write_pcap
 
 
 FRAME = _udp_frame("10.0.0.1", "10.0.0.2", 1000, 1001, b"x")
@@ -143,4 +143,49 @@ def test_cancellation_closes_stream_even_without_decoded_packets(monkeypatch):
 
     with pytest.raises(RuntimeError, match="cancelled"):
         list(pcap.read_packets("fixture", check_cancelled=cancel))
+    assert stream.closed
+
+def test_host_and_identity_windows_keep_nanoseconds_and_ignore_untimed(tmp_path):
+    frame = _udp_frame("10.0.0.1", "10.0.0.2", 44818, 1111, _enip_list_identity())
+    first = 1_700_000_000_000_000_001
+    data = section() + interface(resolution=9)
+    data += block(3, struct.pack("<I", len(frame)) + frame)
+    data += enhanced(first + 1, frame=frame) + enhanced(first, frame=frame)
+    path = tmp_path / "precise.pcapng"
+    path.write_bytes(data)
+    result = passive.read_capture(path)
+    host = result["hosts"][0]
+    row = host["identity_evidence"]["model"][0]
+    assert row["count"] == 3
+    for item in (host, row, result["quality"]):
+        assert item["first_seen"] == "2023-11-14T22:13:20.000000001+00:00"
+        assert item["last_seen"] == "2023-11-14T22:13:20.000000002+00:00"
+
+
+def test_epoch_zero_is_timed_and_invalid_offset_does_not_crash(tmp_path):
+    data = section() + interface() + enhanced(0)
+    data += interface(offset=2**63 - 1) + enhanced(1, 1)
+    packets, quality = read(tmp_path, data)
+    assert quality["invalid_timestamps"] == 1
+    assert packets[1]["ts_ns"] is None
+    host = passive.analyse(packets)[0]
+    assert host["first_seen"] == host["last_seen"] == "1970-01-01T00:00:00.000000+00:00"
+
+
+def test_classic_short_frame_preserves_previous_record(tmp_path):
+    data = _write_pcap(tmp_path / "c", [FRAME, FRAME]).read_bytes()
+    packets, quality = read(tmp_path, data[:-1])
+    assert len(packets) == 1
+    assert quality["short_records"] == 1
+    assert quality["skipped_records"] == 1
+
+
+def test_classic_stream_stops_at_requested_record(tmp_path, monkeypatch):
+    first = _write_pcap(tmp_path / "c", [FRAME]).read_bytes()
+    stream = io.BytesIO(first + first[24:] * 1000)
+    monkeypatch.setattr(Path, "open", lambda *args: stream)
+    packets = pcap.read_packets("fixture")
+    assert next(packets)["payload"] == b"x"
+    assert stream.tell() == len(first)
+    packets.close()
     assert stream.closed

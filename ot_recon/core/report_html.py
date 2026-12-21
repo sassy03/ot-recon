@@ -518,29 +518,47 @@ def _section_methodology(ctx):
         prof = ctx.get("profile") or {}
         ps = prof.get("settings") or {}
         scope = ctx.get("scope") or {}
-        rows = [
-            ("Target", ctx.get("target")),
-            ("Addresses in scope", scope.get("address_count")),
-            ("Allowed scope (policy)", ", ".join(scope.get("allowed") or []) or "none configured"),
-            ("Guardrails overridden", "; ".join(scope.get("overridden") or []) or "none"),
-            ("Excluded from scan", (", ".join(ctx.get("excluded") or []) or "no do-not-scan entries")
-             + ("; this machine itself" if ctx.get("exclude_self") else "")),
-            ("Scan profile", f'{prof.get("name", "?")} - {prof.get("description", "")}'),
-            ("Timing / pacing", f'TCP {ps.get("tcp_timing")}, UDP {ps.get("udp_timing")}, '
-                                f'delay {ps.get("scan_delay") or "default"}, retries {ps.get("max_retries") if ps.get("max_retries") is not None else "default"}'),
-            ("Fingerprint workers / timeout", f'{ps.get("workers")} / {ps.get("nmap_script_timeout")}s'),
-            ("TCP ports scanned", ctx.get("tcp_ports")),
-            ("UDP scanned", f'yes ({ctx.get("udp_ports")})' if ctx.get("udp_scanned") else "no"),
-            ("Live NVD lookup", "enabled" if ctx.get("cve_live") else "disabled (local database only)"),
-            ("Deep OT inspection", "enabled (CIP backplane, S7comm keyswitch/SZL, Modbus MEI)" if ctx.get("deep_inspection") else "disabled (standard fingerprinting)"),
-            ("Started / finished (UTC)", f'{ctx.get("started")} / {ctx.get("finished")}'),
-            ("Operator", ctx.get("operator")),
-            ("OT-Recon / Nmap", f'{ctx.get("tool_version")} / {ctx.get("nmap_version") or "unknown"}'),
-            ("Commands executed", ctx.get("commands_run")),
-            ("Audit log", ctx.get("audit_log") or "not recorded"),
-        ]
+        if ctx.get("mode") == "passive":
+            rows = [
+                ("Capture file", ctx.get("target")),
+                ("Allowed scope (policy)", ", ".join(scope.get("allowed") or []) or "none configured"),
+                ("TCP ports observed", ctx.get("tcp_ports")),
+                ("UDP ports observed", ctx.get("udp_ports")),
+                ("Live NVD lookup", "enabled" if ctx.get("cve_live") else "disabled"),
+                ("Analysis started / finished", f'{ctx.get("started")} / {ctx.get("finished")}'),
+                ("Operator", ctx.get("operator")),
+                ("OT-Recon", ctx.get("tool_version")),
+            ]
+        else:
+            rows = [
+                ("Target", ctx.get("target")),
+                ("Addresses in scope", scope.get("address_count")),
+                ("Allowed scope (policy)", ", ".join(scope.get("allowed") or []) or "none configured"),
+                ("Guardrails overridden", "; ".join(scope.get("overridden") or []) or "none"),
+                ("Excluded from scan", (", ".join(ctx.get("excluded") or []) or "no do-not-scan entries")
+                 + ("; this machine itself" if ctx.get("exclude_self") else "")),
+                ("Scan profile", f'{prof.get("name", "?")} - {prof.get("description", "")}'),
+                ("Timing / pacing", f'TCP {ps.get("tcp_timing")}, UDP {ps.get("udp_timing")}, '
+                                    f'delay {ps.get("scan_delay") or "default"}, retries {ps.get("max_retries") if ps.get("max_retries") is not None else "default"}'),
+                ("Fingerprint workers / timeout", f'{ps.get("workers")} / {ps.get("nmap_script_timeout")}s'),
+                ("TCP ports scanned", ctx.get("tcp_ports")),
+                ("UDP scanned", f'yes ({ctx.get("udp_ports")})' if ctx.get("udp_scanned") else "no"),
+                ("Live NVD lookup", "enabled" if ctx.get("cve_live") else "disabled (local database only)"),
+                ("Deep OT inspection", "enabled (CIP backplane, S7comm keyswitch/SZL, Modbus MEI)" if ctx.get("deep_inspection") else "disabled (standard fingerprinting)"),
+                ("Started / finished (UTC)", f'{ctx.get("started")} / {ctx.get("finished")}'),
+                ("Operator", ctx.get("operator")),
+                ("OT-Recon / Nmap", f'{ctx.get("tool_version")} / {ctx.get("nmap_version") or "unknown"}'),
+                ("Commands executed", ctx.get("commands_run")),
+                ("Audit log", ctx.get("audit_log") or "not recorded"),
+            ]
         out.append('<table class="data kv">' + "".join(
             f'<tr><td>{_e(k)}</td><td>{_e(v)}</td></tr>' for k, v in rows) + '</table>')
+
+    if (ctx or {}).get("mode") == "passive":
+        out.append("<h3>What was done</h3><p>Offline capture analysis. Device identity and "
+                   "service observations depend on traffic visible at the capture point. "
+                   "No active device probes were sent.</p>")
+        return "".join(out)
 
     out.append(
         '<h3>What was done</h3><ul>'
@@ -700,6 +718,20 @@ def _section_coverage(data, ctx):
     out = ['<h2 id="section-coverage">5. Coverage &amp; Limitations</h2>',
            '<p>A report that lists only what was found invites the conclusion that everything else is fine. '
            'This section states what could <b>not</b> be assessed.</p>']
+
+    quality = ((ctx or {}).get("passive") or {}).get("quality")
+    if quality:
+        rows = [
+            ("Format", quality.get("format")),
+            ("Sections / interfaces", f"{quality.get('sections')} / {quality.get('interfaces')}"),
+            ("Records / decoded / skipped",
+             f"{quality.get('records')} / {quality.get('decoded')} / {quality.get('skipped_records')}"),
+            ("First timestamp (UTC)", quality.get("first_seen") or "Unknown"),
+            ("Last timestamp (UTC)", quality.get("last_seen") or "Unknown"),
+            ("Other blocks skipped", quality.get("skipped_blocks", 0)),
+        ]
+        out.append('<h3>Capture quality</h3><table class="data kv">' + "".join(
+            f'<tr><td>{_e(label)}</td><td>{_e(value)}</td></tr>' for label, value in rows) + '</table>')
 
     scov = (ctx or {}).get("coverage")
     if scov is None:

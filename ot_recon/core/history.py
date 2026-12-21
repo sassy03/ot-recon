@@ -261,6 +261,9 @@ def _limitations(old, new):
         reasons.append("Acquisition modes differ.")
     if "passive" in modes:
         reasons.append("Passive capture silence cannot establish absence.")
+        for label, scan in (("Baseline", old), ("Latest", new)):
+            quality = (scan.get("passive") or {}).get("quality") or {}
+            reasons.extend(f"{label} capture: {warning}" for warning in quality.get("warnings", []))
     if modes == ("active", "active"):
         if not new.get("tcp_ports") or "udp_scanned" not in new:
             reasons.append("The active port plan is incomplete.")

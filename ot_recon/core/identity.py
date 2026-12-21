@@ -1,6 +1,6 @@
 """Host identity observations, independent of legacy field selection."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 
 FIELDS = ("vendor", "model", "firmware", "serial_number", "device_type",
@@ -15,10 +15,18 @@ def normalized(field, value):
     return text.casefold() if field in ("vendor", "mac", "device_type") else text
 
 
-def capture_time(ts):
-    if not ts:  # Untimed pcapng simple packet blocks use zero.
+def capture_time_ns(ns):
+    """UTC ISO time without a float round-trip or platform localtime limits."""
+    if ns is None:
         return None
-    return datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec="microseconds")
+    seconds, fraction = divmod(ns, 1_000_000_000)
+    instant = datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=seconds)
+    digits = f"{fraction:09d}" if fraction % 1000 else f"{fraction // 1000:06d}"
+    return f"{instant.date().isoformat()}T{instant.time().isoformat()}.{digits}+00:00"
+
+
+def capture_time(ts):
+    return capture_time_ns(round(ts * 1_000_000_000)) if ts else None
 
 
 class Observations:

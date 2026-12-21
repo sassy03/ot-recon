@@ -296,3 +296,17 @@ def test_scan_job_cancelled_before_start_sends_nothing():
             engine.scan_job(ns, job)
 
     discover.assert_not_called()
+
+
+def test_passive_job_reports_quality_for_partial_file(tmp_path, monkeypatch):
+    from tests.test_passive import _write_pcap, _udp_frame
+
+    monkeypatch.setattr(engine, "OUTPUT_DIR", tmp_path)
+    frame = _udp_frame("10.0.0.1", "10.0.0.2", 502, 6021, b"")
+    path = _write_pcap(tmp_path / "test.pcap", [frame, b"x"])
+    args = parse_command_args("passive", ["--pcap", str(path), "--no-history"])
+    job = jobs.Job("passive")
+    scan = engine.passive_job(args, job).data["scan"]
+    assert scan["passive"]["quality"]["undecodable"] == 1
+    assert scan["passive"]["packets_analysed"] == 1
+    assert any("Undecodable frames" in gap for gap in scan["coverage"]["gaps"])

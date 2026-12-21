@@ -555,33 +555,30 @@ def run_passive(args):
         cve_config["request_timeout"] = args.cve_timeout
     scope = config.get("scope", {}).get("allowed") or None
 
-    capture = Path(args.pcap)
+    capture_path = Path(args.pcap)
 
-    if not capture.is_file():
-        print(f"[-] Capture file not found: {capture}")
+    if not capture_path.is_file():
+        print(f"[-] Capture file not found: {capture_path}")
         raise SystemExit(2)
 
     started = _local_iso()
-    print(f"[+] Passive discovery: {capture}")
+    print(f"[+] Passive discovery: {capture_path}")
     print("[+] No packets are sent - this reads traffic that was already captured")
 
-    counted = 0
-
-    def _counting_packets():
-        nonlocal counted
-        for packet in packets:
-            counted += 1
-            yield packet
-
     try:
-        packets = pcap.read_packets(capture)
-        capture = passive.capture(_counting_packets(), scope=scope)
+        capture = passive.read_capture(capture_path, scope=scope)
         data = capture["hosts"]
     except pcap.PcapError as e:
         print(f"[-] {e}")
         raise SystemExit(2)
 
+    quality = capture["quality"]
+    counted = quality["decoded"]
+    print(passive.quality_line(quality))
+
     if not data:
+        for warning in quality["warnings"]:
+            print(f"[!] Capture quality: {warning}")
         print(f"[-] {counted} packet(s) read, no hosts found.")
         print("    Passive mode needs a copy of segment traffic (mirror/SPAN port "
               "or a tap); a capture taken on the analysis host only shows itself.")
@@ -595,6 +592,7 @@ def run_passive(args):
     data = applicability.annotate(data)
 
     summary = passive.capture_summary(counted, data)
+    summary["quality"] = quality
     tcp_ports = sorted({p["port"] for h in data for p in h["ports"] if p.get("transport") == "tcp"})
     udp_ports = sorted({p["port"] for h in data for p in h["ports"] if p.get("transport") == "udp"})
 
@@ -602,7 +600,7 @@ def run_passive(args):
         "tool_version": __version__,
         "nmap_version": None,
         "operator": runner.current_user(),
-        "target": str(capture),
+        "target": str(capture_path),
         "mode": "passive",
         "started": started,
         "finished": _local_iso(),

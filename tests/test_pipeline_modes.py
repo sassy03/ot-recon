@@ -69,6 +69,8 @@ def test_passive_capture_writes_matching_json_html_and_history(tmp_path, monkeyp
         [_udp_frame("192.168.10.5", "192.168.10.1", 44818, 52000, _enip_list_identity(name))
          for name in (b"1756-L61", b"1756-L62")],
     )
+    with capture.open("ab") as stream:
+        stream.write(b"partial")
     monkeypatch.setattr(main_module, "OUTPUT_DIR", output)
     monkeypatch.setattr(history_module, "HISTORY_DIR", output / "history")
     monkeypatch.setattr(sys, "argv", [
@@ -97,6 +99,14 @@ def test_passive_capture_writes_matching_json_html_and_history(tmp_path, monkeyp
     assert host["risks"]
     assert payload["scan"]["mode"] == "passive"
     assert snapshot["scan"]["mode"] == "passive"
+    assert snapshot["scan"]["target"] == str(capture)
+    quality = snapshot["scan"]["passive"]["quality"]
+    assert quality == payload["scan"]["passive"]["quality"]
+    assert quality["decoded"] == 2 and quality["short_records"] == 1
+    assert "Capture quality" in html and "Incomplete final records" in html
+    assert "Offline capture analysis" in html and "ping sweep" not in html
+    diff = history_module.compare_snapshots(snapshot, snapshot)
+    assert any("Incomplete final records" in reason for reason in diff["limitations"])
     assert snapshot["schema_version"] == history_module.SCHEMA_VERSION
     assert snapshot["hosts"][0]["ip"] == host["ip"]
     assert snapshot["hosts"][0]["risk_severity"] == host["risk_severity"]

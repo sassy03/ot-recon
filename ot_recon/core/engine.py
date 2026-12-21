@@ -603,21 +603,17 @@ def passive_job(args, job):
     job.log(f"[+] Passive discovery: {capture_path}")
     job.log("[+] No packets are sent - this reads traffic that was already captured")
 
-    counted = 0
-
-    def _counting_packets():
-        nonlocal counted
-        for packet in packets:
-            counted += 1
-            job.check_cancelled()
-            yield packet
-
     try:
-        packets = pcap.read_packets(capture_path)
-        capture = passive.capture(_counting_packets(), scope=scope)
+        capture = passive.read_capture(capture_path, scope=scope, check_cancelled=job.check_cancelled)
         data = capture["hosts"]
     except pcap.PcapError as e:
         raise EngineError(str(e))
+
+    quality = capture["quality"]
+    counted = quality["decoded"]
+    job.log(passive.quality_line(quality))
+    for warning in quality["warnings"]:
+        job.log(f"[!] Capture quality: {warning}")
 
     if not data:
         raise EngineError(
@@ -634,6 +630,7 @@ def passive_job(args, job):
     data = applicability.annotate(data)
 
     summary = passive.capture_summary(counted, data)
+    summary["quality"] = quality
     tcp_ports = sorted({p["port"] for h in data for p in h["ports"] if p.get("transport") == "tcp"})
     udp_ports = sorted({p["port"] for h in data for p in h["ports"] if p.get("transport") == "udp"})
 
