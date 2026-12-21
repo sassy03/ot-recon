@@ -113,7 +113,7 @@ def build_parser():
     )
     scan_p.add_argument(
         "--compare", type=str, default=None, metavar="SNAPSHOT",
-        help="Report only what changed against this snapshot (a path, a file name in "
+        help="Compare with approved:NAME or a snapshot (a path, a file name in "
              "output/history/, or a bare timestamp). Also feeds the HTML delta view."
     )
     scan_p.add_argument(
@@ -223,7 +223,7 @@ def build_parser():
     )
     passive_p.add_argument(
         "--compare", type=str, default=None, metavar="SNAPSHOT",
-        help="Report only what changed against this snapshot (a path, a file name in "
+        help="Compare with approved:NAME or a snapshot (a path, a file name in "
              "output/history/, or a bare timestamp). Also feeds the HTML delta view."
     )
     passive_p.add_argument(
@@ -250,7 +250,7 @@ def build_parser():
     )
     drift_p.add_argument(
         "--baseline", type=str, default=None,
-        help="Older snapshot to compare from (path, file name, or timestamp; default: second-most-recent)"
+        help="Older snapshot or approved:NAME (path, file name, or timestamp; default: second-most-recent)"
     )
     drift_p.add_argument(
         "--latest", type=str, default=None,

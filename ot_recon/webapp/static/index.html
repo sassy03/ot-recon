@@ -20,6 +20,7 @@
         <option value="history">history</option>
         <option value="diff">diff</option>
         <option value="drift">drift</option>
+        <option value="review">review</option>
         <option value="report">report</option>
         <option value="demo">demo</option>
       </select>
@@ -49,8 +50,44 @@
       </select>
     </label>
     <label id="values-row" hidden><input type="checkbox" id="values"> Read tag values</label>
+    <label id="action-row" hidden>Review action
+      <select id="action">
+        <option value="list">List baselines</option>
+        <option value="show">Show audit history</option>
+        <option value="approve">Approve a snapshot</option>
+        <option value="revoke">Revoke baseline</option>
+        <option value="window">Add maintenance window</option>
+        <option value="cancel">Cancel window</option>
+        <option value="ack">Acknowledge event</option>
+        <option value="reopen">Reopen event</option>
+      </select>
+    </label>
+    <label id="name-row" hidden>Baseline name
+      <input id="name" placeholder="line1">
+    </label>
+    <label id="window-start-row" hidden>Start (inclusive)
+      <input id="window-start" placeholder="2026-06-01T10:00:00Z">
+    </label>
+    <label id="window-end-row" hidden>End (exclusive)
+      <input id="window-end" placeholder="2026-06-01T11:00:00Z">
+    </label>
+    <label id="ip-row" hidden>Host IP (optional)
+      <input id="ip" placeholder="All hosts">
+    </label>
+    <label id="kind-row" hidden>Event kind (optional)
+      <input id="kind" placeholder="All kinds">
+    </label>
+    <label id="window-id-row" hidden>Window ID
+      <input id="window-id" inputmode="numeric">
+    </label>
+    <label id="event-row" hidden>Event ID
+      <input id="event" placeholder="From drift results">
+    </label>
+    <label id="note-row" hidden>Decision note
+      <input id="note" placeholder="Reason or work order">
+    </label>
     <label id="baseline-row" hidden>Baseline snapshot
-      <input id="baseline" placeholder="optional: file, name or timestamp">
+      <input id="baseline" placeholder="File, timestamp or approved:line1">
     </label>
     <label id="latest-row" hidden>Latest snapshot
       <input id="latest" placeholder="optional: default newest">
@@ -83,6 +120,7 @@
 
   <section id="result-box" hidden>
     <h2>Result</h2>
+    <div id="review-events"></div>
     <pre id="result"></pre>
   </section>
 </main>

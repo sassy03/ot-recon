@@ -90,7 +90,7 @@ def make_gui_parser():
     )
     scan_p.add_argument(
         "--compare", type=str, default=None, metavar="SNAPSHOT",
-        help="Report only what changed against this snapshot (path, history file name, "
+        help="Compare with approved:NAME or a snapshot (path, history file name, "
              "or timestamp). Also feeds the HTML delta view."
     )
     scan_p.add_argument(
@@ -197,7 +197,7 @@ def make_gui_parser():
     )
     passive_p.add_argument(
         "--compare", type=str, default=None, metavar="SNAPSHOT",
-        help="Report only what changed against this snapshot (a path, a file name in "
+        help="Compare with approved:NAME or a snapshot (a path, a file name in "
              "output/history/, or a bare timestamp). Also feeds the HTML delta view."
     )
     passive_p.add_argument(
@@ -225,7 +225,7 @@ def make_gui_parser():
     )
     drift_p.add_argument(
         "--baseline", widget="FileChooser", default=None,
-        help="Older snapshot to compare from (path, file name, or timestamp; "
+        help="Older snapshot or approved:NAME (path, file name, or timestamp; "
              "default: second-most-recent)"
     )
     drift_p.add_argument(
@@ -257,7 +257,7 @@ def make_gui_parser():
     )
     diff_p.add_argument(
         "--from", dest="from_snapshot", widget="FileChooser",
-        help="Older snapshot (default: second-most-recent in output/history/)"
+        help="Older snapshot or approved:NAME (default: second-most-recent in output/history/)"
     )
     diff_p.add_argument(
         "--to", dest="to_snapshot", widget="FileChooser",

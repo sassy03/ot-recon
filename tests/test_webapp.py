@@ -220,6 +220,7 @@ def test_cancel_stops_a_real_subprocess_in_a_manager_job():
     ("tags", ["10.0.0.5"]),
     ("passive", ["--pcap", "capture.pcap"]),
     ("drift", []),
+    ("review", ["list"]),
     ("diff", []),
     ("history", []),
     ("report", []),
@@ -310,3 +311,23 @@ def test_passive_job_reports_quality_for_partial_file(tmp_path, monkeypatch):
     assert scan["passive"]["quality"]["undecodable"] == 1
     assert scan["passive"]["packets_analysed"] == 1
     assert any("Undecodable frames" in gap for gap in scan["coverage"]["gaps"])
+
+
+def test_web_review_uses_same_snapshot_and_decision(tmp_path, monkeypatch):
+    from ot_recon.core import reviews, history
+
+    monkeypatch.setattr(reviews, "DATABASE", tmp_path / "review.sqlite3")
+    old = history.save_snapshot([], history_dir=tmp_path)
+    latest = history.save_snapshot([{"ip": "10.0.0.1"}], history_dir=tmp_path)
+
+    def run(command, args):
+        ns = parse_command_args(command, args)
+        return getattr(engine, f"{command}_job")(ns, jobs.Job(command)).data
+
+    run("review", ["approve", "--name=line1", "--note=reviewed", "--snapshot=" + str(old)])
+    args = ["--baseline", "approved:line1", "--latest", str(latest)]
+    data = run("drift", args)
+    key = data["drift"]["events"][0]["event_id"]
+    run("review", ["ack", "--name=line1", "--note=confirmed", "--snapshot=" + data["latest_file"],
+                   "--event=" + key])
+    assert run("drift", args)["drift"]["review"]["acknowledged"] == 1

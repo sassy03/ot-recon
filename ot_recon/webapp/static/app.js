@@ -9,17 +9,30 @@ const FORMATS = {
 };
 
 const ROWS = {
-  scan: ["target-row", "format-row", "profile-row", "deep-row"],
+  scan: ["target-row", "format-row", "profile-row", "deep-row", "baseline-row"],
   tags: ["target-row", "format-row", "vendor-row", "values-row"],
-  passive: ["pcap-row", "format-row"],
+  passive: ["pcap-row", "format-row", "baseline-row"],
   drift: ["baseline-row", "latest-row", "format-row"],
   diff: ["from-row", "to-row"],
   history: ["limit-row"],
-  report: ["snapshot-row", "out-row", "nodiff-row"],
+  report: ["snapshot-row", "out-row", "nodiff-row", "baseline-row"],
+  review: ["action-row", "name-row", "note-row", "event-row", "snapshot-row",
+           "window-id-row", "window-start-row", "window-end-row", "ip-row", "kind-row"],
   demo: ["out-row"],
 };
 
 const ALL_ROWS = [...new Set(Object.values(ROWS).flat())];
+
+const REVIEW_FIELDS = {
+  list: [],
+  show: ["name"],
+  approve: ["name", "snapshot", "note"],
+  revoke: ["name", "note"],
+  window: ["name", "window-start", "window-end", "ip", "kind", "note"],
+  cancel: ["name", "window-id", "note"],
+  ack: ["name", "snapshot", "event", "note"],
+  reopen: ["name", "snapshot", "event", "note"],
+};
 
 function syncForm() {
   const command = $("command").value;
@@ -31,7 +44,16 @@ function syncForm() {
       .join("");
   }
 
-  const visible = new Set(ROWS[command]);
+  const action = $("action").value;
+  const fields = command === "review" ? REVIEW_FIELDS[action] : [];
+  const visible = new Set(command === "review"
+    ? ["action-row", ...fields.map(id => id + "-row")] : ROWS[command]);
+  for (const id of Object.values(REVIEW_FIELDS).flat()) {
+    $(id).required = fields.includes(id) && !["ip", "kind"].includes(id);
+  }
+  $("snapshot").placeholder = command === "review" ? "Explicit snapshot path or name" : "optional: default newest";
+  $("start").textContent = command === "review"
+    ? $("action").selectedOptions[0].textContent : "Start";
   for (const row of ALL_ROWS) {
     $(row).hidden = !visible.has(row);
   }
@@ -47,6 +69,16 @@ function buildArgs() {
   const command = $("command").value;
   const args = [];
 
+  if (command === "review") {
+    const action = val("action");
+    args.push(action);
+    for (const id of REVIEW_FIELDS[action]) {
+      const flag = {"window-start": "start", "window-end": "end"}[id] || id;
+      if (val(id)) args.push("--" + flag + "=" + val(id));
+    }
+    return args;
+  }
+  if (command === "scan" || command === "passive") opt(args, "--compare", val("baseline"));
   if (command === "scan" || command === "tags") {
     args.push(val("target"));
   } else if (command === "passive") {
@@ -63,6 +95,7 @@ function buildArgs() {
     opt(args, "--snapshot", val("snapshot"));
     opt(args, "--out", val("out"));
     if ($("nodiff").checked) args.push("--no-diff");
+    else opt(args, "--baseline", val("baseline"));
   } else if (command === "demo") {
     opt(args, "--out", val("out"));
   }
@@ -82,6 +115,35 @@ function buildArgs() {
   }
 
   return args;
+}
+
+function showReview(data) {
+  const box = $("review-events");
+  box.replaceChildren();
+  const result = data?.drift;
+  if (!result?.review) return;
+  const heading = document.createElement("h3");
+  heading.textContent = result.review.baseline + " - " + result.review.pending + " pending";
+  box.append(heading);
+  for (const event of result.events) {
+    const row = document.createElement("p");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = event.acknowledgement ? "Reopen" : "Acknowledge";
+    button.addEventListener("click", () => {
+      $("command").value = "review";
+      $("action").value = event.acknowledgement ? "reopen" : "ack";
+      $("name").value = result.review.baseline;
+      $("snapshot").value = data.latest_file;
+      $("event").value = event.event_id;
+      $("note").value = "";
+      syncForm();
+      $("note").focus();
+    });
+    row.append(button, " " + [event.ip, event.severity, event.summary,
+      "maintenance " + event.maintenance].join(" / "));
+    box.append(row);
+  }
 }
 
 async function api(path, options = {}) {
@@ -144,6 +206,8 @@ async function poll(jobId) {
     const result = await api(`/api/jobs/${jobId}/result`);
     $("result-box").hidden = false;
     if (result.result) {
+      if (result.result.command === "review") $("note").value = "";
+      showReview(result.result.data);
       const text = JSON.stringify(result.result.data, null, 2) ?? "null";
       $("result").textContent = text.length > 20000 ? text.slice(0, 20000) + "\n..." : text;
     } else if (result.status === "cancelled") {
@@ -164,6 +228,7 @@ $("job-form").addEventListener("submit", async (e) => {
   currentJobId = null;
   $("log").textContent = "";
   $("result-box").hidden = true;
+  $("review-events").replaceChildren();
   $("status-box").hidden = false;
   $("job-status").textContent = "starting";
   $("progress").value = 0;
@@ -195,4 +260,8 @@ $("cancel").addEventListener("click", async () => {
 });
 
 $("command").addEventListener("change", syncForm);
+$("action").addEventListener("change", () => {
+  $("note").value = "";
+  syncForm();
+});
 syncForm();
