@@ -55,7 +55,9 @@ def save_snapshot(data, history_dir=None, meta=None, keep=None):
     # Two runs can finish in the same second. Never overwrite an existing
     # snapshot: add a zero-padded suffix so names still sort in write order.
     # "x" mode also prevents a race when two runs write at the same time.
-    counter = 0
+    # Pruning can free the unsuffixed name while a newer suffix still exists.
+    suffixes = (p.stem[len(ts) + 1:] for p in history_dir.glob(f"{ts}_*.json"))
+    counter = max((int(n) + 1 for n in suffixes if n.isdecimal()), default=0)
     while True:
         suffix = "" if counter == 0 else f"_{counter:04d}"
         path = history_dir / f"{ts}{suffix}.json"

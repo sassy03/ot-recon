@@ -23,6 +23,7 @@ def decide(action, **options):
 def pair(tmp_path, monkeypatch):
     monkeypatch.setattr(reviews, "DATABASE", tmp_path / "reviews.sqlite3")
     monkeypatch.setattr(history, "HISTORY_DIR", tmp_path / "history")
+    monkeypatch.setattr(history, "_now_ts", lambda: "20260601_102000")
     monkeypatch.setattr(reviews.runner, "current_user", lambda: "engineer")
     meta = {"mode": "active", "target": IP, "tcp_ports": "102", "udp_scanned": False,
             "started": START, "finished": "2026-06-01T10:20:00Z"}
