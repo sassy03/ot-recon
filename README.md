@@ -78,10 +78,17 @@ python -m ot_recon.main drift --baseline 20261120_090000 --format json --fail-on
 python -m ot_recon.main scan 192.168.10.0/24 --compare 20261120_090000 --fail-on-drift high
 ```
 
-Drift events are graded the way an operator triages them: new OT device, firmware
-change, identity change, new OT port, new KEV-listed finding (critical) rank above
-a closed port or a resolved finding. `--fail-on-drift`/`--fail-on` exit **3** when
-the threshold is reached, so a scheduled run or CI job can gate on it.
+**Interpret drift in light of coverage.** If a PLC disappears from a passive
+capture, OT-Recon reports `device_unobserved`. If its firmware becomes unreadable,
+it reports `identity_unavailable`. Both are informational. Two different known
+firmware values still produce a high-severity change. A finding that disappears
+under reduced coverage gets `resolution_unverified`.
+
+Comparisons flag differences in acquisition mode, scope and assessment settings.
+When neither snapshot has scan metadata, legacy comparison rules apply.
+See [comparison semantics](docs/DOCUMENTATION.md#9-historical-tracking--delta-engine-scan-diffs)
+for the event contract and limitations. `--fail-on-drift` and `--fail-on` exit **3**
+when the configured threshold is reached.
 
 Push those deltas somewhere a human will see them instead of leaving them in a
 log file:
@@ -95,8 +102,8 @@ python -m ot_recon.main drift --baseline 20261120_090000 --fail-on high \
 python -m ot_recon.main drift --baseline 20261120_090000 --format csv > drift.csv
 ```
 
-The webhook payload is `{tool, kind, baseline, hosts, worst, counts, events}` and
-is only sent when at least one event exists (`--webhook-timeout`, default 5s).
+The webhook payload includes `tool`, `kind`, `baseline`, `hosts`, `worst`, `counts`,
+`events` and, when applicable, `limitations`. It is sent when at least one event exists (`--webhook-timeout`, default 5s).
 Delivery is best-effort by design: a dead endpoint prints `[-] Drift webhook
 failed: ...` on stderr and leaves the exit code alone, because gating belongs to
 `--fail-on`. `--format json`/`--format csv` write only the payload to stdout (the

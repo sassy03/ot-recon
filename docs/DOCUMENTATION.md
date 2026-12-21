@@ -331,11 +331,50 @@ Industrial environments are static by nature; unauthorized changes are primary i
 
 OT-Recon automatically stores every completed scan snapshot in `output/history/<timestamp>.json`. If two runs finish in the same second, later files get a `_0001` style suffix, so they never overwrite each other. Each snapshot records a `schema_version`; older snapshots without the field load as version 0. Set `output.keep_snapshots` to a number to keep only the newest N snapshots (for example `30`), or leave it `null` to keep all.
 - **`ot-recon history`**: Lists all recorded historical snapshots with discovered asset counts and risk scores.
-- **`ot-recon diff <older_snapshot> <newer_snapshot>`**: Calculates precise delta changes:
-  - **New Hosts Discovered**: Rogue controllers or unauthorized laptops connected to the plant floor.
-  - **Decommissioned / Missing Hosts**: Devices that have lost connectivity or gone offline.
-  - **Port & Service Deltas**: Newly opened management ports (e.g., someone enabled Telnet or HTTP).
-  - **Vulnerability Changes**: Newly detected or remediated CVEs.
+- **`ot-recon diff --from older.json --to newer.json`** compares inventories by IP address. An IP may be reassigned. Confirm asset continuity before attributing a change to a particular controller.
+
+### How to interpret a comparison
+
+The CLI, web jobs, saved reports and inline `--compare` runs use
+`history.compare_snapshots(old, new)`. This function qualifies the raw host-list
+diff with acquisition metadata and the latest host's saved coverage. HTML and
+drift alerts use the same comparison before retention can remove the baseline.
+
+| Evidence | Drift event | Severity |
+| --- | --- | --- |
+| Host absent under limited comparability, including any passive capture | `device_unobserved` | Info |
+| Host missing from comparable active runs | `device_missing` | Medium |
+| Previously open OT port outside coverage, filtered, or lacking sufficient evidence | `port_unassessed` | Info |
+| Previously open OT port absent from comparable, fully assessed active results within the port plan | `port_not_observed_open` | Info |
+| Vendor, model or firmware becomes unavailable or first becomes known | `identity_unavailable` or `identity_observed` | Info |
+| Two known firmware values differ | `firmware_change` | High |
+| A finding disappears with insufficient evidence | `resolution_unverified` | Info |
+| A finding disappears under comparable active assessment with full host coverage | `resolved_finding` | Info |
+
+The comparison checks scope, exclusions, target, TCP/UDP plan, profile, deep
+inspection and live CVE settings. It treats differences conservatively across
+the whole run. Passive captures describe a traffic window. Silence cannot
+establish device downtime or service closure. Even active results omit explicit
+closed records, and UDP `open|filtered` is stored as filtered. A resolved finding
+means the assessment stopped reporting it. Host coverage cannot establish that
+a particular patch was applied or that the underlying rule database was unchanged.
+Newly observed devices, open services, findings and known identity changes retain
+their existing severity rules even when visibility differs.
+
+The raw diff keeps `new_hosts`, `removed_hosts` and `host_changes`. Qualified
+differences can add `unobserved_hosts` and per-host `unassessed_ports`,
+`no_longer_open`, `unverified_findings`, `identity_unavailable` or
+`identity_observed`. Drift JSON and webhook payloads can include a
+`limitations` array. CSV retains `severity,kind,ip,summary` and sends comparison
+notes to stderr. Informational events can trigger webhooks but stay below
+the low threshold. Comparison notes alone produce no events.
+
+Snapshot schema version 1 remains readable without migration. Older active
+snapshots can be recognized by their saved TCP port plan. If only one side has
+metadata, the comparison is limited. If neither side has metadata, the original
+host-list rules apply, including historic `closed_port` and `resolved_finding`
+events. Callers using `history.diff_snapshots(old_hosts, new_hosts)` directly
+retain those same rules.
 
 ---
 
