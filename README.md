@@ -125,6 +125,21 @@ failed: ...` on stderr and leaves the exit code alone, because gating belongs to
 `--fail-on`. `--format json`/`--format csv` write only the payload to stdout (the
 human context lines move to stderr) so the output can be piped as is.
 
+### Snapshot upgrades
+
+New history snapshots use schema 2. OT-Recon reads unversioned and version 1
+inventories in memory without changing the original files or frozen approvals.
+To give another system a current-format copy, substitute a local timestamp and
+choose a new destination outside the history directory.
+
+```bash
+python -m ot_recon.main history --migrate 20261120_090000 --out output/upgraded.json
+```
+
+Existing destinations are refused. The web History form offers the same
+**Save upgraded copy** action. See the [history reference](docs/DOCUMENTATION.md#104-ot-recon-history)
+for identity and compatibility details.
+
 ### Approved baselines and change review
 
 Approve a saved inventory under a permanent name, then use `approved:NAME`

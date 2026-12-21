@@ -419,7 +419,7 @@ differences can add `unobserved_hosts` and per-host `unassessed_ports`,
 notes to stderr. Informational events can trigger webhooks but stay below
 the low threshold. Comparison notes alone produce no events.
 
-Snapshot schema version 1 remains readable without migration. Older active
+Version 0 and 1 snapshots upgrade automatically in memory. Older active
 snapshots can be recognized by their saved TCP port plan. If only one side has
 metadata, the comparison is limited. If neither side has metadata, the original
 host-list rules apply, including historic `closed_port` and `resolved_finding`
@@ -538,7 +538,29 @@ Displays historical scan inventory stored in the local archive.
 
 ```bash
 ot-recon history [--limit <n>]
+ot-recon history --migrate 20261120_090000 --out output/upgraded.json
 ```
+
+Use a path, archive filename or timestamp for the source. Both migration flags
+are required together. In the web History form, select **Save upgraded copy**
+and fill in both paths. The destination must be new. Keep copies outside
+`output/history/` so they cannot affect latest-snapshot selection or retention.
+
+| Source | Behavior on read |
+| --- | --- |
+| Unversioned or 0 | Add a host count from the inventory, then apply the version 1 upgrade. |
+| 1 | Recalculate the host count and retain the original snapshot ID. A missing ID becomes JSON `null`. |
+| 2 | Check that the count matches the inventory and the ID is a nonblank string or explicit `null`. |
+
+New history snapshots use version 2 and receive a fresh run ID. Migration
+preserves host data, scan metadata and extension fields. It never fabricates
+coverage, evidence or timestamps. It leaves source files and review records
+unchanged. Approved baselines are checked against their stored digest before
+the in-memory upgrade, preserving existing acknowledgement identities.
+
+Listing reports unreadable entries and continues. Direct use of a malformed
+envelope or unsupported future version fails. Migration validates the envelope
+and host object types, without validating every protocol-specific field.
 
 ---
 
@@ -756,7 +778,7 @@ Every run writes `output/audit/tags_*.jsonl`. JSON and CSV exports go under
 
 ## 11. Desktop GUI Guide
 
-The GUI is a Gooey form on top of the same commands as the CLI. It has no separate scanning logic.
+The CLI and Gooey share argument definitions. The desktop form adds native widgets and runs the CLI handlers. The local web service parses supported commands with the CLI parser and calls the same engine jobs.
 
 1. **Actions sidebar**: pick one command: `scan`, `passive`, `drift`, `diff`, `history`, `review`, `report`, `demo`, `tags`, or `poc`.
 2. **Command form**: each action shows the same options and defaults as the CLI. File paths use native file pickers. `poc` has its own sub-actions: `list`, `scaffold`, `assess`, and `validate`.

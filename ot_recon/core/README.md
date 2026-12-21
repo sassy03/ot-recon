@@ -1,26 +1,38 @@
-# OT Recon Tool
+# OT-Recon core
 
-A lightweight OT (Operational Technology) network reconnaissance and risk detection tool.
+## Execution boundaries
 
-## Features
+- Define options in `ot_recon.main.register_commands`. Gooey adds widget hints in
+  `gui.py`. Update the web form and its argument builder for web-visible options.
+- Keep console formatting in `main.py`. Engine handlers accept a namespace and
+  a job, emit progress and artifacts, and return a `JobResult`. Preserve the
+  separate lab and authorization checks for PoC validation.
+- Active and passive inventories share assessment and export in `engine.py`.
+  Keep capture quality and flows with passive results. Check cancellation after
+  the optional report callback and before persistence.
 
-* Network discovery (Nmap-based)
-* OT protocol detection (Modbus, S7, OPC UA, etc.)
-* Device classification (PLC, HMI, etc.)
-* Risk detection engine
-* Clean CLI output with Rich
+## Snapshot compatibility
 
-## Usage
+Use `history.load_current_snapshot` for analysis and `history.load_snapshot` to
+inspect a source version. Treat nested host and scan data as read-only. Frozen
+approvals must pass their original digest check before migration.
 
-```bash
-ot-recon scan 192.168.1.0/24
+For a schema change, add a single-version step to `snapshot_schema.py`, update
+validation and the history writer, and freeze an example of the previous format
+under `tests/fixtures/snapshots/`. Test repeat reads, preservation of unknown
+fields, legacy review IDs and rejection of future versions.
+
+## Local checks
+
+Run from the repository root with Python 3.10 or newer.
+
+```sh
+python -m pytest -q tests/test_snapshot_schema.py tests/test_execution.py
+node tests/web_form.cjs
+python -m pytest -q
 ```
 
-## Requirements
-
-* Python 3.x
-* Nmap
-
-## Author
-
-Abhinav
+The Node check exercises form state and argument construction with a minimal
+DOM. CI runs Python 3.10 and 3.13 on Windows and Linux, with Flask installed
+on the 3.13 jobs. The CLI startup regression blocks optional imports in a
+fresh interpreter.
