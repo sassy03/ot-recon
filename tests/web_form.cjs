@@ -1,0 +1,25 @@
+// Run the real form script with a minimal DOM built from the shipped markup.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const read = name => fs.readFileSync(__dirname + "/../ot_recon/webapp/static/" + name, "utf8");
+const fields = Object.fromEntries([...read("index.html").matchAll(/id="([^"]+)"/g)]
+  .map(([, id]) => [id, {value: "", addEventListener() {}}]));
+fields.command.value = "history";
+fields["history-action"].value = "list";
+const context = {document: {getElementById: id => fields[id]}, URLSearchParams, location: {search: ""}};
+vm.runInNewContext(read("app.js"), context);
+assert.deepEqual([...context.buildArgs()], ["--limit", "20"]);
+fields["history-action"].value = "migrate";
+context.syncForm();
+assert.equal(fields["limit-row"].hidden, true);
+assert.equal(fields.migrate.required, true);
+assert.equal(fields["migration-out"].required, true);
+fields.migrate.value = "old file.json";
+fields["migration-out"].value = "copy.json";
+assert.deepEqual([...context.buildArgs()], ["--migrate", "old file.json", "--out", "copy.json"]);
+fields["history-action"].value = "list";
+context.syncForm();
+assert.equal(fields.migrate.required, false);
+assert.equal(fields["migration-out"].required, false);
+assert.deepEqual([...context.buildArgs()], ["--limit", "20"]);
