@@ -221,10 +221,10 @@ def diff_snapshots(old_hosts, new_hosts):
         resolved_finding_keys = set(old_findings) - set(new_findings)
 
         if new_finding_keys:
-            change["new_findings"] = [new_findings[k] for k in new_finding_keys]
+            change["new_findings"] = [new_findings[k] for k in sorted(new_finding_keys)]
 
         if resolved_finding_keys:
-            change["resolved_findings"] = [old_findings[k] for k in resolved_finding_keys]
+            change["resolved_findings"] = [old_findings[k] for k in sorted(resolved_finding_keys)]
 
         old_sev = old_host.get("risk_severity")
         new_sev = new_host.get("risk_severity")
@@ -240,3 +240,95 @@ def diff_snapshots(old_hosts, new_hosts):
         "removed_hosts": removed_host_ips,
         "host_changes": host_changes,
     }
+
+
+def _mode(scan):
+    # Active snapshots before the explicit mode field stored the port plan.
+    return scan.get("mode") or ("active" if "tcp_ports" in scan else "unknown")
+
+
+def _limitations(old, new):
+    modes = _mode(old), _mode(new)
+    reasons = []
+    if "unknown" in modes:
+        reasons.append("Acquisition metadata is incomplete.")
+    if modes[0] != modes[1]:
+        reasons.append("Acquisition modes differ.")
+    if "passive" in modes:
+        reasons.append("Passive capture silence cannot establish absence.")
+    if modes == ("active", "active"):
+        if not new.get("target") or any(old.get(k) != new.get(k) for k in
+                                        ("target", "scope", "excluded", "exclude_self")):
+            reasons.append("Target scope or exclusions differ or are unknown.")
+        if any(old.get(k) != new.get(k) for k in
+               ("tcp_ports", "udp_scanned", "udp_ports", "deep_inspection", "cve_live", "profile")):
+            reasons.append("Assessment settings differ.")
+    return reasons
+
+
+def _known(value):
+    return str(value or "").strip().lower() not in {"", "unknown", "n/a", "unavailable"}
+
+
+def _port_assessed(scan, host, port, transport):
+    if transport == "udp" and not scan.get("udp_scanned"):
+        return False
+    plan = scan.get(f"{transport}_ports") or []
+    entries = plan.split(",") if isinstance(plan, str) else plan
+    for entry in entries:
+        start, _, end = str(entry).partition("-")
+        try:
+            if int(start) <= port <= int(end or start):
+                break
+        except ValueError:
+            continue
+    else:
+        return False
+    # Filtered (including Nmap open|filtered) never establishes closure.
+    return all(p.get("state") == "closed"
+               for key in ("ports", "ot_ports") for p in host.get(key, [])
+               if (p.get("port"), p.get("transport", "tcp")) == (port, transport))
+
+
+def compare_snapshots(old, new):
+    """Qualify list-level deltas with acquisition context without mutating inputs."""
+    before, after = old.get("scan") or {}, new.get("scan") or {}
+    diff = diff_snapshots(old.get("hosts", []), new.get("hosts", []))
+    if not before and not after:
+        return diff  # Preserve pre-metadata automation, including severity gates.
+
+    reasons = _limitations(before, after)
+    comparable = not reasons and _mode(after) == "active"
+    if reasons:
+        diff["limitations"] = reasons
+    if not comparable and diff["removed_hosts"]:
+        diff["unobserved_hosts"] = diff["removed_hosts"]
+        diff["removed_hosts"] = []
+
+    hosts = _index_by_ip(new.get("hosts", []))
+    for ip, change in list(diff["host_changes"].items()):
+        host = hosts[ip]
+        coverage = host.get("coverage") or {}
+        full = coverage.get("status") == "full" and not coverage.get("gaps")
+        for field in ("firmware", "vendor", "model"):
+            key = f"{field}_change"
+            if key in change and not all(map(_known, change[key])):
+                prior, current = change.pop(key)
+                if _known(prior):
+                    change.setdefault("identity_unavailable", []).append(field)
+                elif _known(current):
+                    change.setdefault("identity_observed", {})[field] = current
+
+        for port in change.pop("closed_ports", []):
+            assessed = comparable and full and _port_assessed(after, host, *port)
+            key = "no_longer_open" if assessed else "unassessed_ports"
+            change.setdefault(key, []).append(port)
+
+        if "resolved_findings" in change and (
+            not comparable or not full or "identity_unavailable" in change
+            or "unassessed_ports" in change
+        ):
+            change["unverified_findings"] = change.pop("resolved_findings")
+        if not change:
+            del diff["host_changes"][ip]
+    return diff

@@ -55,3 +55,21 @@ def test_missing_in_passive_capture():
     diff = history.compare_snapshots(snapshot(PASSIVE), {"scan": PASSIVE, "hosts": []})
     assert diff["unobserved_hosts"] == [IP]
     assert not diff["removed_hosts"]
+
+
+def test_active_absence_is_not_explicit_closure():
+    change = history.compare_snapshots(snapshot(), snapshot(ot_ports=[]))["host_changes"][IP]
+    assert change["no_longer_open"] == [(502, "tcp")]
+    assert "closed_ports" not in change
+
+
+def test_udp_requires_assessment_even_when_in_plan():
+    scan = dict(ACTIVE, udp_ports="500-510")
+    old = snapshot(scan, ot_ports=[dict(PORT, transport="udp")])
+    change = history.compare_snapshots(old, snapshot(scan, ot_ports=[]))["host_changes"][IP]
+    assert change["unassessed_ports"] == [(502, "udp")]
+
+
+def test_newly_available_identity_is_not_a_replacement():
+    diff = history.compare_snapshots(snapshot(firmware="Unknown"), snapshot())
+    assert diff["host_changes"][IP] == {"identity_observed": {"firmware": "1.0"}}
