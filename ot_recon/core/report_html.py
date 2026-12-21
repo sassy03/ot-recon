@@ -517,6 +517,10 @@ def _section_methodology(ctx):
         out.append('<div class="note">Scan metadata was not recorded for this report (the snapshot was created '
                    'by an older version of OT-Recon), so scope, profile and coverage details are unavailable.</div>')
     else:
+        if ctx.get("assessment"):
+            inputs = {"assessment": ctx["assessment"], "capture": ctx.get("capture_digest")}
+            out.append("<details><summary>Assessment fingerprints (SHA-256)</summary><pre>"
+                       + _e(json.dumps(inputs, indent=2)) + "</pre></details>")
         prof = ctx.get("profile") or {}
         ps = prof.get("settings") or {}
         scope = ctx.get("scope") or {}

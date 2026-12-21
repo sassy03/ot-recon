@@ -54,6 +54,8 @@ def test_passive_exports_match_across_entry_points(passive_args, tmp_path):
     console = json.loads((tmp_path / "console.json").read_text(encoding="utf-8"))
     assert console["hosts"][0]["model"] == "1756-L61"
     assert console["scan"]["commands_run"] == 0
+    assert console["scan"]["capture_digest"]["bytes"] == Path(passive_args.pcap).stat().st_size
+    assert console["scan"]["assessment"]["rules"]["risk.py"]
     assert console == json.loads((tmp_path / "background.json").read_text(encoding="utf-8"))
 
 

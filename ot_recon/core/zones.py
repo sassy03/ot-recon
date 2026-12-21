@@ -100,7 +100,7 @@ def assign(hosts, policy):
                 "low",
                 evidence=f"{host.get('ip')} belongs to no configured zone network",
                 recommendation="Add the missing network to `zones` so its traffic is governed.",
-                ip=host.get("ip"),
+                ip=host.get("ip"), rule_id="zone.unassigned",
             ))
 
     return findings
@@ -182,7 +182,8 @@ def evaluate(hosts, policy, flows=None):
             evidence=evidence,
             recommendation=_SEVERITY_DEFAULT_REMEDIATION[severity],
             related_ports=[flow["port"]],
-            ip=flow.get("dst"),
+            ip=flow.get("dst"), rule_id="zone.conduit",
+            subject=[flow.get("src"), flow.get("dst"), flow["port"], flow.get("transport")],
         ))
 
     if not flows:
@@ -245,10 +246,13 @@ def _finding_target(finding, host_by_ip):
     return host_by_ip.get(finding.get("ip"))
 
 
-def _finding(text, severity, evidence="", recommendation=None, related_ports=None, ip=None):
+def _finding(text, severity, evidence="", recommendation=None, related_ports=None, ip=None,
+             *, rule_id, subject=None):
 
     return {
         "finding": text,
+        "rule_id": rule_id,
+        "subject": subject,
         "severity": severity.capitalize(),
         "cve": None,
         "advisory": None,

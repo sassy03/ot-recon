@@ -21,7 +21,7 @@ from uuid import uuid4
 
 from ot_recon import __version__
 from ot_recon.core import (
-    alerting, applicability, assets, coverage, demo, drift, guardrails, history, pcap,
+    alerting, applicability, assets, coverage, demo, drift, evidence, guardrails, history, pcap,
     passive, plan, profiles, reviews, runner, tags, zones,
 )
 from ot_recon.core.classifier import classify
@@ -490,6 +490,9 @@ def _finish_inventory(data, scan_ctx, config, args, job, on_report, *, flows=Non
             flows = reachability_flows(data, policy)
         zones.annotate(data, scan_ctx, policy, flows=flows)
     job.check_cancelled()
+    scan_ctx["assessment"] = evidence.assessment(scan_ctx, config)
+    for host in data:
+        evidence.identify(host)
     if on_report is not None:
         on_report(data, scan_ctx)
     job.check_cancelled()
@@ -674,9 +677,14 @@ def passive_job(args, job, on_report=None):
     job.log("[+] No packets are sent - this reads traffic that was already captured")
 
     try:
+        before = capture_path.stat()
         capture = passive.read_capture(capture_path, scope=scope, check_cancelled=job.check_cancelled)
         data = capture["hosts"]
-    except pcap.PcapError as e:
+        capture_hash = evidence.fingerprint(capture_path, job.check_cancelled)
+        after = capture_path.stat()
+        if (before.st_ino, before.st_size, before.st_mtime_ns) != (after.st_ino, after.st_size, after.st_mtime_ns):
+            raise EngineError("Capture changed during analysis. Use a closed capture file.")
+    except (pcap.PcapError, OSError) as e:
         raise EngineError(str(e))
 
     quality = capture["quality"]
@@ -727,6 +735,7 @@ def passive_job(args, job, on_report=None):
         "commands_run": 0,
         "audit_log": None,
         "passive": summary,
+        "capture_digest": capture_hash,
     }
 
     return _finish_inventory(data, scan_ctx, config, args, job, on_report, flows=capture["flows"])

@@ -74,9 +74,11 @@ def _finding(
     remediation_priority=None,
     related_ports=None,
     detection="observed",
+    rule_id=None,
 ):
     return {
         "finding": text,
+        "rule_id": rule_id,
         "severity": severity,
         "cve": cve_id,
         "advisory": advisory,
@@ -168,6 +170,7 @@ def _br_findings(host, ot_ports, open_ports, open_by_protocol):
             remediation_priority="P2",
             related_ports=br_eng_ports,
             detection=detection,
+            rule_id="risk.br.pvi",
         ))
 
     br_safe_ports = sorted(open_ports & vendors.BR_SAFETY_PORTS)
@@ -182,6 +185,7 @@ def _br_findings(host, ot_ports, open_ports, open_by_protocol):
                 remediation_priority="P1",
                 related_ports=br_safe_ports,
                 detection=detection,
+                rule_id="risk.br.safety",
             ))
         else:
             findings.append(_finding(
@@ -193,6 +197,7 @@ def _br_findings(host, ot_ports, open_ports, open_by_protocol):
                 remediation_priority="P2",
                 related_ports=br_safe_ports,
                 detection=detection,
+                rule_id="risk.br.possible_safety",
             ))
 
     if any("System Diagnostics Manager" in e for e in evidence):
@@ -204,6 +209,7 @@ def _br_findings(host, ot_ports, open_ports, open_by_protocol):
             recommendation="Disable or password-protect System Diagnostics Manager (SDM) in Automation Studio configuration if not required for operations.",
             remediation_priority="P3",
             related_ports=sorted(open_ports & {80, 81, 8084}) or [80],
+            rule_id="risk.br.sdm",
         ))
 
     mapp_view_seen = any("mapp View" in e for e in evidence)
@@ -216,6 +222,7 @@ def _br_findings(host, ot_ports, open_ports, open_by_protocol):
             recommendation="Enable HTTPS (TLS) for mapp View web applications and redirect all HTTP requests to HTTPS.",
             remediation_priority="P3",
             related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "B&R mapp View" and p.get("state") == "open"],
+            rule_id="risk.br.hmi",
         ))
 
     return findings
@@ -244,6 +251,7 @@ def _s7_state_findings(host):
             recommendation="Set the CPU mode selector to RUN and restrict port 102 to authorised engineering stations so program downloads need a deliberate physical change.",
             remediation_priority="P2",
             related_ports=s7_ports,
+            rule_id="risk.s7.keyswitch",
         ))
 
     if is_protection_level_1(host.get("protection_level")):
@@ -255,6 +263,7 @@ def _s7_state_findings(host):
             recommendation="Configure PLC protection Level 2 or 3 with a strong password and verify that write access is limited to authorised engineering workstations.",
             remediation_priority="P2",
             related_ports=s7_ports,
+            rule_id="risk.s7.protection",
         ))
 
     return findings
@@ -281,6 +290,7 @@ def assess_risk(data, cve_config=None, verbose=False):
                 recommendation="Restrict Modbus port 502 to authorized engineering/SCADA stations via firewall/VLAN; implement deep packet inspection (DPI) if supported.",
                 remediation_priority="P2",
                 related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "Modbus" and p.get("state") == "open"],
+                rule_id="risk.modbus",
             ))
 
         if "S7" in open_by_protocol:
@@ -292,6 +302,7 @@ def assess_risk(data, cve_config=None, verbose=False):
                 recommendation="Isolate port 102 from untrusted networks; enable S7-1500/1200 secure communication and disable legacy PUT/GET access.",
                 remediation_priority="P2",
                 related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "S7" and p.get("state") == "open"],
+                rule_id="risk.s7",
             ))
 
         if "EtherNet/IP" in open_by_protocol:
@@ -303,6 +314,7 @@ def assess_risk(data, cve_config=None, verbose=False):
                 recommendation="Segment port 44818 behind industrial firewalls; enforce CIP Security (TLS/DTLS) if supported by the controller.",
                 remediation_priority="P2",
                 related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "EtherNet/IP" and p.get("state") == "open"],
+                rule_id="risk.enip",
             ))
 
         if "EtherNet/IP-IO" in open_by_protocol:
@@ -314,6 +326,7 @@ def assess_risk(data, cve_config=None, verbose=False):
                 recommendation="Restrict UDP port 2222 to the local I/O subnet/VLAN; do not route cyclic I/O across general plant networks.",
                 remediation_priority="P3",
                 related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "EtherNet/IP-IO" and p.get("state") == "open"],
+                rule_id="risk.enip.io",
             ))
 
         if "DNP3" in open_by_protocol:
@@ -325,6 +338,7 @@ def assess_risk(data, cve_config=None, verbose=False):
                 recommendation="Implement DNP3 Secure Authentication (SAv5) or encapsulate in IPsec/TLS tunnels.",
                 remediation_priority="P2",
                 related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "DNP3" and p.get("state") == "open"],
+                rule_id="risk.dnp3",
             ))
 
         if "OPC UA" in open_by_protocol:
@@ -336,6 +350,7 @@ def assess_risk(data, cve_config=None, verbose=False):
                 recommendation="Disable 'None' security policy (No Encryption / No Sign); enforce Basic256Sha256 or Aes128_Sha256_RsaOaep with user authentication.",
                 remediation_priority="P3",
                 related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "OPC UA" and p.get("state") == "open"],
+                rule_id="risk.opcua",
             ))
 
         # \U0001f538 B&R Automation risks (vendor-gated, see _br_findings)
@@ -351,6 +366,7 @@ def assess_risk(data, cve_config=None, verbose=False):
                 recommendation="Disable FTP service and replace with SFTP or HTTPS; ensure anonymous access is disabled.",
                 remediation_priority="P3",
                 related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "FTP" and p.get("state") == "open"],
+                rule_id="risk.ftp",
             ))
 
         if "VNC" in open_by_protocol:
@@ -362,6 +378,7 @@ def assess_risk(data, cve_config=None, verbose=False):
                 recommendation="Disable VNC or restrict via host firewall and VPN/SSH tunnel; enforce strong password authentication.",
                 remediation_priority="P2",
                 related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "VNC" and p.get("state") == "open"],
+                rule_id="risk.vnc",
             ))
 
         if "HTTP" in open_by_protocol:
@@ -373,6 +390,7 @@ def assess_risk(data, cve_config=None, verbose=False):
                 recommendation="Migrate management interfaces to HTTPS (TLS) and disable plaintext HTTP.",
                 remediation_priority="P4",
                 related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "HTTP" and p.get("state") == "open"],
+                rule_id="risk.http",
             ))
 
         if "SSH" in open_by_protocol:
@@ -384,6 +402,7 @@ def assess_risk(data, cve_config=None, verbose=False):
                 recommendation="Enforce key-based authentication, disable root login, and restrict access via management ACL.",
                 remediation_priority="P4",
                 related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "SSH" and p.get("state") == "open"],
+                rule_id="risk.ssh",
             ))
 
         if "SNMP" in open_by_protocol:
@@ -395,6 +414,7 @@ def assess_risk(data, cve_config=None, verbose=False):
                 recommendation="Upgrade to SNMPv3 with authPriv encryption; change default community strings and disable write access.",
                 remediation_priority="P3",
                 related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "SNMP" and p.get("state") == "open"],
+                rule_id="risk.snmp",
             ))
 
         # \U0001f538 Contextual risk
@@ -407,6 +427,7 @@ def assess_risk(data, cve_config=None, verbose=False):
                 recommendation="Disable unnecessary network services according to the principle of least functionality.",
                 remediation_priority="P4",
                 related_ports=sorted(open_ports),
+                rule_id="risk.multiple_services",
             ))
 
         # \U0001f538 Reported S7 operational state (keyswitch / protection)

@@ -172,6 +172,10 @@ def _finding_key(finding):
 def _finding_pair(old, new, detailed):
     # Disambiguate collisions only. Routine evidence wording/count changes
     # should not churn singleton findings.
+    stable = detailed and all(isinstance(row.get("finding_id"), str) and row["finding_id"]
+                              for rows in (old, new) for row in rows)
+    if stable and all(len({r["finding_id"] for r in rows}) == len(rows) for rows in (old, new)):
+        return ({row["finding_id"]: row for row in old}, {row["finding_id"]: row for row in new})
     collisions = set()
     if detailed:
         for rows in (old, new):
@@ -380,6 +384,10 @@ def compare_snapshots(old, new, *, detailed=True):
         return diff  # Preserve pre-metadata automation, including severity gates.
 
     reasons = _limitations(before, after)
+    if detailed and before.get("assessment") and after.get("assessment"):
+        for key in ("settings", "rules", "knowledge", "policy"):
+            if before["assessment"].get(key) != after["assessment"].get(key):
+                reasons.append(f"Assessment {key} changed.")
     comparable = not reasons and _mode(after) == "active"
     if reasons:
         diff["limitations"] = reasons
