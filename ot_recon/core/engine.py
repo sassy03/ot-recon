@@ -33,7 +33,7 @@ from ot_recon.core.jobs import JobResult
 from ot_recon.core.netutils import get_local_ips
 from ot_recon.core.parser import parse_results
 from ot_recon.core.paths import AUDIT_DIR, OUTPUT_DIR
-from ot_recon.core.report_html import export_html
+from ot_recon.core.report_html import export_html, render_asset_timeline
 from ot_recon.core.risk import assess_risk
 from ot_recon.core.scanner import (
     clear_artifacts, discover_hosts, get_nmap_version, scan_live_hosts,
@@ -289,6 +289,9 @@ def reachability_flows(data, policy, local_ips=None):
 
 def assets_job(args, job):
     job.check_cancelled()
+    artifacts = []
+    if args.out and args.action != "timeline":
+        raise EngineError("Use --out with assets timeline only.")
     try:
         if args.action == "reconcile":
             if not args.snapshot:
@@ -298,10 +301,19 @@ def assets_job(args, job):
             result = assets.decide(args.site, args.action, args.id, args.observation, args.note)
         else:
             result = assets.inspect(args.site, args.action, args.id)
+            if args.out:
+                job.check_cancelled()
+                page = render_asset_timeline(result)
+                out = Path(args.out)
+                out.parent.mkdir(parents=True, exist_ok=True)
+                with out.open("x", encoding="utf-8") as stream:
+                    stream.write(page)
+                job.artifact("html", str(out))
+                artifacts.append({"kind": "html", "path": str(out)})
     except (OSError, ValueError, sqlite3.Error) as exc:
         raise EngineError(str(exc)) from exc
     job.log(json.dumps(result, indent=2))
-    return JobResult(command="assets", data=result, output_format="json")
+    return JobResult(command="assets", data=result, artifacts=artifacts, output_format="json")
 
 
 def review_job(args, job):

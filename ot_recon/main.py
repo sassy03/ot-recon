@@ -240,6 +240,7 @@ def register_commands(parser):
     asset.add_argument("--id", help="Asset identifier, e.g. ASSET-000001")
     asset.add_argument("--snapshot", help="Saved snapshot to reconcile")
     asset.add_argument("--observation", type=int, help="Observation number to decide")
+    asset.add_argument("--out", help="New local HTML file for timeline")
     asset.add_argument("--note", help="Reason or ticket for operator decisions")
     add_review_parser(subparsers)
 

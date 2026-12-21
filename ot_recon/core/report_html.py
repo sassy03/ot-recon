@@ -14,6 +14,7 @@
 # opening the report.
 
 import html
+import json
 import re
 from collections import Counter
 from datetime import datetime, timezone
@@ -1214,3 +1215,34 @@ def export_html(data, path, scan_ctx=None, diff=None, previous_timestamp=None, s
     with open(path, "w", encoding="utf-8") as f:
         f.write(content)
     print(f"[+] HTML report written to {path}")
+
+
+def render_asset_timeline(result):
+    """Self-contained local report. Preserve historical decisions after corrections."""
+    def details(value):
+        return "<pre>" + _e(json.dumps(value, ensure_ascii=False, indent=2)) + "</pre>"
+
+    title = f'{_e(result["site"])} / {_e(result["id"])}'
+    out = [f'<!doctype html><html lang="en"><meta charset="utf-8"><title>{title}</title>',
+           """<style>body{font:16px/1.55 system-ui;max-width:64rem;margin:3rem auto;padding:1rem;
+           color:#182e38;background:#f5f8fa}article{background:white;padding:1rem;margin:1rem 0;
+           border-left:4px solid #007975}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+           summary{cursor:pointer}h2{color:#075f61}@media print{details>pre{display:block}}</style>""",
+           f'<h1>{title}</h1><p>{_e(result["status"])} ? {result["observations"]} linked observations</p>',
+           '<h2>Current associations in import order</h2>',
+           '<p>Source times can precede earlier imports. Reasons describe the original match.</p>']
+    for row in result["timeline"]:
+        out.append(f'<article><strong>#{row["observation"]} ? {_e(row["ip"])}</strong> ? '
+                   f'{_e(row["source"])} ? {_e(row["stamp"] or "time unknown")}'
+                   f'<p>Original reason: {_e(row["reason"])}</p>')
+        for event in row["events"]:
+            change = f'{event.get("before")} ? {event.get("after")}' if "before" in event else ""
+            out.append(f'<p>{_e(event["kind"])} {_e(event.get("field", ""))} {_e(change)}</p>')
+        out.append('<details><summary>Observation and source digest</summary>' + details(row) +
+                   '</details></article>')
+    out.append('<h2>Decision and observation journal</h2>')
+    for entry in result["journal"]:
+        out.append(f'<article>{_e(entry["recorded"])} ? {_e(entry["operator"])} ? '
+                   f'<strong>{_e(entry["kind"])}</strong> ? #{entry["observation"] or "?"}'
+                   + details(entry["detail"]) + '</article>')
+    return "".join(out) + "</html>"

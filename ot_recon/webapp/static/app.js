@@ -36,7 +36,7 @@ const REVIEW_FIELDS = {
 };
 
 const ASSET_FIELDS = {
-  list: [], conflicts: [], show: ["asset-id"], timeline: ["asset-id"],
+  list: [], conflicts: [], show: ["asset-id"], timeline: ["asset-id", "out"],
   reconcile: ["snapshot"], retire: ["asset-id", "note"],
   confirm: ["asset-id", "observation", "note"], separate: ["observation", "note"],
   unlink: ["asset-id", "observation", "note"],
@@ -89,6 +89,7 @@ function buildArgs() {
     const action = val("asset-action");
     args.push(action, "--site=" + val("site"));
     for (const id of ASSET_FIELDS[action]) {
+      if (id === "out" && !val(id)) continue;
       args.push("--" + (id === "asset-id" ? "id" : id) + "=" + val(id));
     }
     return args;

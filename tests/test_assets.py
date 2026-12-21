@@ -80,3 +80,22 @@ def test_retire_reappearance(tmp_path):
     timeline = assets.inspect("a", "timeline", first)
     assert timeline["journal"][-1]["kind"] == "reappeared"
     assert timeline["status"] == "active"
+
+
+def test_timeline_export_escapes_notes_and_evidence(tmp_path):
+    from ot_recon import main
+    from ot_recon.core import engine, jobs
+
+    path = saved(tmp_path, "one", dict(DEVICE, vendor="<script>"))
+    first = assets.ingest("a", path)["observations"][0]["asset"]
+    assets.decide("a", "retire", first, note="<img>")
+    out = tmp_path / "archive" / "record.html"
+    args = main.build_parser().parse_args(
+        ["assets", "timeline", "--site", "a", "--id", first, "--out", str(out)])
+    result = engine.assets_job(args, jobs.Job("assets"))
+    assert result.artifacts[0]["path"] == str(out)
+    text = out.read_text(encoding="utf-8")
+    assert "&lt;script&gt;" in text and "&lt;img&gt;" in text
+    assert result.data["latest"]["digest"] in text
+    with pytest.raises(engine.EngineError):
+        engine.assets_job(args, jobs.Job("assets"))
