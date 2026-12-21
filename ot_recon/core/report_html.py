@@ -1130,7 +1130,7 @@ def _section_changes(diff, previous_timestamp):
             items.append(_e(label + ", ".join(f"{p}/{t}" for p, t in ch["new_ports"])))
         if ch.get("closed_ports"):
             items.append(_e("Ports closed: " + ", ".join(f"{p}/{t}" for p, t in ch["closed_ports"])))
-        for field in ("vendor", "model", "firmware"):
+        for field in ("vendor", "model", "firmware", "serial_number"):
             if ch.get(f"{field}_change"):
                 old, new = ch[f"{field}_change"]
                 items.append(_e(f"{field.title()} changed: {old} -> {new}"))

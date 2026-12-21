@@ -257,7 +257,7 @@ def generate_diff_report(diff, old_ts=None, new_ts=None):
                     f"-> [{new_style}]{new_sev}[/{new_style}]"
                 )
 
-            for field in ("vendor", "model", "firmware"):
+            for field in ("vendor", "model", "firmware", "serial_number"):
                 key = f"{field}_change"
                 if key in change:
                     old_val, new_val = change[key]

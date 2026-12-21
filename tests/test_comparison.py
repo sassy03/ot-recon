@@ -182,3 +182,19 @@ def test_missing_inventory_is_not_an_empty_inventory(tmp_path):
     path.write_text("{}")
     with pytest.raises(ValueError, match="host list"):
         history.load_snapshot(path)
+
+
+def test_serial_drift_respects_conflicts_and_legacy_api():
+    old, new = snapshot(serial_number="001"), snapshot(serial_number="002")
+    assert not history.diff_snapshots(old["hosts"], new["hosts"])["host_changes"]
+    diff = history.compare_snapshots(old, new)
+    assert diff["host_changes"][IP]["serial_number_change"] == ("001", "002")
+    assert drift.analyse(diff, new["hosts"])["worst"] == "high"
+    new["hosts"][0]["identity_conflicts"] = {"serial_number": ["001", "002"]}
+    assert "serial_number_change" not in history.compare_snapshots(old, new)["host_changes"][IP]
+
+
+def test_colliding_findings_keep_distinct_evidence():
+    a, b = (dict(RISK, evidence=e) for e in ("source one", "source two"))
+    change = history.compare_snapshots(snapshot(risks=[a]), snapshot(risks=[b, a]))
+    assert change["host_changes"][IP]["new_findings"] == [b]

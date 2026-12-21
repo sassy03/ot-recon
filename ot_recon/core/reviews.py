@@ -158,9 +158,17 @@ def _compare(db, state, latest):
     run = scan.get("review_run_id") or latest.get("snapshot_id") or latest.get("timestamp")
     context = {k: v for k, v in scan.items() if k != "change_review"}
     comparison = _digest([name, digest, run, context, sorted(latest["hosts"], key=lambda h: h["ip"])])
+    # New identity events can shift sort positions. Preserve the original
+    # ordinal for unchanged events, even after an operator reopens one.
+    prior = history.compare_snapshots(baseline, latest, detailed=False)
+    legacy = {}
+    for ordinal, item in enumerate(drift.analyse(prior, latest["hosts"])["events"]):
+        legacy.setdefault(_digest(item), []).append(ordinal)
     pending = 0
     for index, event in enumerate(result["events"]):
-        event_id = _digest([comparison, index, event])[:24]
+        positions = legacy.get(_digest(event))
+        ordinal = positions.pop(0) if positions else f"extended-{index}"
+        event_id = _digest([comparison, ordinal, event])[:24]
         interval = _interval(latest, hosts.get(event["ip"], {}))
         status, ids = _maintenance(state["windows"], event, interval)
         ack = state["acknowledgements"].get(event_id)

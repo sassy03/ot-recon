@@ -97,7 +97,7 @@ def analyse(diff, new_hosts):
                 "summary": f"firmware changed {firmware[0] or 'unknown'} -> {firmware[1] or 'unknown'}",
             })
 
-        for field in ("vendor_change", "model_change"):
+        for field in ("vendor_change", "model_change", "serial_number_change"):
             for old, new in [change.get(field)] if change.get(field) else []:
                 events.append({
                     "kind": "identity_change",

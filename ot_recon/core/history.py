@@ -6,6 +6,7 @@
 # changes, new or resolved risk findings) are visible across runs. This is
 # the groundwork for the "asset inventory over time" item on the roadmap.
 
+from collections import Counter
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -168,7 +169,29 @@ def _finding_key(finding):
     return (finding.get("finding", ""), finding.get("cve") or "")
 
 
-def diff_snapshots(old_hosts, new_hosts):
+def _finding_pair(old, new, detailed):
+    # Disambiguate collisions only. Routine evidence wording/count changes
+    # should not churn singleton findings.
+    collisions = set()
+    if detailed:
+        for rows in (old, new):
+            counts = Counter(map(_finding_key, rows))
+            collisions.update(k for k, n in counts.items() if n > 1)
+
+    def index(rows):
+        result = {}
+        for row in rows:
+            key = _finding_key(row)
+            if key in collisions:
+                detail = json.dumps([row.get("rule_id"), row.get("evidence"),
+                                     row.get("related_ports")], sort_keys=True)
+                key += (detail,)
+            result[key] = row
+        return result
+    return index(old), index(new)
+
+
+def diff_snapshots(old_hosts, new_hosts, *, detailed=False):
     """Compare two host-list datasets (as produced by the pipeline) and
     return a structured diff:
 
@@ -237,8 +260,14 @@ def diff_snapshots(old_hosts, new_hosts):
             if old_val != new_val:
                 change[f"{field}_change"] = (old_val, new_val)
 
-        old_findings = {_finding_key(f): f for f in old_host.get("risks", [])}
-        new_findings = {_finding_key(f): f for f in new_host.get("risks", [])}
+        if detailed:
+            values = (old_host.get("serial_number"), new_host.get("serial_number"))
+            a, b = (normalized("serial_number", v) for v in values)
+            if a and b and a != b:
+                change["serial_number_change"] = values
+
+        old_findings, new_findings = _finding_pair(
+            old_host.get("risks", []), new_host.get("risks", []), detailed)
 
         new_finding_keys = set(new_findings) - set(old_findings)
         resolved_finding_keys = set(old_findings) - set(new_findings)
@@ -341,10 +370,10 @@ def _compare_conflicts(diff, previous, hosts):
             del diff["host_changes"][ip]
 
 
-def compare_snapshots(old, new):
+def compare_snapshots(old, new, *, detailed=True):
     """Qualify list-level deltas with acquisition context without mutating inputs."""
     before, after = old.get("scan") or {}, new.get("scan") or {}
-    diff = diff_snapshots(old["hosts"], new["hosts"])
+    diff = diff_snapshots(old["hosts"], new["hosts"], detailed=detailed)
     hosts = _index_by_ip(new["hosts"])
     _compare_conflicts(diff, _index_by_ip(old["hosts"]), hosts)
     if not before and not after:
