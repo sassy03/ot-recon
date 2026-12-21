@@ -306,3 +306,28 @@ def test_passive_command_passes_cve_flags_to_risk(tmp_path, monkeypatch):
 
     assert captured["cve_config"]["live_lookup"] is True
     assert captured["cve_config"]["request_timeout"] == 7
+
+
+def test_repeated_and_conflicting_identity_packets():
+    def packet(name, ts):
+        return {"src": "10.0.0.1", "sport": 44818, "transport": "udp",
+                "payload": _enip_list_identity(name), "ts": ts}
+
+    host = passive.analyse([packet(b"Adapter", 20), packet(b"Other", 15),
+                            packet(b"Adapter", 10), packet(b"Adapter", 0)])[0]
+    assert host["model"] == "Adapter"
+    assert host["identity_conflicts"]["model"] == ["Adapter", "Other"]
+    row = host["identity_evidence"]["model"][0]
+    assert row == {"source": "passive:EtherNet/IP:44818/udp", "value": "Adapter",
+                   "kind": "observed", "count": 3, "first_seen": "1970-01-01T00:00:10.000000+00:00",
+                   "last_seen": "1970-01-01T00:00:20.000000+00:00"}
+
+
+def test_arp_conflict_preserves_first_mac():
+    def arp(mac):
+        return {"arp": {"ip": "10.0.0.1", "mac": mac}}
+
+    host = passive.analyse([arp("AA:BB"), arp("aa:bb"), arp("cc:dd")])[0]
+    assert host["mac"] == "AA:BB"
+    assert host["identity_conflicts"] == {"mac": ["AA:BB", "cc:dd"]}
+    assert host["identity_evidence"]["mac"][0]["first_seen"] is None

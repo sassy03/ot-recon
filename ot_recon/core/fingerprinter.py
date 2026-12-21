@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from ot_recon.core.paths import DATA_DIR
 from ot_recon.core import runner, vendors
+from ot_recon.core.identity import Observations
 from ot_recon.core.protocols import cip, s7, modbus
 
 # Fingerprinting is I/O/subprocess-bound (nmap scripts + HTTP probes), so a
@@ -157,6 +158,7 @@ def _run_probe(host, name, cmd, timeout, verbose, ports=""):
 def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
                       version_intensity=None, deep_inspection=False):
 
+    observations = Observations()
     host["evidence"] = []
     host["probes"] = []
     host["vendor"] = None
@@ -199,6 +201,10 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
                 #    (0x0011 module id, 0x001C component id, 0x0132/idx 4 protection)
                 s7_data = s7.query_s7_info(ip, timeout=min(script_timeout, 1.5))
                 if s7_data and (s7_data.get("mlfb") or s7_data.get("model") or s7_data.get("vendor")):
+                    observations.active("native-s7-szl", {
+                        **s7_data, "model": s7_data.get("model") or s7_data.get("model_family"),
+                        "vendor": s7_data.get("vendor", "Siemens"),
+                    }, inferred=("vendor",) if s7_data.get("model") else ("vendor", "model"))
                     host["vendor"] = s7_data.get("vendor", "Siemens")
                     host["fingerprint_method"] = "native_s7comm"
                     if s7_data.get("model"):
@@ -275,7 +281,8 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
                     script_timeout, verbose, ports="102",
                 )
 
-                if "Siemens" in output or "SIMATIC" in output or "6ES7" in output:
+                matched_vendor = any(marker in output for marker in ("Siemens", "SIMATIC", "6ES7"))
+                if matched_vendor:
                     host["vendor"] = "Siemens"
                     host["fingerprint_method"] = "nse_script"
 
@@ -323,6 +330,12 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
 
                 # If we got any meaningful s7-info fields back, this is
                 # definitively a PLC (S7comm is PLC-only by protocol spec).
+                observations.active("s7-info", {
+                    "vendor": "Siemens" if matched_vendor else None,
+                    "model": host["model"] if module or module_type else None,
+                    "firmware": version.group(1).strip() if version else None,
+                    "serial_number": serial.group(1).strip() if serial else None,
+                }, inferred=("vendor",))
                 if module_type or module or host["vendor"] == "Siemens":
                     host["evidence"].append(
                         "S7comm response confirmed (PLC/CPU)"
@@ -347,6 +360,7 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
 
             if "SIMATIC HMI" in output:
 
+                observations.active("http-title", {"vendor": "Siemens"}, inferred=("vendor",))
                 host["vendor"] = "Siemens"
                 host["fingerprint_method"] = "nse_script"
 
@@ -380,6 +394,7 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
                 #    backplane walk via Unconnected_Send.
                 cip_data = cip.query_cip_identity(ip, timeout=min(script_timeout, 1.5))
                 if cip_data and (cip_data.get("vendor") or cip_data.get("model")):
+                    observations.active("native-cip-identity", cip_data)
                     host["vendor"] = cip_data.get("vendor")
                     host["fingerprint_method"] = "native_cip"
                     if cip_data.get("model"):
@@ -494,6 +509,12 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
                     re.IGNORECASE,
                 )
 
+                observations.active("enip-info", {
+                    "vendor": vendor.group(1).strip() if vendor else None,
+                    "model": product.group(1).strip() if product else None,
+                    "firmware": revision.group(1).strip() if revision else None,
+                    "device_type": device_type.group(1).strip() if device_type else None,
+                })
                 if device_type:
 
                     host["evidence"].append(
@@ -511,6 +532,9 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
         try:
             mb_data = modbus.query_modbus_device_id(ip, timeout=min(script_timeout, 1.5))
             if mb_data and (mb_data.get("vendor") or mb_data.get("product_code") or mb_data.get("model")):
+                observations.active("native-modbus-mei", {
+                    **mb_data, "model": mb_data.get("product_code") or mb_data.get("model"),
+                })
                 if not host.get("vendor") and mb_data.get("vendor"):
                     host["vendor"] = mb_data["vendor"]
                 if not host.get("model") and (mb_data.get("product_code") or mb_data.get("model")):
@@ -578,6 +602,7 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
                 )
 
                 if "Vendor: B&R" in output:
+                    observations.active("br-info", {"vendor": vendors.BR_CONFIRMED})
                     host["vendor"] = vendors.BR_CONFIRMED
                     host["fingerprint_method"] = "nse_script"
                     br_confirmed = True
@@ -585,6 +610,8 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
                 # One line per component actually matched in the page body.
                 components = [c.strip() for c in re.findall(r"Component:\s*(.+)", output, re.IGNORECASE)]
                 if components:
+                    if "Vendor: B&R" not in output:
+                        observations.active("br-info", {"vendor": vendors.BR_CONFIRMED}, inferred=("vendor",))
                     host["evidence"].extend(components)
                     host["fingerprint_method"] = "nse_script"
                     br_confirmed = True
@@ -613,9 +640,11 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
 
         if (not br_confirmed and host.get("vendor") is None
                 and br_ports & vendors.BR_DISTINCTIVE_PORTS):
+            observations.active("port_signature", {"vendor": vendors.BR_UNCONFIRMED}, inferred=("vendor",))
             host["vendor"] = vendors.BR_UNCONFIRMED
             host["fingerprint_method"] = "port_signature"
 
+    observations.attach(host)
     return host
 
 

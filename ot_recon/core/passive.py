@@ -20,6 +20,7 @@ from collections import Counter
 from datetime import datetime, timezone
 
 from ot_recon.core import pcap
+from ot_recon.core.identity import Observations, capture_time
 from ot_recon.core.enricher import load_port_map
 from ot_recon.core.protocols import cip
 
@@ -96,6 +97,8 @@ def capture(packets, scope=None):
             if not _in_scope(arp["ip"], networks):
                 continue
             host = _host(hosts, arp["ip"], packet.get("ts"))
+            if arp.get("mac"):
+                host["_identity"].record("passive:arp", {"mac": arp["mac"]}, capture_time(packet.get("ts")))
             if arp.get("mac") and not host["mac"]:
                 host["mac"] = arp["mac"]
                 _note(host, f"ARP from {arp['mac']}")
@@ -134,7 +137,11 @@ def capture(packets, scope=None):
             _note(host, observed["note"])
 
         if observed.get("identity"):
-            _apply_identity(host, observed["identity"])
+            identity = observed["identity"]
+            source = f"passive:{observed['protocol']}:{port}/{transport}"
+            host["_identity"].record(source, {**identity, "component_name": identity.get("product_name")},
+                                     capture_time(packet.get("ts")))
+            _apply_identity(host, identity)
 
         # A reply or a well-known/privileged source port means the host offers
         # this service. Ephemeral source ports without either are client-side
@@ -348,6 +355,7 @@ def _host(hosts, ip, ts):
         "probes": [],
         "passive_protocols": [],
         "packets_observed": 0,
+        "_identity": Observations(),
         "_ports": {},
         "_first_seen": ts,
         "_last_seen": ts,
@@ -396,6 +404,7 @@ def _finish(host):
         "discovery": "passive",
     }
 
+    host["_identity"].attach(finished)
     return finished
 
 
