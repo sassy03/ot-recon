@@ -1,3 +1,4 @@
+import csv
 import json
 import sys
 from types import SimpleNamespace
@@ -5,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from ot_recon import main
-from ot_recon.core import drift, engine, history, reviews
+from ot_recon.core import alerting, drift, engine, history, reviews
 
 
 IP = "10.0.0.1"
@@ -141,3 +142,37 @@ def test_missing_approved_reference_never_falls_back(pair, monkeypatch):
         with pytest.raises(SystemExit) as exc:
             cli(monkeypatch, *command, "approved:missing")
         assert exc.value.code == 2
+
+
+def test_reports_and_alerts_keep_notes_local(pair, tmp_path, capsys, monkeypatch):
+    note = "<script>alert('private')</script>"
+    decide("window", note=note)
+    key = verdict(pair)["events"][0]["event_id"]
+    decide("ack", snapshot=pair, event=key, note=note)
+    result = verdict(pair)
+    public = alerting.drift_payload(result)
+    assert public["review"]["acknowledged"] == 1
+    assert public["events"][0]["acknowledged"]
+    assert "private" not in json.dumps(public) and "engineer" not in json.dumps(public)
+    assert result["events"][0]["acknowledgement"]["note"] == note
+    assert key in " ".join(drift.format_lines(result))
+    out = tmp_path / "review.html"
+    cli(monkeypatch, "report", "--snapshot", pair, "--baseline", "approved:line1", "--out", out)
+    page = out.read_text(encoding="utf-8")
+    assert "Approved baseline" in page and key in page and "Acknowledged by engineer" in page
+    assert note not in page and "&lt;script&gt;" in page
+    cli(monkeypatch, "diff", "--from", "approved:line1", "--to", pair)
+    assert key in capsys.readouterr().out
+    cli(monkeypatch, "drift", "--baseline", "approved:line1", "--format", "csv")
+    row = next(csv.DictReader(capsys.readouterr().out.splitlines()))
+    assert row["event_id"] == key and row["maintenance"] == "inside"
+    assert row["acknowledged"] == "True" and row["baseline"] == "line1"
+
+
+def test_empty_review_still_names_approval(pair):
+    latest = history.load_snapshot(pair)
+    latest["hosts"][0]["firmware"] = "1"
+    diff, _ = reviews.compare("approved:line1", latest)
+    result = diff["reviewed_drift"]
+    assert not result["events"]
+    assert "Approved baseline line1" in drift.format_lines(result)[0]

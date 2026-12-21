@@ -3,7 +3,7 @@ from rich.markup import escape as _e
 from rich.table import Table
 from rich import box
 
-from ot_recon.core.drift import evidence_notes
+from ot_recon.core.drift import evidence_notes, format_lines
 
 # Explicit width rather than auto-detecting the terminal: headless/CI
 # environments and narrow terminals otherwise truncate IP/vendor columns
@@ -216,6 +216,11 @@ def generate_diff_report(diff, old_ts=None, new_ts=None):
         header += f"\n{old_ts}  ->  {new_ts}"
 
     console.print(f"\n[bold cyan]{header}[/bold cyan]\n")
+
+    if diff.get("reviewed_drift"):
+        for line in format_lines(diff["reviewed_drift"]):
+            console.print(line, markup=False)
+        return
 
     for reason in diff.get("limitations", []):
         console.print(f"Limited comparison: {reason}", markup=False)

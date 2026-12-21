@@ -804,7 +804,7 @@ def drift_job(args, job):
     elif args.format == "csv":
         for reason in result.get("limitations", []):
             job.log(f"[i] Limited comparison: {reason}", level="stderr")
-        csv_text = alerting.events_csv(result["events"])
+        csv_text = alerting.events_csv(result["events"], result.get("review"))
         job.log(csv_text.rstrip("\r\n"))
     else:
         for line in drift.format_lines(result):
@@ -813,9 +813,10 @@ def drift_job(args, job):
     deliver_drift_alert(result, args, baseline_ts=baseline_ts,
                         host_count=len(new_hosts), job=job)
 
-    return JobResult(command="drift",
-                     data={"baseline": baseline_ts, "latest": latest_ts, "drift": result},
-                     output_format=args.format)
+    data = {"baseline": baseline_ts, "latest": latest_ts, "drift": result}
+    if result.get("review"):
+        data["latest_file"] = str(latest_path)
+    return JobResult(command="drift", data=data, output_format=args.format)
 
 
 def report_comparison(args, snap):

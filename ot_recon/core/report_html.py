@@ -1073,11 +1073,40 @@ def _section_hosts(data):
     return "".join(out)
 
 
+def _review_table(result):
+    review = result["review"]
+    approval = review["approval"]
+    out = [f'<h3>Approved baseline &middot; {_e(review["baseline"])}</h3>',
+           f'<p>Approved by {_e(approval["operator"])} at {_e(approval["at"])} '
+           f'&mdash; {_e(approval["note"])}</p>',
+           f'<p>{_e(review["pending"])} pending &middot; {_e(review["acknowledged"])} acknowledged. '
+           'Maintenance labels describe observation time. All severities remain in effect.</p>']
+    for window in review["windows"]:
+        out.append(f'<p>Window #{_e(window["id"])} &middot; {_e(window["start"])} to {_e(window["end"])} '
+                   f'&middot; {_e(window["ip"] or "all hosts")} / {_e(window["kind"] or "all events")} '
+                   f'&mdash; {_e(window["note"])}</p>')
+    if result["events"]:
+        out.append('<table class="data"><tr><th>Host / event ID</th><th>Change</th>'
+                   '<th>Maintenance</th><th>Decision</th></tr>')
+        for event in result["events"]:
+            ack = event["acknowledgement"]
+            decision = f"Acknowledged by {ack['operator']} at {ack['at']} - {ack['note']}" if ack else "Pending"
+            ids = ", ".join(f"#{key}" for key in event["window_ids"])
+            out.append(f'<tr><td>{_e(event["ip"])}<br><code>{_e(event["event_id"])}</code></td>'
+                       f'<td>{_e(event["severity"])} &middot; {_e(event["summary"])}</td>'
+                       f'<td>{_e(event["maintenance"])} {_e(ids)}</td><td>{_e(decision)}</td></tr>')
+        out.append("</table>")
+    return "".join(out)
+
+
 def _section_changes(diff, previous_timestamp):
     out = ['<h2 id="section-changes">7. Changes Since the Previous Scan</h2>']
     if diff is None:
         return out[0] + '<p class="muted">No previous scan was available to compare against.</p>'
 
+    if diff.get("reviewed_drift"):
+        out[0] = '<h2 id="section-changes">7. Change review</h2>'
+        out.append(_review_table(diff["reviewed_drift"]))
     out.append(f'<p class="muted">Compared with the scan from {_e(previous_timestamp or "an earlier run")}.</p>')
     for reason in diff.get("limitations", []):
         out.append(f"<p><b>Limited comparison:</b> {_e(reason)}</p>")

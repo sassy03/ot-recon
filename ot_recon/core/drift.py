@@ -190,6 +190,10 @@ def format_lines(result):
     """One console line per event, worst first; empty when nothing drifted."""
 
     notes = [f"[i] Limited comparison: {reason}" for reason in result.get("limitations", [])]
+    review = result.get("review")
+    if review:
+        notes.append(f"[i] Approved baseline {review['baseline']} | "
+                     f"{review['pending']} pending, {review['acknowledged']} acknowledged")
     if not result.get("events") and notes:
         return notes + ["[+] No differences observed in available evidence."]
     if not result.get("events"):
@@ -202,6 +206,13 @@ def format_lines(result):
 
     for event in result["events"]:
         lines.append(f"  [{event['severity'].upper():<8}] {event['ip']:<15} {event['summary']}")
+
+        if review:
+            ack = event["acknowledgement"]
+            decision = f"acknowledged by {ack['operator']} at {ack['at']}: {ack['note']}" if ack else "pending"
+            windows = ", ".join(map(str, event["window_ids"]))
+            maintenance = event["maintenance"] + (f" ({windows})" if windows else "")
+            lines.append(f"    {event['event_id']} | {event['kind']} | maintenance {maintenance} | {decision}")
 
     return lines
 
