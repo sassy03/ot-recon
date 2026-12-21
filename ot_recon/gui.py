@@ -17,7 +17,7 @@ from gooey import Gooey, GooeyParser
 
 from ot_recon.main import (
     run_scan, run_diff, run_history, run_report, run_demo,
-    run_passive, run_drift, run_poc_command, run_tags, register_commands, run_review,
+    run_passive, run_drift, run_poc_command, run_tags, register_commands, run_review, run_assets,
 )
 
 
@@ -96,6 +96,8 @@ def gui_main():
         run_demo(args)
     elif args.command == "passive":
         run_passive(args)
+    elif args.command == "assets":
+        run_assets(args)
     elif args.command == "review":
         run_review(args)
     elif args.command == "drift":

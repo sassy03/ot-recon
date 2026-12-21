@@ -11,6 +11,8 @@ from ot_recon.core import history, runner
 from ot_recon.core.identity import FIELDS
 from ot_recon.core.paths import OUTPUT_DIR
 
+ACTIONS = ("list", "show", "timeline", "conflicts", "reconcile", "confirm", "separate",
+           "unlink", "retire")
 DATABASE = OUTPUT_DIR / "assets.sqlite3"
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (

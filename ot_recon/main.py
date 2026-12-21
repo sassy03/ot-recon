@@ -13,7 +13,7 @@ from ot_recon.core.reporter import (
 )
 from ot_recon.core.paths import OUTPUT_DIR, AUDIT_DIR, PROJECT_ROOT
 from ot_recon.core.config import load_config
-from ot_recon.core import applicability, drift, engine, history, jobs, reviews, runner
+from ot_recon.core import applicability, assets, drift, engine, history, jobs, reviews, runner
 
 
 def banner():
@@ -234,6 +234,13 @@ def register_commands(parser):
         help="Timeout for the webhook POST (default: 5s)."
     )
 
+    asset = subparsers.add_parser("assets", help="Manage the offline asset registry")
+    asset.add_argument("action", choices=assets.ACTIONS)
+    asset.add_argument("--site", default="default", help="Isolated site namespace")
+    asset.add_argument("--id", help="Asset identifier, e.g. ASSET-000001")
+    asset.add_argument("--snapshot", help="Saved snapshot to reconcile")
+    asset.add_argument("--observation", type=int, help="Observation number to decide")
+    asset.add_argument("--note", help="Reason or ticket for operator decisions")
     add_review_parser(subparsers)
 
     # --- drift ---
@@ -458,7 +465,7 @@ def _console_job(command, args, **options):
     except engine.ExitCode as exc:
         raise SystemExit(exc.code) from exc
     except engine.EngineError as exc:
-        machine = command == "review" or (command == "drift" and args.format in ("csv", "json"))
+        machine = command in ("assets", "review") or (command == "drift" and args.format in ("csv", "json"))
         print(f"[-] {exc}", file=sys.stderr if machine else sys.stdout)
         if isinstance(exc, engine.SnapshotUnavailable):
             return None
@@ -469,6 +476,10 @@ def _console_job(command, args, **options):
 
 def run_scan(args):
     _console_job("scan", args, on_report=_render_scan_console)
+
+
+def run_assets(args):
+    _console_job("assets", args)
 
 
 def run_review(args):
@@ -685,13 +696,15 @@ def main():
     args = parser.parse_args()
 
     # Machine-readable drift output stays byte-clean for pipes and CI.
-    if args.command != "review" and not (args.command == "drift" and args.format in ("json", "csv")):
+    if args.command not in ("assets", "review") and not (args.command == "drift" and args.format in ("json", "csv")):
         banner()
 
     if args.command == "scan":
         run_scan(args)
     elif args.command == "passive":
         run_passive(args)
+    elif args.command == "assets":
+        run_assets(args)
     elif args.command == "review":
         run_review(args)
     elif args.command == "drift":

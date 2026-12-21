@@ -343,3 +343,15 @@ def test_history_migration_registers_a_separate_artifact(tmp_path):
     assert result.data["from_version"] == 1
     assert engine.history.load_snapshot(out)["schema_version"] == engine.history.SCHEMA_VERSION
     assert engine.history.load_snapshot(source)["schema_version"] == 1
+
+
+def test_assets_cli_and_web_share_registry(tmp_path, monkeypatch, capsys):
+    from ot_recon import main
+    from tests.test_assets import DEVICE, saved
+
+    source = saved(tmp_path, "cli", DEVICE)
+    monkeypatch.setattr(sys, "argv", ["ot-recon", "assets", "reconcile", "--snapshot", str(source)])
+    main.main()
+    identifier = json.loads(capsys.readouterr().out)["observations"][0]["asset"]
+    args = parse_command_args("assets", ["show", "--id", identifier])
+    assert engine.assets_job(args, jobs.Job("assets")).data["latest_ip"] == DEVICE["ip"]

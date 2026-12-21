@@ -18,6 +18,7 @@ const ROWS = {
   report: ["snapshot-row", "out-row", "nodiff-row", "baseline-row"],
   review: ["action-row", "name-row", "note-row", "event-row", "snapshot-row",
            "window-id-row", "window-start-row", "window-end-row", "ip-row", "kind-row"],
+  assets: ["asset-action-row", "asset-id-row", "site-row", "observation-row", "snapshot-row", "note-row"],
   demo: ["out-row"],
 };
 
@@ -34,6 +35,13 @@ const REVIEW_FIELDS = {
   reopen: ["name", "snapshot", "event", "note"],
 };
 
+const ASSET_FIELDS = {
+  list: [], conflicts: [], show: ["asset-id"], timeline: ["asset-id"],
+  reconcile: ["snapshot"], retire: ["asset-id", "note"],
+  confirm: ["asset-id", "observation", "note"], separate: ["observation", "note"],
+  unlink: ["asset-id", "observation", "note"],
+};
+
 function syncForm() {
   const command = $("command").value;
   const formats = FORMATS[command];
@@ -45,19 +53,21 @@ function syncForm() {
   }
 
   const action = $("action").value;
-  const fields = command === "review" ? REVIEW_FIELDS[action] : [];
-  const visible = new Set(command === "review"
-    ? ["action-row", ...fields.map(id => id + "-row")] : ROWS[command]);
+  const assets = command === "assets";
+  const fields = assets ? ["site", ...ASSET_FIELDS[$("asset-action").value]]
+    : command === "review" ? REVIEW_FIELDS[action] : [];
+  const visible = new Set(command === "review" || assets
+    ? [assets ? "asset-action-row" : "action-row", ...fields.map(id => id + "-row")] : ROWS[command]);
   const migrate = command === "history" && $("history-action").value === "migrate";
   if (migrate) visible.delete("limit-row");
   for (const id of ["migrate", "migration-out"]) {
     if (!migrate) visible.delete(id + "-row");
     $(id).required = migrate;
   }
-  for (const id of Object.values(REVIEW_FIELDS).flat()) {
+  for (const id of ["site", "observation", "asset-id", ...Object.values(REVIEW_FIELDS).flat()]) {
     $(id).required = fields.includes(id) && !["ip", "kind"].includes(id);
   }
-  $("snapshot").placeholder = command === "review" ? "Explicit snapshot path or name" : "optional: default newest";
+  $("snapshot").placeholder = command === "review" || assets ? "Explicit snapshot path or name" : "optional: default newest";
   $("start").textContent = command === "review"
     ? $("action").selectedOptions[0].textContent : "Start";
   for (const row of ALL_ROWS) {
@@ -75,6 +85,14 @@ function buildArgs() {
   const command = $("command").value;
   const args = [];
 
+  if (command === "assets") {
+    const action = val("asset-action");
+    args.push(action, "--site=" + val("site"));
+    for (const id of ASSET_FIELDS[action]) {
+      args.push("--" + (id === "asset-id" ? "id" : id) + "=" + val(id));
+    }
+    return args;
+  }
   if (command === "review") {
     const action = val("action");
     args.push(action);
@@ -271,7 +289,12 @@ $("cancel").addEventListener("click", async () => {
   }
 });
 
-$("command").addEventListener("change", syncForm);
+for (const id of ["command", "asset-action"]) {
+  $(id).addEventListener("change", () => {
+    $("note").value = "";
+    syncForm();
+  });
+}
 $("history-action").addEventListener("change", syncForm);
 $("action").addEventListener("change", () => {
   $("note").value = "";

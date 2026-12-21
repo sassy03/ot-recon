@@ -23,3 +23,18 @@ context.syncForm();
 assert.equal(fields.migrate.required, false);
 assert.equal(fields["migration-out"].required, false);
 assert.deepEqual([...context.buildArgs()], ["--limit", "20"]);
+
+fields.command.value = "assets";
+fields["asset-action"].value = "confirm";
+fields.site.value = "line1";
+fields["asset-id"].value = "ASSET-000001";
+fields.observation.value = "3";
+fields.note.value = "work order";
+context.syncForm();
+assert.equal(fields.note.required, true);
+assert.deepEqual([...context.buildArgs()], ["confirm", "--site=line1", "--id=ASSET-000001",
+  "--observation=3", "--note=work order"]);
+fields["asset-action"].value = "list";
+context.syncForm();
+assert.equal(fields.note.required, false);
+assert.deepEqual([...context.buildArgs()], ["list", "--site=line1"]);

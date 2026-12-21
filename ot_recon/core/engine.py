@@ -13,6 +13,7 @@
 # functions and render the JobResult itself.
 
 import json
+import sqlite3
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -20,7 +21,7 @@ from uuid import uuid4
 
 from ot_recon import __version__
 from ot_recon.core import (
-    alerting, applicability, coverage, demo, drift, guardrails, history, pcap,
+    alerting, applicability, assets, coverage, demo, drift, guardrails, history, pcap,
     passive, plan, profiles, reviews, runner, tags, zones,
 )
 from ot_recon.core.classifier import classify
@@ -284,6 +285,23 @@ def reachability_flows(data, policy, local_ips=None):
                 })
 
     return flows
+
+
+def assets_job(args, job):
+    job.check_cancelled()
+    try:
+        if args.action == "reconcile":
+            if not args.snapshot:
+                raise ValueError("Supply an explicit --snapshot to reconcile.")
+            result = assets.ingest(args.site, args.snapshot)
+        elif args.action in ("confirm", "separate", "unlink", "retire"):
+            result = assets.decide(args.site, args.action, args.id, args.observation, args.note)
+        else:
+            result = assets.inspect(args.site, args.action, args.id)
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        raise EngineError(str(exc)) from exc
+    job.log(json.dumps(result, indent=2))
+    return JobResult(command="assets", data=result, output_format="json")
 
 
 def review_job(args, job):

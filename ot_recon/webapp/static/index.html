@@ -20,6 +20,7 @@
         <option value="history">history</option>
         <option value="diff">diff</option>
         <option value="drift">drift</option>
+        <option value="assets">assets</option>
         <option value="review">review</option>
         <option value="report">report</option>
         <option value="demo">demo</option>
@@ -50,6 +51,22 @@
       </select>
     </label>
     <label id="values-row" hidden><input type="checkbox" id="values"> Read tag values</label>
+    <label id="asset-action-row" hidden>Asset action
+      <select id="asset-action">
+        <option value="list">List assets</option>
+        <option value="show">Show latest identity</option>
+        <option value="timeline">View lifecycle</option>
+        <option value="conflicts">List pending observations</option>
+        <option value="reconcile">Reconcile saved snapshot</option>
+        <option value="confirm">Confirm association</option>
+        <option value="separate">Create separate asset</option>
+        <option value="unlink">Undo association</option>
+        <option value="retire">Retire asset</option>
+      </select>
+    </label>
+    <label id="site-row" hidden>Site<input id="site" value="default"></label>
+    <label id="asset-id-row" hidden>Asset ID<input id="asset-id" placeholder="ASSET-000001"></label>
+    <label id="observation-row" hidden>Observation<input id="observation" type="number" min="1"></label>
     <label id="action-row" hidden>Review action
       <select id="action">
         <option value="list">List baselines</option>
