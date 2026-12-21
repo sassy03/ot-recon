@@ -14,7 +14,7 @@ const ROWS = {
   passive: ["pcap-row", "format-row", "baseline-row"],
   drift: ["baseline-row", "latest-row", "format-row"],
   diff: ["from-row", "to-row"],
-  history: ["limit-row"],
+  history: ["history-action-row", "limit-row", "migrate-row", "migration-out-row"],
   report: ["snapshot-row", "out-row", "nodiff-row", "baseline-row"],
   review: ["action-row", "name-row", "note-row", "event-row", "snapshot-row",
            "window-id-row", "window-start-row", "window-end-row", "ip-row", "kind-row"],
@@ -48,6 +48,12 @@ function syncForm() {
   const fields = command === "review" ? REVIEW_FIELDS[action] : [];
   const visible = new Set(command === "review"
     ? ["action-row", ...fields.map(id => id + "-row")] : ROWS[command]);
+  const migrate = command === "history" && $("history-action").value === "migrate";
+  if (migrate) visible.delete("limit-row");
+  for (const id of ["migrate", "migration-out"]) {
+    if (!migrate) visible.delete(id + "-row");
+    $(id).required = migrate;
+  }
   for (const id of Object.values(REVIEW_FIELDS).flat()) {
     $(id).required = fields.includes(id) && !["ip", "kind"].includes(id);
   }
@@ -84,7 +90,11 @@ function buildArgs() {
   } else if (command === "passive") {
     args.push("--pcap", val("pcap"));
   } else if (command === "history") {
-    args.push("--limit", val("limit") || "20");
+    if (val("history-action") === "migrate") {
+      args.push("--migrate", val("migrate"), "--out", val("migration-out"));
+    } else {
+      args.push("--limit", val("limit") || "20");
+    }
   } else if (command === "diff") {
     opt(args, "--from", val("from"));
     opt(args, "--to", val("to"));
@@ -262,6 +272,7 @@ $("cancel").addEventListener("click", async () => {
 });
 
 $("command").addEventListener("change", syncForm);
+$("history-action").addEventListener("change", syncForm);
 $("action").addEventListener("change", () => {
   $("note").value = "";
   syncForm();

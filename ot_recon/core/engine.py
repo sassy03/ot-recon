@@ -47,6 +47,10 @@ class EngineError(Exception):
         self.code = code
 
 
+class SnapshotUnavailable(EngineError):
+    """Legacy diff/report CLI prints these diagnostics without a nonzero exit."""
+
+
 class ExitCode(Exception):
     """Stop with an exit code without printing an error message."""
 
@@ -190,6 +194,21 @@ def tags_job(args, job):
         job.log(f"[+] Wrote {art['path']}")
 
     return JobResult(command="tags", data=result, artifacts=artifacts, output_format=out_fmt)
+
+
+def unique_path(path: Path) -> Path:
+    """Ensure path does not overwrite an existing file by appending _1, _2, etc."""
+    if not path.exists():
+        return path
+    parent = path.parent
+    stem = path.stem
+    suffix = path.suffix
+    counter = 1
+    while True:
+        candidate = parent / f"{stem}_{counter}{suffix}"
+        if not candidate.exists():
+            return candidate
+        counter += 1
 
 
 def resolve_output_base(base, extensions):
@@ -375,6 +394,8 @@ def export_outputs(data, scan_ctx, out_format, args, outfile=None, keep_snapshot
             if snapshots:
                 diff, prev_ts = compare_reference(snapshots[-1], {"hosts": data, "scan": scan_ctx})
     except (OSError, ValueError) as e:
+        if compare and isinstance(e, history.SnapshotError):
+            raise EngineError(f"Could not compare snapshots: {e}") from e
         _log(job, f"[-] Could not compare snapshots: {e}")
 
     if out_format in ("json", "all"):
@@ -409,6 +430,50 @@ def export_outputs(data, scan_ctx, out_format, args, outfile=None, keep_snapshot
     return artifacts
 
 
+def _cve_config(config, args):
+    settings = dict(config.get("cve", {}))
+    if getattr(args, "cve_live", None) is not None:
+        settings["live_lookup"] = args.cve_live
+    if getattr(args, "cve_timeout", None) is not None:
+        settings["request_timeout"] = args.cve_timeout
+    return settings
+
+
+def _assess_inventory(data, cve_config, args, job):
+    job.check_cancelled()
+    job.progress("assess", 0, 1, "Classifying assets and assessing risk")
+    data = classify(data)
+    data = assess_risk(data, cve_config=cve_config, verbose=getattr(args, "verbose", False))
+    data = applicability.annotate(data)
+    job.progress("assess", 1, 1, "Risk assessment complete")
+    job.check_cancelled()
+    return data
+
+
+def _finish_inventory(data, scan_ctx, config, args, job, on_report, *, flows=None):
+    """Apply coverage and zone policy, then render and export exactly once."""
+    coverage.annotate(data, scan_ctx)
+    policy = zones.load_policy(config)
+    if policy:
+        # Empty passive flow sets must never be replaced by active reachability.
+        if scan_ctx["mode"] == "active":
+            flows = reachability_flows(data, policy)
+        zones.annotate(data, scan_ctx, policy, flows=flows)
+    job.check_cancelled()
+    if on_report is not None:
+        on_report(data, scan_ctx)
+    job.check_cancelled()
+    output = config["output"]
+    out_format = args.format or output["format"]
+    job.progress("export", 0, 1, "Writing reports")
+    artifacts = export_outputs(data, scan_ctx, out_format, args, args.outfile or output["outfile"],
+                               keep_snapshots=output.get("keep_snapshots"), job=job)
+    job.progress("export", 1, 1, "Reports written")
+    return JobResult(command="scan" if scan_ctx["mode"] == "active" else "passive",
+                     data={"hosts": data, "scan": scan_ctx}, artifacts=artifacts,
+                     output_format=out_format)
+
+
 def scan_job(args, job, on_report=None):
     """Run an active scan: guardrails, discovery, fingerprint, risk, export.
 
@@ -426,15 +491,7 @@ def scan_job(args, job, on_report=None):
     except ValueError as e:
         raise EngineError(str(e))
 
-    out_format = args.format or config["output"]["format"]
-    outfile = args.outfile or config["output"]["outfile"]
-
-    cve_config = dict(config["cve"])
-    if args.cve_live is not None:
-        cve_config["live_lookup"] = args.cve_live
-    if getattr(args, "cve_timeout", None) is not None:
-        cve_config["request_timeout"] = args.cve_timeout
-
+    cve_config = _cve_config(config, args)
     exclude_self = config["scan"]["exclude_self"] and not args.include_self
 
     # --- guardrails: validated BEFORE any packet is sent ---
@@ -528,15 +585,7 @@ def scan_job(args, job, on_report=None):
         job.progress("fingerprint", 1, 1, "Fingerprinting complete")
         job.check_cancelled()
 
-        job.progress("assess", 0, 1, "Classifying assets and assessing risk")
-        data = classify(data)
-        data = assess_risk(data, cve_config=cve_config, verbose=args.verbose)
-        # Static, traffic-free applicability verdicts for every curated CVE
-        # rule that mentions this host's vendor. Attached to the host so it
-        # lands in JSON/HTML/history without changing the risk engine.
-        data = applicability.annotate(data)
-        job.progress("assess", 1, 1, "Risk assessment complete")
-        job.check_cancelled()
+        data = _assess_inventory(data, cve_config, args, job)
 
         scan_ctx = {
             "tool_version": __version__,
@@ -565,27 +614,7 @@ def scan_job(args, job, on_report=None):
             "commands_run": runner.command_count(),
             "audit_log": str(audit_path) if audit_path else None,
         }
-        coverage.annotate(data, scan_ctx)
-
-        # Active scans only prove what this workstation could reach; a capture
-        # is what shows real device-to-device conversations. Cross-zone flows
-        # are therefore limited to paths the scan itself traversed.
-        policy = zones.load_policy(config)
-        if policy:
-            zones.annotate(data, scan_ctx, policy, flows=reachability_flows(data, policy))
-
-        job.check_cancelled()
-
-        # Console rendering belongs to the caller. The CLI shows the table
-        # and coverage summary here; the web UI renders from the result.
-        if on_report is not None:
-            on_report(data, scan_ctx)
-
-        job.progress("export", 0, 1, "Writing reports")
-        artifacts = export_outputs(data, scan_ctx, out_format, args, outfile,
-                                   keep_snapshots=config["output"].get("keep_snapshots"),
-                                   job=job)
-        job.progress("export", 1, 1, "Reports written")
+        result = _finish_inventory(data, scan_ctx, config, args, job, on_report)
 
         runner.log_event(
             "scan_end", hosts_discovered=len(hosts), hosts_reported=len(data),
@@ -596,26 +625,14 @@ def scan_job(args, job, on_report=None):
     finally:
         runner.reset()
 
-    return JobResult(
-        command="scan",
-        data={"hosts": data, "scan": scan_ctx},
-        artifacts=artifacts,
-        output_format=out_format,
-    )
+    return result
 
 
-def passive_job(args, job):
-    """Analyse a capture file with no traffic sent (web + library use)."""
-
-    from ot_recon.core import applicability, zones
-
+def passive_job(args, job, on_report=None):
+    """Analyse a capture with the shared assessment and reporting pipeline."""
     job.check_cancelled()
     config = load_config(args.config)
-    cve_config = dict(config.get("cve", {}))
-    if getattr(args, "cve_live", None) is not None:
-        cve_config["live_lookup"] = args.cve_live
-    if getattr(args, "cve_timeout", None) is not None:
-        cve_config["request_timeout"] = args.cve_timeout
+    cve_config = _cve_config(config, args)
     scope = config.get("scope", {}).get("allowed") or None
 
     capture_path = Path(args.pcap)
@@ -635,8 +652,9 @@ def passive_job(args, job):
     quality = capture["quality"]
     counted = quality["decoded"]
     job.log(passive.quality_line(quality))
-    for warning in quality["warnings"]:
-        job.log(f"[!] Capture quality: {warning}")
+    if not data or on_report is None:
+        for warning in quality["warnings"]:
+            job.log(f"[!] Capture quality: {warning}")
 
     if not data:
         raise EngineError(
@@ -647,10 +665,7 @@ def passive_job(args, job):
 
     job.log(f"[+] {counted} packet(s) analysed, {len(data)} host(s) observed")
 
-    data = enrich(data)
-    data = classify(data)
-    data = assess_risk(data, cve_config=cve_config, verbose=getattr(args, "verbose", False))
-    data = applicability.annotate(data)
+    data = _assess_inventory(enrich(data), cve_config, args, job)
 
     summary = passive.capture_summary(counted, data)
     summary["quality"] = quality
@@ -684,59 +699,51 @@ def passive_job(args, job):
         "passive": summary,
     }
 
-    coverage.annotate(data, scan_ctx)
-
-    policy = zones.load_policy(config)
-    if policy:
-        zones.annotate(data, scan_ctx, policy, flows=capture.get("flows"))
-
-    out_format = args.format or config["output"]["format"]
-    outfile = args.outfile or config["output"]["outfile"]
-
-    job.progress("export", 0, 1, "Writing reports")
-    artifacts = export_outputs(data, scan_ctx, out_format, args, outfile,
-                               keep_snapshots=config["output"].get("keep_snapshots"),
-                               job=job)
-    job.progress("export", 1, 1, "Reports written")
-
-    return JobResult(
-        command="passive",
-        data={"hosts": data, "scan": scan_ctx},
-        artifacts=artifacts,
-        output_format=out_format,
-    )
+    return _finish_inventory(data, scan_ctx, config, args, job, on_report, flows=capture["flows"])
 
 
 def history_job(args, job):
-    """List saved snapshots, most recent first."""
-
+    """List recent inventories or explicitly migrate one to a new file."""
     job.check_cancelled()
+    source, out = getattr(args, "migrate", None), getattr(args, "out", None)
+    if source is not None or out is not None:
+        if not source or not out:
+            raise EngineError("Use history --migrate SOURCE --out NEW.json together.")
+        try:
+            result = history.migrate_copy(history.find_snapshot(source), out)
+        except (OSError, ValueError) as exc:
+            raise EngineError(f"Could not migrate snapshot: {exc}") from exc
+        job.log(f"[+] Migrated schema {result['from_version']} to {result['schema_version']}: {out}")
+        job.artifact("snapshot", str(out))
+        return JobResult(command="history", data=result,
+                         artifacts=[{"kind": "snapshot", "path": str(out)}], output_format="json")
+
     snapshots = history.list_snapshots()
     limit = getattr(args, "limit", 20)
-
-    entries = []
-    for path in list(reversed(snapshots))[:limit]:
-        snap = history.load_current_snapshot(path)
-        hosts = snap.get("hosts", [])
-        high = sum(1 for h in hosts if h.get("risk_severity") in ("Critical", "High"))
-        entries.append({
-            "timestamp": snap.get("timestamp", path.stem),
-            "hosts": snap.get("host_count", len(hosts)),
-            "high_severity": high,
-            "path": str(path),
-        })
-
+    entries, errors = [], []
     if not snapshots:
         job.log("[-] No saved snapshots yet. Run a scan first.")
     else:
         job.log(f"[+] {len(snapshots)} snapshot(s) found (showing up to {limit}, most recent first):")
-        for e in entries:
-            job.log(f"  {e['timestamp']}  |  {e['hosts']} host(s)  |  "
-                    f"{e['high_severity']} Critical/High  |  {e['path']}")
-
-    return JobResult(command="history",
-                     data={"total": len(snapshots), "snapshots": entries},
-                     output_format="table")
+    for path in list(reversed(snapshots))[:limit]:
+        job.check_cancelled()
+        try:
+            raw = history.load_snapshot(path)
+            snap = history.migrate_snapshot(raw)
+        except (OSError, ValueError) as exc:
+            errors.append({"path": str(path), "error": str(exc)})
+            job.log(f"[-] Skipping unreadable snapshot {path}: {exc}", level="stderr")
+            continue
+        high = sum(1 for h in snap["hosts"] if h.get("risk_severity") in ("Critical", "High"))
+        timestamp = snap.get("timestamp", path.stem)
+        entries.append({"timestamp": timestamp, "hosts": snap["host_count"],
+                        "high_severity": high, "path": str(path),
+                        "schema_version": raw.get("schema_version", 0)})
+        job.log(f"  {timestamp}  |  {snap['host_count']} host(s)  |  {high} Critical/High  |  {path}")
+    data = {"total": len(snapshots), "snapshots": entries}
+    if errors:
+        data["errors"] = errors
+    return JobResult(command="history", data=data, output_format="table")
 
 
 def diff_job(args, job):
@@ -753,7 +760,7 @@ def diff_job(args, job):
     else:
         snapshots = history.list_snapshots()
         if len(snapshots) < 2:
-            raise EngineError(
+            raise SnapshotUnavailable(
                 "Need at least 2 saved snapshots to diff "
                 f"(found {len(snapshots)}). Run a scan at least twice first.",
                 code=1,
@@ -766,7 +773,8 @@ def diff_job(args, job):
         new_snap = history.load_current_snapshot(new_path)
         diff, old_ts = compare_reference(old_path, new_snap)
     except FileNotFoundError as e:
-        raise EngineError(f"Snapshot file not found: {e}")
+        error = EngineError if reviews.approved(args.from_snapshot) else SnapshotUnavailable
+        raise error(f"Snapshot file not found: {e}") from e
     except (OSError, ValueError) as e:
         raise EngineError(f"Could not read snapshot: {e}")
 
@@ -842,14 +850,16 @@ def report_job(args, job):
     elif snapshots:
         path = snapshots[-1]
     else:
-        raise EngineError("No saved snapshots yet. Run a scan first.", code=1)
+        raise SnapshotUnavailable("No saved snapshots yet. Run a scan first.", code=1)
 
     try:
         snap = history.load_current_snapshot(path)
     except FileNotFoundError:
-        raise EngineError(f"Snapshot file not found: {path}")
-    except ValueError as e:
-        raise EngineError(f"Snapshot is not valid JSON ({path}): {e}")
+        raise SnapshotUnavailable(f"Snapshot file not found: {path}")
+    except json.JSONDecodeError as e:
+        raise SnapshotUnavailable(f"Snapshot is not valid JSON ({path}): {e}") from e
+    except (OSError, ValueError) as e:
+        raise EngineError(f"Cannot read snapshot {path}: {e}") from e
 
     hosts = snap.get("hosts", [])
     scan_ctx = snap.get("scan")
@@ -867,17 +877,16 @@ def report_job(args, job):
                 prev = history.load_current_snapshot(snapshots[idx - 1])
                 diff = history.compare_snapshots(prev, snap)
                 prev_ts = prev.get("timestamp")
-            except Exception:
-                diff = None
+            except (OSError, ValueError) as exc:
+                job.log(f"[-] Cannot compare previous snapshot: {exc}", level="stderr")
 
     base = Path(args.out) if args.out else OUTPUT_DIR / "report.html"
-    out = resolve_output_base(base, (".html",)).with_suffix(".html")
+    out = unique_path(base)
     out.parent.mkdir(parents=True, exist_ok=True)
 
     export_html(hosts, out, scan_ctx=scan_ctx, diff=diff,
                 previous_timestamp=prev_ts, snapshot_timestamp=snap.get("timestamp"))
     job.artifact("html", str(out))
-    job.log(f"[+] Wrote HTML report: {out}")
 
     return JobResult(command="report",
                      data={"path": str(out), "snapshot": str(path), "hosts": len(hosts)},

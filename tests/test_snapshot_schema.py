@@ -3,12 +3,14 @@
 import hashlib
 import json
 import sqlite3
+import sys
 from copy import deepcopy
 from pathlib import Path
 
 import pytest
 
-from ot_recon.core import history, reviews
+from ot_recon import main
+from ot_recon.core import engine, history, jobs, reviews
 
 
 FIXTURES = Path(__file__).parent / "fixtures" / "snapshots"
@@ -85,3 +87,38 @@ def test_explicit_v1_id_and_legacy_approval_survive_upgrade(tmp_path):
         assert db.execute("SELECT snapshot FROM baselines").fetchone()[0] == json.dumps(old)
     finally:
         db.close()
+
+
+def test_migration_through_cli_is_exclusive(tmp_path, monkeypatch, capsys):
+    out = tmp_path / "converted.json"
+    source = FIXTURES / "v0.json"
+    monkeypatch.setattr(sys, "argv", ["ot-recon", "history", "--migrate", str(source), "--out", str(out)])
+    main.main()
+    assert "Migrated schema 0 to 2" in capsys.readouterr().out
+    assert history.load_snapshot(out) == history.load_current_snapshot(source)
+    original = out.read_bytes()
+    with pytest.raises(SystemExit) as exc:
+        main.main()
+    assert exc.value.code == 2
+    assert out.read_bytes() == original
+
+
+@pytest.mark.parametrize("argv", [["--migrate", "old.json"], ["--out", "copy.json"]])
+def test_history_requires_both_migration_paths(argv):
+    args = main.build_parser().parse_args(["history", *argv])
+    with pytest.raises(engine.EngineError, match="together"):
+        engine.history_job(args, jobs.Job("history"))
+
+
+def test_future_file_does_not_hide_readable_history():
+    good = history.save_snapshot([])
+    future = good.with_name("future.json")
+    future.write_text('{"schema_version": 99, "hosts": []}')
+    args = main.build_parser().parse_args(["history"])
+    result = engine.history_job(args, jobs.Job("history"))
+    assert result.data["total"] == 2
+    assert [row["path"] for row in result.data["snapshots"]] == [str(good)]
+    assert result.data["errors"][0]["path"] == str(future)
+    args = main.build_parser().parse_args(["report", "--snapshot", str(future)])
+    with pytest.raises(engine.EngineError, match="Unsupported snapshot schema"):
+        engine.report_job(args, jobs.Job("report"))

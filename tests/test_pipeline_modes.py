@@ -17,7 +17,6 @@ from tests.test_passive import (
 
 def test_active_scan_writes_matching_json_html_and_history(tmp_path, monkeypatch):
     output = tmp_path / "output"
-    monkeypatch.setattr(main_module, "OUTPUT_DIR", output)
     monkeypatch.setattr(engine_module, "OUTPUT_DIR", output)
     monkeypatch.setattr(history_module, "HISTORY_DIR", output / "history")
     monkeypatch.setattr(engine_module, "clear_artifacts", lambda: None)
@@ -71,7 +70,7 @@ def test_passive_capture_writes_matching_json_html_and_history(tmp_path, monkeyp
     )
     with capture.open("ab") as stream:
         stream.write(b"partial")
-    monkeypatch.setattr(main_module, "OUTPUT_DIR", output)
+    monkeypatch.setattr(engine_module, "OUTPUT_DIR", output)
     monkeypatch.setattr(history_module, "HISTORY_DIR", output / "history")
     monkeypatch.setattr(sys, "argv", [
         "ot-recon", "passive", "--pcap", str(capture), "--format", "all",

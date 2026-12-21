@@ -577,8 +577,8 @@ def _write_snapshot(name, hosts, scan=None):
 def _run_report(argv, tmp_path):
     from unittest.mock import patch as _patch
     with _patch.object(sys, "argv", ["ot-recon", "report"] + argv), \
-         _patch.object(main_module, "export_html") as m_html, \
-         _patch.object(main_module, "OUTPUT_DIR", tmp_path):
+         _patch.object(engine_module, "export_html") as m_html, \
+         _patch.object(engine_module, "OUTPUT_DIR", tmp_path):
         main_module.main()
     return m_html
 
@@ -729,10 +729,8 @@ def test_demo_command_writes_report_without_scanning(tmp_path):
 
 
 def test_demo_command_default_path_uses_output_dir(tmp_path):
-    from ot_recon.core import demo
-
     with patch.object(sys, "argv", ["ot-recon", "demo"]), \
-         patch.object(demo, "OUTPUT_DIR", tmp_path):
+         patch.object(engine_module, "OUTPUT_DIR", tmp_path):
         main_module.main()
 
     assert (tmp_path / "demonstration_ot_recon_report.html").is_file()

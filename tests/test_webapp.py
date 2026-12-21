@@ -331,3 +331,15 @@ def test_web_review_uses_same_snapshot_and_decision(tmp_path, monkeypatch):
     run("review", ["ack", "--name=line1", "--note=confirmed", "--snapshot=" + data["latest_file"],
                    "--event=" + key])
     assert run("drift", args)["drift"]["review"]["acknowledged"] == 1
+
+
+def test_history_migration_registers_a_separate_artifact(tmp_path):
+    source = tmp_path / "original.json"
+    source.write_text('{"schema_version": 1, "hosts": []}')
+    out = tmp_path / "upgraded.json"
+    args = parse_command_args("history", ["--migrate", str(source), "--out", str(out)])
+    result = engine.history_job(args, jobs.Job("history"))
+    assert result.artifacts == [{"kind": "snapshot", "path": str(out)}]
+    assert result.data["from_version"] == 1
+    assert engine.history.load_snapshot(out)["schema_version"] == engine.history.SCHEMA_VERSION
+    assert engine.history.load_snapshot(source)["schema_version"] == 1

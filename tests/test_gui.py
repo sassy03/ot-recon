@@ -178,6 +178,7 @@ def _parse(parser, argv):
     ["report", "--baseline", "approved:line1"],
     ["diff"],
     ["history"],
+    ["history", "--migrate", "old.json", "--out", "new.json"],
     ["report"],
     ["demo"],
     ["tags", "10.0.0.5"],

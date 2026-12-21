@@ -3,29 +3,17 @@
 import argparse
 import json
 import sys
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 from ot_recon import __version__
-from ot_recon.core.scanner import (
-    discover_hosts, scan_live_hosts, clear_artifacts, get_nmap_version,
-)
-from ot_recon.core.parser import parse_results
-from ot_recon.core.enricher import enrich
 from ot_recon.core.reporter import (
     generate_report, generate_diff_report, print_coverage_summary,
     print_segmentation_summary,
 )
-from ot_recon.core.classifier import classify
-from ot_recon.core.risk import assess_risk
-from ot_recon.core.fingerprinter import fingerprint
-from ot_recon.core.exporter import export_json, export_csv
-from ot_recon.core.report_html import export_html
 from ot_recon.core.paths import OUTPUT_DIR, AUDIT_DIR, PROJECT_ROOT
-from ot_recon.core.netutils import get_local_ips
 from ot_recon.core.config import load_config
-from ot_recon.core import history, runner, profiles, guardrails, coverage, plan, applicability
-from ot_recon.core import pcap, passive, drift, zones, demo, engine, jobs, reviews
+from ot_recon.core import applicability, drift, engine, history, jobs, reviews, runner
 
 
 def banner():
@@ -73,6 +61,11 @@ def build_parser():
     )
     parser.add_argument("--version", action="version", version=f"ot-recon v{__version__}")
 
+    return register_commands(parser)
+
+
+def register_commands(parser):
+    """One argument contract for argparse, Gooey and the local web API."""
     subparsers = parser.add_subparsers(dest="command")
 
     # --- scan ---
@@ -293,6 +286,9 @@ def build_parser():
         help="Max number of snapshots to list, most recent first (default: 20)"
     )
 
+    history_p.add_argument("--migrate", help="Copy a snapshot to the current schema without changing the source")
+    history_p.add_argument("--out", help="New JSON file for --migrate (must not exist)")
+
     # --- report ---
     report_p = subparsers.add_parser(
         "report", help="Render a detailed HTML report from a saved scan snapshot (no rescan)"
@@ -433,21 +429,7 @@ def _local_iso():
 _utcnow_iso = _local_iso
 
 
-def _unique_path(path: Path) -> Path:
-    """Ensure path does not overwrite an existing file by appending _1, _2, etc."""
-    if not path.exists():
-        return path
-    parent = path.parent
-    stem = path.stem
-    suffix = path.suffix
-    counter = 1
-    while True:
-        candidate = parent / f"{stem}_{counter}{suffix}"
-        if not candidate.exists():
-            return candidate
-        counter += 1
-
-
+_unique_path = engine.unique_path
 _resolve_output_base = engine.resolve_output_base
 
 
@@ -462,45 +444,45 @@ def _open_audit(config, prefix="scan"):
 
 
 def _render_scan_console(data, scan_ctx):
-    """Console rendering for an active scan; called by scan_job at the old point."""
     generate_report(data)
     print_coverage_summary(data, scan_ctx)
+    if scan_ctx.get("mode") == "passive":
+        print_segmentation_summary(data, scan_ctx)
+
+
+def _console_job(command, args, **options):
+    """Translate engine outcomes to the existing CLI and desktop conventions."""
+    job = jobs.Job(command) if command == "diff" else jobs.ConsoleJob(command)
+    try:
+        result = getattr(engine, f"{command}_job")(args, job, **options)
+    except engine.ExitCode as exc:
+        raise SystemExit(exc.code) from exc
+    except engine.EngineError as exc:
+        machine = command == "review" or (command == "drift" and args.format in ("csv", "json"))
+        print(f"[-] {exc}", file=sys.stderr if machine else sys.stdout)
+        if isinstance(exc, engine.SnapshotUnavailable):
+            return None
+        raise SystemExit(exc.code) from exc
+    job.emit("result", **result.to_dict())
+    return result
 
 
 def run_scan(args):
-    """CLI wrapper for engine.scan_job: same console output and exit codes."""
-    job = jobs.ConsoleJob("scan")
-    try:
-        result = engine.scan_job(args, job, on_report=_render_scan_console)
-    except engine.EngineError as e:
-        print(f"[-] {e}")
-        raise SystemExit(e.code)
-    except engine.ExitCode as e:
-        raise SystemExit(e.code)
-
-    job.emit("result", **result.to_dict())
+    _console_job("scan", args, on_report=_render_scan_console)
 
 
 def run_review(args):
-    try:
-        engine.review_job(args, jobs.ConsoleJob("review"))
-    except engine.EngineError as exc:
-        print(f"[-] {exc}", file=sys.stderr)
-        raise SystemExit(exc.code) from exc
+    _console_job("review", args)
 
 
 def run_drift(args):
-    try:
-        result = engine.drift_job(args, jobs.ConsoleJob("drift"))
-    except engine.EngineError as exc:
-        print(f"[-] {exc}", file=sys.stderr if args.format in ("csv", "json") else sys.stdout)
-        raise SystemExit(exc.code) from exc
+    result = _console_job("drift", args)
     if drift.at_least(result.data["drift"], args.fail_on):
         raise SystemExit(3)
 
 
 def _export(data, scan_ctx, out_format, args, outfile=None, keep_snapshots=None):
-    """Export for the pipelines still in main.py; uses main.OUTPUT_DIR."""
+    """Compatibility wrapper for callers of the original CLI export helper."""
 
     try:
         return engine.export_outputs(data, scan_ctx, out_format, args, outfile,
@@ -513,193 +495,29 @@ def _export(data, scan_ctx, out_format, args, outfile=None, keep_snapshots=None)
 
 
 def run_passive(args):
-    """Analyse a capture file. Sends nothing; the active scan is untouched."""
-
-    config = load_config(args.config)
-    cve_config = dict(config.get("cve", {}))
-    if getattr(args, "cve_live", None) is not None:
-        cve_config["live_lookup"] = args.cve_live
-    if getattr(args, "cve_timeout", None) is not None:
-        cve_config["request_timeout"] = args.cve_timeout
-    scope = config.get("scope", {}).get("allowed") or None
-
-    capture_path = Path(args.pcap)
-
-    if not capture_path.is_file():
-        print(f"[-] Capture file not found: {capture_path}")
-        raise SystemExit(2)
-
-    started = _local_iso()
-    print(f"[+] Passive discovery: {capture_path}")
-    print("[+] No packets are sent - this reads traffic that was already captured")
-
-    try:
-        capture = passive.read_capture(capture_path, scope=scope)
-        data = capture["hosts"]
-    except pcap.PcapError as e:
-        print(f"[-] {e}")
-        raise SystemExit(2)
-
-    quality = capture["quality"]
-    counted = quality["decoded"]
-    print(passive.quality_line(quality))
-
-    if not data:
-        for warning in quality["warnings"]:
-            print(f"[!] Capture quality: {warning}")
-        print(f"[-] {counted} packet(s) read, no hosts found.")
-        print("    Passive mode needs a copy of segment traffic (mirror/SPAN port "
-              "or a tap); a capture taken on the analysis host only shows itself.")
-        raise SystemExit(1)
-
-    print(f"[+] {counted} packet(s) analysed, {len(data)} host(s) observed")
-
-    data = enrich(data)
-    data = classify(data)
-    data = assess_risk(data, cve_config=cve_config, verbose=getattr(args, "verbose", False))
-    data = applicability.annotate(data)
-
-    summary = passive.capture_summary(counted, data)
-    summary["quality"] = quality
-    tcp_ports = sorted({p["port"] for h in data for p in h["ports"] if p.get("transport") == "tcp"})
-    udp_ports = sorted({p["port"] for h in data for p in h["ports"] if p.get("transport") == "udp"})
-
-    scan_ctx = {
-        "tool_version": __version__,
-        "nmap_version": None,
-        "operator": runner.current_user(),
-        "target": str(capture_path),
-        "mode": "passive",
-        "started": started,
-        "finished": _local_iso(),
-        "deep_inspection": False,
-        "profile": {
-            "name": "passive",
-            "description": "Read-only analysis of captured traffic",
-            "settings": {},
-        },
-        "tcp_ports": tcp_ports,
-        "udp_ports": udp_ports,
-        "udp_scanned": True,
-        "cve_live": bool(cve_config.get("live_lookup")),
-        "exclude_self": False,
-        "excluded": [],
-        "scope": {"allowed": scope} if scope else None,
-        "hosts_discovered": len(data),
-        "commands_run": 0,
-        "audit_log": None,
-        "passive": summary,
-    }
-
-    coverage.annotate(data, scan_ctx)
-
-    policy = zones.load_policy(config)
-    if policy:
-        zones.annotate(data, scan_ctx, policy, flows=capture.get("flows"))
-
-    generate_report(data)
-    print_coverage_summary(data, scan_ctx)
-    print_segmentation_summary(data, scan_ctx)
-
-    out_format = args.format or config["output"]["format"]
-    outfile = args.outfile or config["output"]["outfile"]
-
-    _export(data, scan_ctx, out_format, args, outfile,
-            keep_snapshots=config["output"].get("keep_snapshots"))
+    _console_job("passive", args, on_report=_render_scan_console)
 
 
 def run_demo(args):
-    """Render the demonstration HTML report from synthetic data. Sends nothing."""
-
-    path, hosts, _scan_ctx = demo.generate_demo_report(getattr(args, "out", None))
-    print(f"[+] Demonstration report written to {path} ({len(hosts)} synthetic asset(s))")
+    _console_job("demo", args)
 
 
 def run_report(args):
-    snapshots = history.list_snapshots()
-
-    if args.snapshot:
-        path = Path(args.snapshot)
-    elif snapshots:
-        path = snapshots[-1]
-    else:
-        print("[-] No saved snapshots yet. Run 'ot-recon scan <target>' first.")
-        return
-
-    try:
-        snap = history.load_snapshot(path)
-    except FileNotFoundError:
-        print(f"[-] Snapshot file not found: {path}")
-        return
-    except ValueError as e:
-        print(f"[-] Snapshot is not valid JSON ({path}): {e}")
-        return
-
-    hosts = snap.get("hosts", [])
-    scan_ctx = snap.get("scan")
-
-    diff = prev_ts = None
-    if getattr(args, "baseline", None):
-        try:
-            diff, prev_ts = engine.report_comparison(args, snap)
-        except engine.EngineError as exc:
-            print(f"[-] {exc}")
-            raise SystemExit(exc.code) from exc
-    elif not args.no_diff:
-        try:
-            idx = [s.resolve() for s in snapshots].index(path.resolve())
-        except ValueError:
-            idx = -1
-        if idx > 0:
-            try:
-                prev = history.load_snapshot(snapshots[idx - 1])
-                diff = history.compare_snapshots(prev, snap)
-                prev_ts = prev.get("timestamp")
-            except Exception:
-                diff = None
-
-    out = _unique_path(Path(args.out) if args.out else OUTPUT_DIR / "report.html")
-    out.parent.mkdir(parents=True, exist_ok=True)
-
-    export_html(hosts, out, scan_ctx=scan_ctx, diff=diff,
-                previous_timestamp=prev_ts, snapshot_timestamp=snap.get("timestamp"))
+    _console_job("report", args)
 
 
 def run_diff(args):
-    try:
-        result = engine.diff_job(args, jobs.Job("diff"))
-    except engine.EngineError as exc:
-        print(f"[-] {exc}")
-        if reviews.approved(args.from_snapshot) or isinstance(exc.__cause__, ValueError):
-            raise SystemExit(exc.code) from exc
-        return
-    data = result.data
-    generate_diff_report(data, data["baseline_timestamp"], data["latest_timestamp"])
+    result = _console_job("diff", args)
+    if result is not None:
+        data = result.data
+        generate_diff_report(data, data["baseline_timestamp"], data["latest_timestamp"])
 
 
 def run_history(args):
-    snapshots = history.list_snapshots()
-
-    if not snapshots:
-        print("[-] No saved snapshots yet. Run 'ot-recon scan <target>' first.")
-        return
-
-    print(f"[+] {len(snapshots)} snapshot(s) found (showing up to {args.limit}, most recent first):\n")
-
-    for path in list(reversed(snapshots))[:args.limit]:
-        snap = history.load_snapshot(path)
-        ts = snap.get("timestamp", path.stem)
-        count = snap.get("host_count", len(snap.get("hosts", [])))
-        high_sev_hosts = sum(
-            1 for h in snap.get("hosts", [])
-            if h.get("risk_severity") in ("Critical", "High")
-        )
-        print(f"  {ts}  |  {count} host(s)  |  {high_sev_hosts} Critical/High  |  {path}")
+    _console_job("history", args)
 
 
 def _poc_dir(config):
-    from pathlib import Path
-
     raw = (config.get("poc") or {}).get("directory") or "pocs"
     path = Path(raw)
     return path if path.is_absolute() else PROJECT_ROOT / path
@@ -707,8 +525,6 @@ def _poc_dir(config):
 
 def _load_json_arg(value):
     """Accept either a path to a JSON file or an inline JSON value."""
-    import json
-    from pathlib import Path
 
     text = str(value).strip()
 
@@ -727,7 +543,7 @@ def _select_host(loaded, ip=None):
     host dict. Raises ValueError when the choice is ambiguous or missing."""
 
     if isinstance(loaded, dict) and isinstance(loaded.get("hosts"), list):
-        hosts = loaded["hosts"]
+        hosts = history.migrate_snapshot(loaded)["hosts"]
     elif isinstance(loaded, list):
         hosts = loaded
     elif isinstance(loaded, dict):
@@ -754,23 +570,13 @@ def run_tags(args):
     """CLI wrapper for engine.tags_job: same console output and exit codes."""
     from ot_recon.core import tags
 
-    job = jobs.ConsoleJob("tags")
-    try:
-        result = engine.tags_job(args, job)
-    except engine.EngineError as e:
-        print(f"[-] {e}")
-        raise SystemExit(e.code)
-
-    job.emit("result", **result.to_dict())
-
+    result = _console_job("tags", args)
     if result.output_format in ("table", "all"):
         print(tags.format_result(result.data))
 
 
 def run_poc_command(args):
     """Dispatch `ot-recon poc ...` (list / scaffold / assess / validate)."""
-
-    import json
 
     from ot_recon.core import poc
 

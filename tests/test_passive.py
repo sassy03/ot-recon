@@ -4,6 +4,7 @@ import sys
 import pytest
 
 from ot_recon import main as main_module
+from ot_recon.core import engine as engine_module
 from ot_recon.core import enricher, pcap, passive
 
 
@@ -236,7 +237,7 @@ def test_capture_summary_counts_protocols(tmp_path):
 def test_passive_command_exports_without_touching_the_network(tmp_path, monkeypatch, capsys):
     capture = _write_pcap(tmp_path / "c.pcap", [_udp_frame("192.168.10.5", "192.168.10.1", 44818, 52000, _enip_list_identity())])
 
-    monkeypatch.setattr(main_module, "OUTPUT_DIR", tmp_path / "output")
+    monkeypatch.setattr(engine_module, "OUTPUT_DIR", tmp_path / "output")
     monkeypatch.setattr(sys, "argv", [
         "ot-recon", "passive", "--pcap", str(capture),
         "--format", "json", "--no-history",
@@ -289,14 +290,14 @@ def test_passive_command_passes_cve_flags_to_risk(tmp_path, monkeypatch):
         tmp_path / "c.pcap",
         [_udp_frame("192.168.10.5", "192.168.10.1", 44818, 52000, _enip_list_identity())],
     )
-    monkeypatch.setattr(main_module, "OUTPUT_DIR", tmp_path / "output")
+    monkeypatch.setattr(engine_module, "OUTPUT_DIR", tmp_path / "output")
     captured = {}
 
     def fake_risk(data, cve_config=None, verbose=False):
         captured["cve_config"] = cve_config
         return data
 
-    monkeypatch.setattr(main_module, "assess_risk", fake_risk)
+    monkeypatch.setattr(engine_module, "assess_risk", fake_risk)
     monkeypatch.setattr(sys, "argv", [
         "ot-recon", "passive", "--pcap", str(capture),
         "--no-history", "--cve-live", "--cve-timeout", "7",

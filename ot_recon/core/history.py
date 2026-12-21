@@ -22,6 +22,7 @@ HISTORY_DIR = OUTPUT_DIR / "history"
 # Snapshot filenames sort correctly as strings because of this format.
 _TS_FORMAT = "%Y%m%d_%H%M%S"
 
+
 def _now_ts():
     return datetime.now().astimezone().strftime(_TS_FORMAT)
 

@@ -98,6 +98,18 @@
     <label id="to-row" hidden>To snapshot
       <input id="to" placeholder="optional: newer snapshot">
     </label>
+    <label id="history-action-row" hidden>History action
+      <select id="history-action">
+        <option value="list">List snapshots</option>
+        <option value="migrate">Save upgraded copy</option>
+      </select>
+    </label>
+    <label id="migrate-row" hidden>Source snapshot
+      <input id="migrate" placeholder="File, name or timestamp">
+    </label>
+    <label id="migration-out-row" hidden>New JSON file
+      <input id="migration-out" placeholder="New file outside history">
+    </label>
     <label id="limit-row" hidden>Limit
       <input id="limit" type="number" min="1" value="20">
     </label>
