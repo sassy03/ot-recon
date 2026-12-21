@@ -112,7 +112,10 @@ def ingest(site, source):
                 observation = db.execute("""INSERT INTO observations(run,ip,evidence,asset,reason,candidates)
                     VALUES(?,?,?,?,?,?)""", (run, ip, dump(rows[ip]), asset, reason,
                                               dump([label(a) for a in candidates]))).lastrowid
-                record(db, site, asset, observation, "observed" if asset else "pending", reason=reason)
+                if asset:
+                    observe(db, site, asset, observation, reason)
+                else:
+                    record(db, site, None, observation, "pending", reason=reason)
         return {"site": site, "run": run, "replay": not fresh,
                 "observations": observations(db, site, "o.run=?", run)}
 
@@ -129,3 +132,56 @@ def observations(db, site, condition, *params):
             item[key] = json.loads(item[key])
         rows.append(item)
     return rows
+
+
+def observe(db, site, asset, observation, reason):
+    revived = db.execute("UPDATE assets SET retired=0 WHERE site=? AND id=? AND retired=1",
+                         (site, asset)).rowcount
+    record(db, site, asset, observation, "reappeared" if revived else "observed", reason=reason)
+
+
+def lookup(db, site, identifier):
+    if not re.fullmatch(r"ASSET-[0-9]{6,18}", identifier or ""):
+        raise ValueError("Supply an asset --id such as ASSET-000001.")
+    asset = db.execute("SELECT * FROM assets WHERE site=? AND id=?",
+                       (site, int(identifier[6:]))).fetchone()
+    if not asset:
+        raise ValueError("Unknown asset in this site.")
+    return asset
+
+
+def summary(asset, rows):
+    last = rows[-1] if rows else None
+    return {"id": label(asset["id"]), "status": "unlinked" if not rows else
+            "retired" if asset["retired"] else "active",
+            "observations": len(rows), "latest_ip": last["ip"] if last else None,
+            "addresses": list(dict.fromkeys(row["ip"] for row in rows))}
+
+
+def inspect(site, action, identifier=None):
+    from ot_recon.core.lifecycle import transitions
+
+    with registry(site) as db:
+        result = {"site": site}
+        if action == "conflicts":
+            result["pending"] = observations(db, site, "o.asset IS NULL")
+        elif action == "list":
+            result["assets"] = []
+            for asset in db.execute("SELECT * FROM assets WHERE site=? ORDER BY id", (site,)):
+                rows = db.execute("SELECT ip FROM observations WHERE asset=? ORDER BY run",
+                                  (asset["id"],)).fetchall()
+                result["assets"].append(summary(asset, rows))
+        elif action in ("show", "timeline"):
+            asset = lookup(db, site, identifier)
+            rows = observations(db, site, "o.asset=?", asset["id"])
+            result.update(summary(asset, rows))
+            result["latest"] = rows[-1] if rows else None
+            if action == "timeline":
+                result["timeline"] = list(transitions(rows))
+                result["journal"] = [
+                    dict(row, detail=json.loads(row["detail"])) for row in db.execute(
+                        """SELECT id,observation,kind,detail,operator,recorded FROM journal
+                           WHERE site=? AND asset=? ORDER BY id""", (site, asset["id"]))]
+        else:
+            raise ValueError("Unknown asset action.")
+        return result
