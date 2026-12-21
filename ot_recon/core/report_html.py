@@ -19,6 +19,7 @@ from collections import Counter
 from datetime import datetime, timezone
 
 from ot_recon import __version__
+from ot_recon.core.drift import evidence_notes
 from ot_recon.core.coverage import s7_cpu_state, s7_protection_reply_detail
 from ot_recon.core.risk import (
     DETECTION_LEVELS, SEVERITY_ORDER, SEVERITY_WEIGHTS, ASSET_MULTIPLIERS,
@@ -1029,18 +1030,26 @@ def _section_changes(diff, previous_timestamp):
         return out[0] + '<p class="muted">No previous scan was available to compare against.</p>'
 
     out.append(f'<p class="muted">Compared with the scan from {_e(previous_timestamp or "an earlier run")}.</p>')
-    if not (diff["new_hosts"] or diff["removed_hosts"] or diff["host_changes"]):
+    for reason in diff.get("limitations", []):
+        out.append(f"<p><b>Limited comparison:</b> {_e(reason)}</p>")
+    unseen = diff.get("unobserved_hosts", [])
+    if unseen:
+        out.append(f'<p><b>Hosts not observed:</b> {_e(", ".join(unseen))}</p>')
+    if not (unseen or diff["new_hosts"] or diff["removed_hosts"] or diff["host_changes"]):
+        if diff.get("limitations"):
+            return "".join(out) + "<p>No differences observed in available evidence.</p>"
         return "".join(out) + "<p>No changes detected.</p>"
 
     if diff["new_hosts"]:
         out.append(f'<p><b>New hosts ({len(diff["new_hosts"])}):</b> {_e(", ".join(diff["new_hosts"]))}</p>')
     if diff["removed_hosts"]:
-        out.append(f'<p><b>No longer responding ({len(diff["removed_hosts"])}):</b> {_e(", ".join(diff["removed_hosts"]))}</p>')
+        out.append(f'<p><b>Hosts no longer seen ({len(diff["removed_hosts"])}):</b> {_e(", ".join(diff["removed_hosts"]))}</p>')
 
     for ip, ch in sorted(diff["host_changes"].items()):
-        items = []   # every entry is escaped HTML
+        items = [_e(note) for _, note in evidence_notes(ch)]
         if ch.get("new_ports"):
-            items.append(_e("Ports opened: " + ", ".join(f"{p}/{t}" for p, t in ch["new_ports"])))
+            label = "Newly observed ports: " if diff.get("limitations") else "Ports opened: "
+            items.append(_e(label + ", ".join(f"{p}/{t}" for p, t in ch["new_ports"])))
         if ch.get("closed_ports"):
             items.append(_e("Ports closed: " + ", ".join(f"{p}/{t}" for p, t in ch["closed_ports"])))
         for field in ("vendor", "model", "firmware"):

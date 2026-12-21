@@ -1,8 +1,14 @@
 """Evidence-aware comparisons use saved metadata, never live transports."""
 
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
 import pytest
 
-from ot_recon.core import alerting, drift, history
+from ot_recon import main
+from ot_recon.core import alerting, drift, engine, history, jobs, reporter, report_html
 
 
 IP = "10.0.0.1"
@@ -100,3 +106,79 @@ def test_direct_firmware_evidence_still_gates():
     result = drift.analyse(history.compare_snapshots(snapshot(), new), new["hosts"])
     assert drift.at_least(result, "high")
     assert result["events"][0]["kind"] == "firmware_change"
+
+
+@pytest.fixture
+def saved_pair(tmp_path, monkeypatch):
+    monkeypatch.setattr(history, "HISTORY_DIR", tmp_path)
+    old = history.save_snapshot(snapshot()["hosts"], meta=ACTIVE)
+    new = history.save_snapshot(snapshot(PASSIVE, firmware=None, risks=[])["hosts"], meta=PASSIVE)
+    return str(old), str(new)
+
+
+@pytest.mark.parametrize("fmt", ["csv", "json"])
+def test_cli_and_web_jobs_agree(saved_pair, monkeypatch, capsys, fmt):
+    old, new = saved_pair
+    capsys.readouterr()
+    monkeypatch.setattr(sys, "argv", ["ot-recon", "drift", "--baseline", old, "--latest", new,
+                                      "--format", fmt, "--fail-on", "low"])
+    main.main()
+    output = capsys.readouterr()
+    args = SimpleNamespace(baseline=old, latest=new, format=fmt)
+    result = engine.drift_job(args, jobs.Job("drift")).data["drift"]
+    if fmt == "json":
+        assert json.loads(output.out) == result
+    else:
+        assert output.out.splitlines() == alerting.events_csv(result["events"]).splitlines()
+        assert "Limited comparison" in output.err
+    assert result["worst"] == "info"
+    args = SimpleNamespace(from_snapshot=old, to_snapshot=new)
+    diff = engine.diff_job(args, jobs.Job("diff")).data
+    assert diff["limitations"] == result["limitations"]
+    assert diff["host_changes"][IP]["unverified_findings"] == [RISK]
+
+
+def test_reports_qualify_and_escape(capsys):
+    old = snapshot(risks=[{"finding": "<script>bad()</script>"}])
+    diff = history.compare_snapshots(old, snapshot(PASSIVE, risks=[]))
+    html = report_html._section_changes(diff, "older")
+    assert "Resolution unverified" in html and "RESOLVED" not in html
+    assert "&lt;script&gt;" in html and "<script>" not in html
+    reporter.generate_diff_report(diff, "older", "latest")
+    assert "Resolution unverified" in capsys.readouterr().out
+    absent = history.compare_snapshots(old, {"scan": PASSIVE, "hosts": []})
+    html = report_html._section_changes(absent, "older")
+    assert "Hosts not observed" in html and "No changes detected" not in html
+
+
+def test_retention_cannot_remove_baseline_before_gate(tmp_path, monkeypatch):
+    monkeypatch.setattr(history, "HISTORY_DIR", tmp_path / "history")
+    old = history.save_snapshot(snapshot()["hosts"], meta=ACTIVE)
+    args = SimpleNamespace(compare=str(old), fail_on_drift="high", report_name=str(tmp_path / "test"))
+    rendered = []
+    monkeypatch.setattr(engine, "export_html", lambda *a, **kw: rendered.append(kw["diff"]))
+    with pytest.raises(SystemExit) as exc:
+        main._export(snapshot(firmware="2.0")["hosts"], PASSIVE, "html", args, keep_snapshots=1)
+    assert exc.value.code == 3
+    assert not Path(old).exists()
+    assert rendered[0]["host_changes"][IP]["firmware_change"] == ("1.0", "2.0")
+
+
+def test_changed_exclusions_limit_missing_host_conclusions():
+    latest = {"scan": dict(ACTIVE, excluded=[IP]), "hosts": []}
+    diff = history.compare_snapshots(snapshot(), latest)
+    assert diff["unobserved_hosts"] == [IP]
+    assert drift.analyse(diff, [])["worst"] == "info"
+
+
+def test_missing_port_plan_cannot_verify_resolution():
+    scan = {"target": IP, "mode": "active"}
+    diff = history.compare_snapshots(snapshot(scan), snapshot(scan, risks=[]))
+    assert diff["host_changes"][IP]["unverified_findings"] == [RISK]
+
+
+def test_missing_inventory_is_not_an_empty_inventory(tmp_path):
+    path = tmp_path / "invalid.json"
+    path.write_text("{}")
+    with pytest.raises(ValueError, match="host list"):
+        history.load_snapshot(path)

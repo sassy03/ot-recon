@@ -3,6 +3,8 @@ from rich.markup import escape as _e
 from rich.table import Table
 from rich import box
 
+from ot_recon.core.drift import evidence_notes
+
 # Explicit width rather than auto-detecting the terminal: headless/CI
 # environments and narrow terminals otherwise truncate IP/vendor columns
 # into unreadable ellipses.
@@ -204,6 +206,11 @@ def generate_diff_report(diff, old_ts=None, new_ts=None):
 
     console.print(f"\n[bold cyan]{header}[/bold cyan]\n")
 
+    for reason in diff.get("limitations", []):
+        console.print(f"Limited comparison: {reason}", markup=False)
+    for ip in diff.get("unobserved_hosts", []):
+        console.print(f"Host not observed: {ip}", markup=False)
+
     if diff["new_hosts"]:
         console.print(f"[bold green]+ New hosts ({len(diff['new_hosts'])})[/bold green]")
         for ip in diff["new_hosts"]:
@@ -221,6 +228,9 @@ def generate_diff_report(diff, old_ts=None, new_ts=None):
 
         for ip, change in host_changes.items():
             console.print(f"\n[bold]{ip}[/bold]")
+
+            for _, note in evidence_notes(change):
+                console.print(f"  {note}", markup=False)
 
             if "severity_change" in change:
                 old_sev, new_sev = change["severity_change"]
@@ -254,7 +264,10 @@ def generate_diff_report(diff, old_ts=None, new_ts=None):
                 cve = f" ({f['cve']})" if f.get("cve") else ""
                 console.print(f"  [dim]- resolved: {f['finding']}{cve}[/dim]")
 
-    if not diff["new_hosts"] and not diff["removed_hosts"] and not host_changes:
+    if not (diff["new_hosts"] or diff["removed_hosts"] or host_changes or diff.get("unobserved_hosts")):
+        if diff.get("limitations"):
+            console.print("No differences observed in available evidence.")
+            return
         console.print("[green]No changes detected since the previous scan.[/green]")
 
 

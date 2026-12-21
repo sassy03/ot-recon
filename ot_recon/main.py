@@ -498,7 +498,7 @@ def run_drift(args):
     old_hosts = old_snapshot.get("hosts", [])
     new_hosts = new_snapshot.get("hosts", [])
 
-    diff = history.diff_snapshots(old_hosts, new_hosts)
+    diff = history.compare_snapshots(old_snapshot, new_snapshot)
     result = drift.analyse(diff, new_hosts)
 
     # Human context goes to stderr for machine-readable formats so a pipe or a
@@ -519,6 +519,8 @@ def run_drift(args):
     if args.format == "json":
         print(json.dumps(result, indent=2, default=str))
     elif args.format == "csv":
+        for reason in result.get("limitations", []):
+            print(f"[i] Limited comparison: {reason}", file=sys.stderr)
         print(alerting.events_csv(result["events"]), end="")
     else:
         for line in drift.format_lines(result):
@@ -535,8 +537,11 @@ def run_drift(args):
 def _export(data, scan_ctx, out_format, args, outfile=None, keep_snapshots=None):
     """Export for the pipelines still in main.py; uses main.OUTPUT_DIR."""
 
-    return engine.export_outputs(data, scan_ctx, out_format, args, outfile,
-                                 keep_snapshots, output_dir=OUTPUT_DIR)
+    try:
+        return engine.export_outputs(data, scan_ctx, out_format, args, outfile,
+                                     keep_snapshots, output_dir=OUTPUT_DIR)
+    except engine.ExitCode as exc:
+        raise SystemExit(exc.code) from exc
 
 
 def run_passive(args):
@@ -676,7 +681,7 @@ def run_report(args):
         if idx > 0:
             try:
                 prev = history.load_snapshot(snapshots[idx - 1])
-                diff = history.diff_snapshots(prev["hosts"], hosts)
+                diff = history.compare_snapshots(prev, snap)
                 prev_ts = prev.get("timestamp")
             except Exception:
                 diff = None
@@ -706,11 +711,14 @@ def run_diff(args):
     try:
         old_snap = history.load_snapshot(old_path)
         new_snap = history.load_snapshot(new_path)
+    except ValueError as e:
+        print(f"[-] Could not read snapshot: {e}")
+        raise SystemExit(2) from e
     except FileNotFoundError as e:
         print(f"[-] Snapshot file not found: {e}")
         return
 
-    diff = history.diff_snapshots(old_snap["hosts"], new_snap["hosts"])
+    diff = history.compare_snapshots(old_snap, new_snap)
     generate_diff_report(diff, old_snap.get("timestamp"), new_snap.get("timestamp"))
 
 

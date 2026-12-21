@@ -266,25 +266,10 @@ def reachability_flows(data, policy, local_ips=None):
     return flows
 
 
-def _diff_against_previous(data):
-    """(diff, previous_timestamp) vs the most recent saved snapshot, or
-    (None, None) if there isn't a usable one."""
-    try:
-        snapshots = history.list_snapshots()
-        if not snapshots:
-            return None, None
-        prev = history.load_snapshot(snapshots[-1])
-        return history.diff_snapshots(prev["hosts"], data), prev.get("timestamp")
-    except Exception:
-        return None, None
-
-
-def _diff_against(path, data):
-    """(diff, baseline timestamp) against one saved snapshot."""
-
-    snapshot = history.load_snapshot(path)
-
-    return history.diff_snapshots(snapshot.get("hosts", []), data), snapshot.get("timestamp")
+def _compare_run(path, data, scan_ctx):
+    baseline = history.load_snapshot(path)
+    current = {"hosts": data, "scan": scan_ctx}
+    return history.compare_snapshots(baseline, current), baseline.get("timestamp")
 
 
 def deliver_drift_alert(result, args, baseline_ts=None, host_count=None, job=None):
@@ -312,15 +297,8 @@ def deliver_drift_alert(result, args, baseline_ts=None, host_count=None, job=Non
         _log(job, f"[-] Drift webhook failed: {detail}", level="stderr")
 
 
-def _report_drift(baseline_path, data, args, job=None):
-    """Report changes against an explicit baseline, and honour --fail-on-drift."""
-
-    try:
-        diff, baseline_ts = _diff_against(baseline_path, data)
-    except (OSError, ValueError) as e:
-        _log(job, f"[-] Could not compare against {baseline_path}: {e}")
-        return
-
+def _report_drift(baseline_path, baseline_ts, diff, data, args, job=None):
+    """Use the same comparison as HTML, even if retention pruned the baseline."""
     result = drift.analyse(diff, data)
 
     _log(job, f"[+] Drift since {baseline_ts or baseline_path.name}:")
@@ -379,20 +357,20 @@ def export_outputs(data, scan_ctx, out_format, args, outfile=None, keep_snapshot
         export_csv(data, path)
         _written("csv", path)
 
-    baseline_path = None
     compare = getattr(args, "compare", None)
-
-    if compare:
-        try:
+    diff = prev_ts = None
+    try:
+        if compare:
             baseline_path = history.find_snapshot(compare)
-        except FileNotFoundError as e:
-            _log(job, f"[-] {e}")
+            diff, prev_ts = _compare_run(baseline_path, data, scan_ctx)
+        elif out_format in ("html", "all"):
+            snapshots = history.list_snapshots()
+            if snapshots:
+                diff, prev_ts = _compare_run(snapshots[-1], data, scan_ctx)
+    except (OSError, ValueError) as e:
+        _log(job, f"[-] Could not compare snapshots: {e}")
 
     if out_format in ("html", "all"):
-        if baseline_path:
-            diff, prev_ts = _diff_against(baseline_path, data)
-        else:
-            diff, prev_ts = _diff_against_previous(data)
         path = base.with_suffix(".html")
         export_html(data, path, scan_ctx=scan_ctx,
                     diff=diff, previous_timestamp=prev_ts)
@@ -402,8 +380,8 @@ def export_outputs(data, scan_ctx, out_format, args, outfile=None, keep_snapshot
         snap_path = history.save_snapshot(data, meta=scan_ctx, keep=keep_snapshots)
         _written("snapshot", snap_path)
 
-    if baseline_path:
-        _report_drift(baseline_path, data, args, job=job)
+    if compare and diff is not None:
+        _report_drift(baseline_path, prev_ts, diff, data, args, job=job)
 
     return artifacts
 
@@ -539,6 +517,7 @@ def scan_job(args, job, on_report=None):
 
         scan_ctx = {
             "tool_version": __version__,
+            "mode": "active",
             "nmap_version": nmap_version,
             "operator": runner.current_user(),
             "target": args.target,
@@ -764,7 +743,7 @@ def diff_job(args, job):
     except (OSError, ValueError) as e:
         raise EngineError(f"Could not read snapshot: {e}")
 
-    diff = history.diff_snapshots(old_snap.get("hosts", []), new_snap.get("hosts", []))
+    diff = history.compare_snapshots(old_snap, new_snap)
     job.log(f"[+] Comparing {old_path} -> {new_path}")
     data = dict(diff)
     data["baseline_timestamp"] = old_snap.get("timestamp")
@@ -803,7 +782,7 @@ def drift_job(args, job):
     old_hosts = old_snapshot.get("hosts", [])
     new_hosts = new_snapshot.get("hosts", [])
 
-    diff = history.diff_snapshots(old_hosts, new_hosts)
+    diff = history.compare_snapshots(old_snapshot, new_snapshot)
     result = drift.analyse(diff, new_hosts)
 
     baseline_ts = old_snapshot.get("timestamp", baseline_path.name)
@@ -814,6 +793,8 @@ def drift_job(args, job):
     if args.format == "json":
         job.log(json.dumps(result, indent=2, default=str))
     elif args.format == "csv":
+        for reason in result.get("limitations", []):
+            job.log(f"[i] Limited comparison: {reason}", level="stderr")
         csv_text = alerting.events_csv(result["events"])
         for line in csv_text.splitlines():
             job.log(line)
@@ -861,7 +842,7 @@ def report_job(args, job):
         if idx > 0:
             try:
                 prev = history.load_snapshot(snapshots[idx - 1])
-                diff = history.diff_snapshots(prev["hosts"], hosts)
+                diff = history.compare_snapshots(prev, snap)
                 prev_ts = prev.get("timestamp")
             except Exception:
                 diff = None

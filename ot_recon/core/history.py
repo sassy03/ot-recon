@@ -113,6 +113,10 @@ def load_snapshot(path):
     with open(path, "r", encoding="utf-8") as f:
         payload = json.load(f)
 
+    if not isinstance(payload, dict) or not isinstance(payload.get("hosts"), list):
+        raise ValueError("Snapshot must contain a host list.")
+    if payload.get("scan") is not None and not isinstance(payload["scan"], dict):
+        raise ValueError("Invalid snapshot scan metadata.")
     payload.setdefault("schema_version", LEGACY_SCHEMA_VERSION)
     return payload
 
@@ -250,13 +254,15 @@ def _mode(scan):
 def _limitations(old, new):
     modes = _mode(old), _mode(new)
     reasons = []
-    if "unknown" in modes:
+    if any(mode not in ("active", "passive") for mode in modes):
         reasons.append("Acquisition metadata is incomplete.")
     if modes[0] != modes[1]:
         reasons.append("Acquisition modes differ.")
     if "passive" in modes:
         reasons.append("Passive capture silence cannot establish absence.")
     if modes == ("active", "active"):
+        if not new.get("tcp_ports") or "udp_scanned" not in new:
+            reasons.append("The active port plan is incomplete.")
         if not new.get("target") or any(old.get(k) != new.get(k) for k in
                                         ("target", "scope", "excluded", "exclude_self")):
             reasons.append("Target scope or exclusions differ or are unknown.")
@@ -274,7 +280,7 @@ def _port_assessed(scan, host, port, transport):
     if transport == "udp" and not scan.get("udp_scanned"):
         return False
     plan = scan.get(f"{transport}_ports") or []
-    entries = plan.split(",") if isinstance(plan, str) else plan
+    entries = plan if isinstance(plan, (list, tuple)) else str(plan).split(",")
     for entry in entries:
         start, _, end = str(entry).partition("-")
         try:
@@ -293,7 +299,7 @@ def _port_assessed(scan, host, port, transport):
 def compare_snapshots(old, new):
     """Qualify list-level deltas with acquisition context without mutating inputs."""
     before, after = old.get("scan") or {}, new.get("scan") or {}
-    diff = diff_snapshots(old.get("hosts", []), new.get("hosts", []))
+    diff = diff_snapshots(old["hosts"], new["hosts"])
     if not before and not after:
         return diff  # Preserve pre-metadata automation, including severity gates.
 
@@ -305,7 +311,7 @@ def compare_snapshots(old, new):
         diff["unobserved_hosts"] = diff["removed_hosts"]
         diff["removed_hosts"] = []
 
-    hosts = _index_by_ip(new.get("hosts", []))
+    hosts = _index_by_ip(new["hosts"])
     for ip, change in list(diff["host_changes"].items()):
         host = hosts[ip]
         coverage = host.get("coverage") or {}
