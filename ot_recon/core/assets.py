@@ -91,3 +91,41 @@ def register(db, site, path, snapshot):
                         VALUES(?,?,?,?,?,?)""",
                      (site, path.name, key, digest, stamp, scan.get("mode"))).lastrowid
     return run, True
+
+
+def ingest(site, source):
+    from ot_recon.core.reconciliation import reconcile
+
+    path = history.find_snapshot(source)
+    snapshot = history.load_current_snapshot(path)
+    rows = inventory(snapshot)
+    with registry(site) as db:
+        run, fresh = register(db, site, path, snapshot)
+        if fresh:
+            previous = db.execute("""SELECT o.asset,o.ip,o.evidence FROM observations o
+                JOIN runs r ON r.id=o.run WHERE r.site=? AND o.asset IS NOT NULL ORDER BY o.run""",
+                                  (site,))
+            prior = ((a, ip, json.loads(raw)) for a, ip, raw in previous)
+            for ip, asset, reason, candidates in reconcile(prior, rows):
+                if reason == "first_seen":
+                    asset = db.execute("INSERT INTO assets(site) VALUES(?)", (site,)).lastrowid
+                observation = db.execute("""INSERT INTO observations(run,ip,evidence,asset,reason,candidates)
+                    VALUES(?,?,?,?,?,?)""", (run, ip, dump(rows[ip]), asset, reason,
+                                              dump([label(a) for a in candidates]))).lastrowid
+                record(db, site, asset, observation, "observed" if asset else "pending", reason=reason)
+        return {"site": site, "run": run, "replay": not fresh,
+                "observations": observations(db, site, "o.run=?", run)}
+
+
+def observations(db, site, condition, *params):
+    sql = """SELECT o.id AS observation, o.asset, o.ip, o.reason, o.candidates, o.evidence,
+                    r.id AS run, r.source, r.stamp, r.mode, r.digest
+             FROM observations o JOIN runs r ON o.run=r.id WHERE r.site=? AND """
+    rows = []
+    for row in db.execute(sql + condition + " ORDER BY o.id", (site, *params)):
+        item = dict(row)
+        item["asset"] = label(item["asset"]) if item["asset"] else None
+        for key in ("candidates", "evidence"):
+            item[key] = json.loads(item[key])
+        rows.append(item)
+    return rows
