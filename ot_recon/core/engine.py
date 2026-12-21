@@ -22,7 +22,7 @@ from uuid import uuid4
 
 from ot_recon import __version__
 from ot_recon.core import (
-    alerting, applicability, assets, coverage, demo, drift, evidence, guardrails, history, pcap,
+    alerting, applicability, assets, assurance, coverage, demo, drift, evidence, guardrails, history, pcap,
     passive, plan, profiles, reviews, runner, tags, zones,
 )
 from ot_recon.core.classifier import classify
@@ -509,11 +509,18 @@ def _finish_inventory(data, scan_ctx, config, args, job, on_report, *, flows=Non
         # Empty passive flow sets must never be replaced by active reachability.
         if scan_ctx["mode"] == "active":
             flows = reachability_flows(data, policy)
-        zones.annotate(data, scan_ctx, policy, flows=flows)
+        evaluation = zones.annotate(data, scan_ctx, policy, flows=flows)
     job.check_cancelled()
     scan_ctx["assessment"] = evidence.assessment(scan_ctx, config)
     for host in data:
         evidence.identify(host)
+    if policy:
+        for item in scan_ctx.get("segmentation_findings", []):
+            evidence.identify({"ip": item["ip"], "risks": [item]})
+        try:
+            scan_ctx["assurance"] = assurance.record(config, scan_ctx, policy, evaluation)
+        except ValueError as exc:
+            raise EngineError(f"Invalid segmentation exception: {exc}") from exc
     if on_report is not None:
         on_report(data, scan_ctx)
     job.check_cancelled()

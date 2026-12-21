@@ -147,6 +147,8 @@ def evaluate(hosts, policy, flows=None):
 
     allowed_pairs = {(c["from"], c["to"]) for c in policy["conduits"]}
     violations = []
+    observed = set()
+    crossings = 0
 
     for flow in flows or []:
 
@@ -159,7 +161,10 @@ def evaluate(hosts, policy, flows=None):
         if source_zone is None or target_zone is None or source_zone == target_zone:
             continue
 
-        if _permitted(policy, flow, source_zone, target_zone):
+        crossings += 1
+        matches = _matching(policy, flow, source_zone, target_zone)
+        if matches:
+            observed.update(matches)
             continue
 
         violations.append((flow, source_zone, target_zone))
@@ -201,7 +206,8 @@ def evaluate(hosts, policy, flows=None):
         "violations": len(violations),
     }
 
-    return {"findings": findings, "notes": notes, "summary": summary}
+    return {"findings": findings, "notes": notes, "summary": summary,
+            "observed": sorted(observed), "crossings": crossings}
 
 
 def annotate(hosts, scan_ctx, policy, flows=None):
@@ -227,17 +233,15 @@ def annotate(hosts, scan_ctx, policy, flows=None):
     return result
 
 
-def _permitted(policy, flow, source_zone, target_zone):
-
+def _matching(policy, flow, source_zone, target_zone):
     port = int(flow["port"])
+    return [i for i, c in enumerate(policy["conduits"])
+            if c["from"] == source_zone and c["to"] == target_zone
+            and (not c["ports"] or port in c["ports"])]
 
-    for conduit in policy["conduits"]:
-        if conduit["from"] != source_zone or conduit["to"] != target_zone:
-            continue
-        if not conduit["ports"] or port in conduit["ports"]:
-            return True
 
-    return False
+def _permitted(policy, flow, source_zone, target_zone):
+    return bool(_matching(policy, flow, source_zone, target_zone))
 
 
 def _finding_target(finding, host_by_ip):

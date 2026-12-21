@@ -582,6 +582,31 @@ ot-recon drift [--baseline <snapshot>] [--latest <snapshot>] [--format text|json
 
 ---
 
+### Historical policy assurance
+
+With a zone model, `scan.assurance` stores the effective networks, declared
+conduits, a content-derived revision, boundary crossing count, violation IDs
+and administrative exceptions. The original `segmentation.flows_checked`
+still counts all supplied flows. New reports use `assurance.crossings`.
+
+For each declaration, `traffic` means a passive observation matched it.
+`reachability` describes active assessment evidence. A match on one permitted
+port cannot verify an entire range or establish firewall compliance.
+`insufficient_evidence` means there was no matching observation.
+Comparisons show changed zones, added and removed declarations, evidence
+basis changes and violation IDs newly seen or no longer observed. A missing
+policy record yields insufficient history. Policy changes limit conclusions
+about resolved findings.
+
+Use the commented `segmentation_exceptions` example in `data/config.yaml`.
+Copy an exact violation ID and record the approving party, ticket and quoted
+ISO times with offsets. Start is inclusive, end exclusive. The decision is
+evaluated at assessment finish time and frozen in the snapshot, including
+whether it matched a current violation. Expiration concerns administrative
+approval at assessment time, independent of capture time and maintenance
+windows. These annotations are operator-supplied metadata. They do not
+authorize traffic, change severity or bypass drift gates.
+
 ### Evidence integrity
 
 ```bash

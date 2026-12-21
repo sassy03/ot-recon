@@ -3,6 +3,7 @@ from rich.markup import escape as _e
 from rich.table import Table
 from rich import box
 
+from ot_recon.core import assurance
 from ot_recon.core.identity import source_label
 from ot_recon.core.drift import evidence_notes, format_lines
 
@@ -223,6 +224,8 @@ def generate_diff_report(diff, old_ts=None, new_ts=None):
             console.print(line, markup=False)
         return
 
+    if diff.get("assurance"):
+        console.print(assurance.summary(diff["assurance"]), markup=False)
     for reason in diff.get("limitations", []):
         console.print(f"Limited comparison: {reason}", markup=False)
     for ip in diff.get("unobserved_hosts", []):
@@ -281,7 +284,7 @@ def generate_diff_report(diff, old_ts=None, new_ts=None):
                 cve = f" ({f['cve']})" if f.get("cve") else ""
                 console.print(f"  [dim]- resolved: {f['finding']}{cve}[/dim]")
 
-    if not (diff["new_hosts"] or diff["removed_hosts"] or host_changes or diff.get("unobserved_hosts")):
+    if not (diff.get("assurance") or diff["new_hosts"] or diff["removed_hosts"] or host_changes or diff.get("unobserved_hosts")):
         if diff.get("limitations"):
             console.print("No differences observed in available evidence.")
             return
@@ -327,11 +330,17 @@ def print_segmentation_summary(data, scan_ctx):
     ) or "-"
     console.print(f"Zones: {zone_counts}; unzoned hosts: {seg.get('unzoned', 0)}")
 
+    review = scan_ctx.get("assurance") or {}
+    if review:
+        missing = sum(c["status"] == "insufficient_evidence" for c in review["conduits"])
+        expired = sum(e["status"] == "expired" for e in review["exceptions"])
+        console.print(f"Policy {review['revision'][:12]} | {review['basis']} | "
+                      f"{missing} conduits without evidence | {expired} expired exceptions", markup=False)
     violations = seg.get("violations", 0)
     violation_style = "red" if violations else "green"
     console.print(
         f"Conduits declared: {seg.get('conduits_declared', 0)}; "
-        f"cross-zone flows checked: {seg.get('flows_checked', 0)}; "
+        f"cross-zone flows checked: {review.get('crossings', seg.get('flows_checked', 0))}; "
         f"violations: [{violation_style}]{violations}[/{violation_style}]"
     )
 

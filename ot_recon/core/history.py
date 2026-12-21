@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
+from ot_recon.core import assurance
 from ot_recon.core.identity import normalized
 from ot_recon.core.paths import OUTPUT_DIR
 from ot_recon.core.snapshot_schema import (
@@ -384,6 +385,11 @@ def compare_snapshots(old, new, *, detailed=True):
         return diff  # Preserve pre-metadata automation, including severity gates.
 
     reasons = _limitations(before, after)
+    policy_delta = assurance.compare(before, after) if detailed else None
+    if policy_delta:
+        diff["assurance"] = policy_delta
+        if policy_delta["status"] != "same_policy":
+            reasons.append("Segmentation policy differs or is unavailable.")
     if detailed and before.get("assessment") and after.get("assessment"):
         for key in ("settings", "rules", "knowledge", "policy"):
             if before["assessment"].get(key) != after["assessment"].get(key):

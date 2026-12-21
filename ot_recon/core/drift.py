@@ -10,6 +10,7 @@
 # Event severities use the same vocabulary as the risk engine, lower case:
 # critical > high > medium > low > info.
 
+from ot_recon.core import assurance
 from ot_recon.core.enricher import load_port_map
 
 _SEVERITY_ORDER = ("info", "low", "medium", "high", "critical")
@@ -170,6 +171,8 @@ def analyse(diff, new_hosts, *, include_fields=False):
     worst = max((e["severity"] for e in events), key=_rank, default=None)
 
     result = {"events": events, "counts": counts, "worst": worst}
+    if diff.get("assurance"):
+        result["assurance"] = diff["assurance"]
     if diff.get("limitations"):
         result["limitations"] = diff["limitations"]
     return result
@@ -192,10 +195,14 @@ def format_lines(result):
     """One console line per event, worst first; empty when nothing drifted."""
 
     notes = [f"[i] Limited comparison: {reason}" for reason in result.get("limitations", [])]
+    if result.get("assurance"):
+        notes.append(assurance.summary(result["assurance"]))
     review = result.get("review")
     if review:
         notes.append(f"[i] Approved baseline {review['baseline']} | "
                      f"{review['pending']} pending, {review['acknowledged']} acknowledged")
+    if not result.get("events") and result.get("assurance"):
+        return notes + ["[+] No host drift events."]
     if not result.get("events") and notes:
         return notes + ["[+] No differences observed in available evidence."]
     if not result.get("events"):

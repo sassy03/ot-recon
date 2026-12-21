@@ -301,6 +301,12 @@ for details.
 
 ### Zones & Conduits (IEC 62443-3-2)
 
+Configured assessments retain a versioned policy and per-conduit evidence.
+Comparisons separate policy changes from changes in observed violations.
+Time-limited exceptions are annotations and never suppress findings. See
+[historical policy assurance](docs/DOCUMENTATION.md#historical-policy-assurance).
+
+
 Describe the segmentation the site is *supposed* to have, and `ot-recon` checks
 the traffic it observed against it. This is opt-in: with no `zones:` block
 nothing changes.

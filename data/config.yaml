@@ -161,3 +161,12 @@ zones: {}
 #     - {from: enterprise, to: process, ports: [443]}
 #     - {from: dmz, to: process, ports: [102, 502, 44818]}
 conduits: []
+
+# Administrative annotations only. Keep ISO timestamps quoted.
+# segmentation_exceptions:
+#   - finding_id: "<full finding_id from scan.assurance.violations>"
+#     ticket: "WO-418"
+#     approved_by: "site engineering"
+#     start: "2026-06-01T08:00:00Z"
+#     end: "2026-06-02T08:00:00Z"
+segmentation_exceptions: []

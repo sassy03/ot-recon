@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 
 from ot_recon.core import drift, history, runner
 from ot_recon.core.paths import OUTPUT_DIR
+from ot_recon.core.instants import parse as _time, iso as _iso
 
 DATABASE = OUTPUT_DIR / "reviews.sqlite3"
 PREFIX = "approved:"
@@ -31,22 +32,6 @@ def _digest(data):
     canonical = json.loads(json.dumps(data, default=str))
     encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode()).hexdigest()
-
-
-def _time(value):
-    """Require absolute instants. Accept nanosecond capture times on Python 3.10."""
-    if not isinstance(value, str) or not re.fullmatch(
-        r"\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,9})?)?(?:Z|[+-]\d\d:[0-5]\d)", value
-    ):
-        raise ValueError("Use ISO 8601 with an explicit offset, e.g. 2026-06-01T09:00:00Z.")
-    fraction = re.search(r"\.(\d+)", value)
-    nanos = (fraction[1] if fraction else "").ljust(9, "0")
-    text = re.sub(r"\.\d+", "." + nanos[:6], value)
-    try:
-        instant = datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(timezone.utc)
-        return instant, int(nanos[6:])
-    except (OverflowError, ValueError) as exc:
-        raise ValueError("Invalid review time.") from exc
 
 
 @contextmanager
@@ -83,13 +68,6 @@ def _state(db, name):
     return {"name": name, "approval": entries[0], "revoked": entries[-1]["action"] == "revoke",
             "windows": list(windows.values()), "acknowledgements": acknowledgements,
             "history": entries}
-
-
-def _iso(precise):
-    instant, tail = precise
-    if not tail:
-        return instant.isoformat()
-    return instant.isoformat(timespec="microseconds")[:-6] + f"{tail:03d}+00:00"
 
 
 def _window(args):

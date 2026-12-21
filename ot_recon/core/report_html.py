@@ -19,6 +19,7 @@ import re
 from collections import Counter
 from datetime import datetime, timezone
 
+from ot_recon.core import assurance
 from ot_recon.core.identity import source_label
 from ot_recon import __version__
 from ot_recon.core.drift import evidence_notes
@@ -659,6 +660,7 @@ def _section_iec62443(data):
 
 
 def _section_segmentation(ctx):
+    review = ctx.get("assurance") or {}
     seg = ctx.get("segmentation")
     if not seg:
         return ""
@@ -672,11 +674,22 @@ def _section_segmentation(ctx):
         f'<tr><td>{_e(", ".join(f"{n} ({c})" for n, c in seg.get("zones", {}).items()) or "-")}</td>'
         f'<td>{seg.get("unzoned", 0)}</td>'
         f'<td>{seg.get("conduits_declared", 0)}</td>'
-        f'<td>{seg.get("flows_checked", 0)}</td>'
+        f'<td>{_e(review.get("crossings", seg.get("flows_checked", 0)))}</td>'
         f'<td>{_badge(str(seg.get("violations", 0)), "sev-critical" if seg.get("violations") else "cov-full")}</td></tr>'
         '</table>',
     ]
 
+    if review:
+        out.append(f'<p>Revision <code>{_e(review["revision"])}</code> / {_e(review["basis"])}</p>')
+        out.append('<table class="data"><tr><th>From</th><th>To</th><th>Ports</th><th>Evidence</th></tr>')
+        for row in review["conduits"]:
+            cells = (row["from"], row["to"], row["ports"] or "any", row["status"])
+            out.append("<tr>" + "".join(f"<td>{_e(c)}</td>" for c in cells) + "</tr>")
+        out.append("</table>")
+        if review["violations"] or review["exceptions"]:
+            out.append("<details><summary>Violation IDs and exception decisions</summary><pre>"
+                       + _e(json.dumps({k: review[k] for k in ("violations", "exceptions")}, indent=2))
+                       + "</pre></details>")
     for note in ctx.get("segmentation_notes", []):
         out.append(f'<p class="gap small">{_e(note)}</p>')
 
@@ -1116,10 +1129,14 @@ def _section_changes(diff, previous_timestamp):
     out.append(f'<p class="muted">Compared with the scan from {_e(previous_timestamp or "an earlier run")}.</p>')
     for reason in diff.get("limitations", []):
         out.append(f"<p><b>Limited comparison:</b> {_e(reason)}</p>")
+    if diff.get("assurance"):
+        out.append(f'<p>{_e(assurance.summary(diff["assurance"]))}</p>')
+        out.append("<details><summary>Policy comparison</summary><pre>"
+                   + _e(json.dumps(diff["assurance"], indent=2)) + "</pre></details>")
     unseen = diff.get("unobserved_hosts", [])
     if unseen:
         out.append(f'<p><b>Hosts not observed:</b> {_e(", ".join(unseen))}</p>')
-    if not (unseen or diff["new_hosts"] or diff["removed_hosts"] or diff["host_changes"]):
+    if not (diff.get("assurance") or unseen or diff["new_hosts"] or diff["removed_hosts"] or diff["host_changes"]):
         if diff.get("limitations"):
             return "".join(out) + "<p>No differences observed in available evidence.</p>"
         return "".join(out) + "<p>No changes detected.</p>"
