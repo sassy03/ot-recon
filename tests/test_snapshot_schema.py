@@ -65,6 +65,10 @@ def test_explicit_v1_id_and_legacy_approval_survive_upgrade(tmp_path):
 
     old = history.load_snapshot(FIXTURES / "v0.json")
     latest = history.load_snapshot(FIXTURES / "v1.json")
+    # A newly recognized serial change sorts before the previously acknowledged
+    # firmware event. The old event must retain its ordinal and identity.
+    old["hosts"].append({"ip": "10.0.0.0", "serial_number": "001"})
+    latest["hosts"].insert(0, {"ip": "10.0.0.0", "serial_number": "002"})
     latest["snapshot_id"] = "stable-run-id"
     approval = {"action": "approve", "digest": digest(old)}
     event = {"ip": "10.0.0.1", "kind": "firmware_change", "severity": "high",
@@ -81,7 +85,8 @@ def test_explicit_v1_id_and_legacy_approval_survive_upgrade(tmp_path):
             db.executemany("INSERT INTO journal(name, entry) VALUES (?, ?)",
                            [("line1", json.dumps(item)) for item in (approval, ack)])
         diff, _ = reviews.compare("approved:line1", history.migrate_snapshot(latest))
-        actual = diff["reviewed_drift"]["events"][0]
+        added, actual = diff["reviewed_drift"]["events"]
+        assert added["acknowledgement"] is None
         assert actual["event_id"] == event_id
         assert actual["acknowledgement"]["operator"] == "prior"
         assert db.execute("SELECT snapshot FROM baselines").fetchone()[0] == json.dumps(old)

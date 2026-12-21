@@ -38,3 +38,10 @@ fields["asset-action"].value = "list";
 context.syncForm();
 assert.equal(fields.note.required, false);
 assert.deepEqual([...context.buildArgs()], ["list", "--site=line1"]);
+
+fields["asset-action"].value = "timeline";
+context.syncForm();
+assert.equal(fields["out-row"].hidden, false);
+assert.deepEqual([...context.buildArgs()], ["timeline", "--site=line1", "--id=ASSET-000001"]);
+fields.out.value = "local report.html";
+assert.equal(context.buildArgs().at(-1), "--out=local report.html");

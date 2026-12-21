@@ -99,3 +99,60 @@ def test_timeline_export_escapes_notes_and_evidence(tmp_path):
     assert result.data["latest"]["digest"] in text
     with pytest.raises(engine.EngineError):
         engine.assets_job(args, jobs.Job("assets"))
+
+
+def test_archive_replay_and_migrated_copy(tmp_path):
+    from tests.test_snapshot_schema import FIXTURES
+    original = FIXTURES / "v0.json"
+    before = original.read_bytes()
+    converted = tmp_path / "converted.json"
+    history.migrate_copy(original, converted)
+    first = assets.ingest("a", original)
+    assert assets.ingest("a", converted) == dict(first, replay=True)
+    second = assets.ingest("a", FIXTURES / "v1.json")
+    pending = second["observations"][0]
+    assert pending["reason"] == "insufficient_identity"
+    identifier = first["observations"][0]["asset"]
+    assets.decide("a", "confirm", identifier, pending["observation"], "checked label")
+    linked = assets.inspect("a", "timeline", identifier)
+    assert linked["timeline"][1]["events"] == [
+        {"kind": "attribute_changed", "field": "firmware", "before": "1.0", "after": "2.0"}]
+    assert linked["latest"]["evidence"]["identity_evidence"]["firmware"][0]["count"] == 2
+    assert original.read_bytes() == before
+
+
+def test_duplicate_identifier_and_single_link_per_run(tmp_path):
+    source = saved(tmp_path, "one", DEVICE, dict(DEVICE, ip="10.0.0.2"))
+    a, b = assets.ingest("a", source)["observations"]
+    assert not a["asset"] and not b["asset"]
+    number = assets.decide("a", "separate", observation=a["observation"], note="first")["id"]
+    with pytest.raises(ValueError, match="within this snapshot"):
+        assets.decide("a", "confirm", number, b["observation"], "duplicate")
+    assert assets.inspect("a", "conflicts")["pending"] == [b]
+    assert assets.ingest("b", source)["site"] == "b"
+    with pytest.raises(ValueError):
+        assets.decide("a", "separate", observation=assets.inspect("b", "conflicts")["pending"][0]
+                      ["observation"], note="other site")
+    assert len(assets.inspect("a", "list")["assets"]) == 1
+
+
+def test_import_and_decisions_are_atomic(tmp_path, monkeypatch):
+    path = saved(tmp_path, "one", DEVICE)
+    with monkeypatch.context() as m:
+        def interrupt(*args, **kwargs):
+            raise OSError("journal unavailable")
+        m.setattr(assets, "record", interrupt)
+        with pytest.raises(OSError):
+            assets.ingest("line", path)
+    assert not assets.inspect("line", "list")["assets"]
+    assert assets.ingest("line", path)["replay"] is False
+
+
+def test_conflict_and_evidence_do_not_change_original_observations(tmp_path):
+    one = assets.ingest("a", saved(tmp_path, "one", DEVICE))["observations"][0]
+    disputed = dict(DEVICE, identity_conflicts={"serial_number": ["001", "002"]})
+    two = assets.ingest("a", saved(tmp_path, "two", disputed))["observations"][0]
+    assert two["reason"] == "conflicting_evidence"
+    assert assets.inspect("a", "show", one["asset"])["latest"] == one
+    assert assets.inspect("a", "conflicts")["pending"][0]["evidence"] == {
+        k: v for k, v in disputed.items() if k != "ip"}
