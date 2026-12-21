@@ -36,3 +36,12 @@ The Node check exercises form state and argument construction with a minimal
 DOM. CI runs Python 3.10 and 3.13 on Windows and Linux, with Flask installed
 on the 3.13 jobs. The CLI startup regression blocks optional imports in a
 fresh interpreter.
+
+## Asset lifecycle
+
+`assets.ingest` reads a current snapshot and commits the run, observations,
+associations and journal together. `reconciliation.reconcile` considers the
+previously linked inventory before assigning incoming rows. `lifecycle.transitions`
+derives changes from current links in import order. Keep the original decisions
+in the journal when correcting links. Test changes with `tests/test_assets.py`
+and `tests/test_reconciliation.py`.

@@ -582,6 +582,68 @@ ot-recon drift [--baseline <snapshot>] [--latest <snapshot>] [--format text|json
 
 ---
 
+### Asset registry
+
+The optional `assets` workflow reads saved snapshots. Normal acquisition,
+snapshot migration and approval never populate the registry implicitly.
+Select the same case-sensitive `--site` for each action (default `default`).
+Sites isolate matching and queries within one database. They share filesystem
+permissions. The site is chosen by the operator, independent of snapshot metadata.
+
+```bash
+ot-recon assets reconcile --site line1 --snapshot 20261120_090000
+ot-recon assets reconcile --site line1 --snapshot 20261121_090000
+ot-recon assets list --site line1
+ot-recon assets show --site line1 --id ASSET-000001
+ot-recon assets conflicts --site line1
+ot-recon assets timeline --site line1 --id ASSET-000001 --out output/line1.html
+```
+
+Import oldest first. Lifecycle transitions follow import order, even for
+backfilled captures. The latest association can therefore refer to an older
+observation. Replaying an identical migrated snapshot returns existing links.
+Reusing a run ID with different content fails. For legacy inventories without
+IDs the canonical migrated content digest identifies the run.
+
+| Observation | Registry action |
+| --- | --- |
+| Uncontested, previously unseen address and identifiers | Create a new local asset, even if only the address is known. |
+| Unique historical candidate with matching latest IP, vendor and serial | Continue the association unless other identity evidence disagrees. |
+| Changed identifier or address, shared identifiers, contradictory observations or insufficient identity | Leave pending with a reason and available candidate IDs. |
+| Asset missing from import | Leave status unchanged. |
+
+A scalar from an older inventory can support continuity. Inferred-only field
+evidence cannot corroborate a match. Candidate IDs and reasons describe the
+original import. Operator decisions change links, leaving the observations
+intact. One asset may have only one linked observation per snapshot. Treat
+multi-address equipment as separate records pending independent verification.
+
+Use IDs from the JSON results. Each command below illustrates a decision.
+
+```bash
+ot-recon assets confirm --site line1 --id ASSET-000001 --observation 7 --note "WO-418 verified address move"
+ot-recon assets unlink --site line1 --id ASSET-000001 --observation 7 --note "WO-419 corrected record"
+ot-recon assets separate --site line1 --observation 7 --note "WO-419 replacement confirmed"
+ot-recon assets retire --site line1 --id ASSET-000001 --note "WO-419 decommissioned"
+```
+
+Unlink returns an observation to the pending queue. An asset with no links is
+retained as unlinked. A subsequent association with a retired asset records
+reappearance. Review the timeline journal for operator, UTC decision time and
+reason. HTML export is optional and refuses existing destinations. It includes
+identity evidence, original filenames, digests and decision notes.
+
+Protect and back up `output/assets.sqlite3` under the configured output root.
+It retains identity records independently of history pruning. Keep source
+snapshots separately for full assessment replay. The registry and journal are
+local administrative data subject to filesystem access. Registry decisions
+do not rewrite baselines, transfer acknowledgements or change drift gates.
+
+Detailed snapshot comparisons also flag changes between two known uncontested
+serials as high identity drift. Colliding finding descriptions within a host
+use rule ID, evidence and related ports to distinguish entries. The original
+two-list comparison API retains its legacy defaults.
+
 ### Approved baselines and change review
 
 Use `ot-recon review` to record local decisions. It writes JSON to stdout.
@@ -780,7 +842,7 @@ Every run writes `output/audit/tags_*.jsonl`. JSON and CSV exports go under
 
 The CLI and Gooey share argument definitions. The desktop form adds native widgets and runs the CLI handlers. The local web service parses supported commands with the CLI parser and calls the same engine jobs.
 
-1. **Actions sidebar**: pick one command: `scan`, `passive`, `drift`, `diff`, `history`, `review`, `report`, `demo`, `tags`, or `poc`.
+1. **Actions sidebar**: pick one command: `scan`, `passive`, `drift`, `diff`, `history`, `assets`, `review`, `report`, `demo`, `tags`, or `poc`.
 2. **Command form**: each action shows the same options and defaults as the CLI. File paths use native file pickers. `poc` has its own sub-actions: `list`, `scaffold`, `assess`, and `validate`.
 3. **Start**: the form runs the matching CLI handler and shows its console output in the built-in log panel. Progress comes from the fingerprinter's `Fingerprinted N/M` lines.
 4. **Exports and history**: results go to the same `output/` files as the CLI (`report`, `history`, HTML/JSON/CSV), so reports from both front ends are identical.

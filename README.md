@@ -125,6 +125,24 @@ failed: ...` on stderr and leaves the exit code alone, because gating belongs to
 `--fail-on`. `--format json`/`--format csv` write only the payload to stdout (the
 human context lines move to stderr) so the output can be piped as is.
 
+### Persistent asset identity
+
+Import saved snapshots in observation order. Each site has an independent
+registry. These commands are offline and return JSON.
+
+```bash
+ot-recon assets reconcile --site line1 --snapshot 20261120_090000
+ot-recon assets list --site line1
+ot-recon assets conflicts --site line1
+ot-recon assets timeline --site line1 --id ASSET-000001 --out output/asset.html
+```
+
+Use the returned ID. Automatic continuity requires a matching vendor, serial
+and IP without conflicting evidence. Review possible replacements, moves and
+uncertain matches before assigning them. The desktop and web forms expose the
+same actions. See [the asset workflow](docs/DOCUMENTATION.md#asset-registry)
+for decisions, corrections and data retention.
+
 ### Snapshot upgrades
 
 New history snapshots use schema 2. OT-Recon reads unversioned and version 1
