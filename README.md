@@ -63,6 +63,22 @@ required when running from an installed copy rather than a checkout - with the
 export OT_RECON_OUTPUT_ROOT=/var/lib/ot-recon   # PowerShell: $env:OT_RECON_OUTPUT_ROOT="D:\ot-recon-data"
 ```
 
+### Identity evidence and conflicts
+
+Open a host's **Evidence & checks performed** section in HTML to see the source,
+value, observation count and UTC time range for each identity attribute. The
+inventory keeps its existing selection rules. A warning appears above the
+findings when observations disagree, even if the selected value never changed.
+
+For example, two different firmware revisions reported for the same IP in a
+capture produce an identity conflict. Check the sources before assuming an
+upgrade or replacement. A gateway can represent several devices.
+
+JSON reports, web job data and snapshots include `identity_evidence` and
+`identity_conflicts`. Inventory CSV adds these as trailing JSON columns when
+present. See [identity provenance](docs/DOCUMENTATION.md#identity-provenance)
+for the comparison rules and compatibility details.
+
 ### Change Detection (drift)
 
 Snapshots are saved on every run. Ask for the changes only, worst first:
@@ -80,7 +96,7 @@ python -m ot_recon.main scan 192.168.10.0/24 --compare 20261120_090000 --fail-on
 
 **Interpret drift in light of coverage.** If a PLC disappears from a passive
 capture, OT-Recon reports `device_unobserved`. If its firmware becomes unreadable,
-it reports `identity_unavailable`. Both are informational. Two different known
+it reports `identity_unavailable`. Both are informational. Two different known, uncontested
 firmware values still produce a high-severity change. A finding that disappears
 under reduced coverage gets `resolution_unverified`.
 

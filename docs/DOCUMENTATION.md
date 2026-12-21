@@ -333,6 +333,46 @@ OT-Recon automatically stores every completed scan snapshot in `output/history/<
 - **`ot-recon history`**: Lists all recorded historical snapshots with discovered asset counts and risk scores.
 - **`ot-recon diff --from older.json --to newer.json`** compares inventories by IP address. An IP may be reassigned. Confirm asset continuity before attributing a change to a particular controller.
 
+### Identity provenance
+
+Each new host inventory can carry two optional maps. Existing scalar fields and
+free-text evidence keep their original meaning. Active sources keep their
+existing precedence and passive analysis retains the first populated value.
+The records describe decoded attributes and do not contain raw packet bytes.
+
+* `identity_evidence` maps an attribute to a list of records. Each record contains
+  `value`, `source`, `kind` (`observed` or `inferred`), `count`, `first_seen` and
+  `last_seen`. Repetitions of the same value, kind and source share one record.
+  UTC timestamps track the minimum and maximum known observation times. Active
+  timestamps indicate when the tool processed the result. Passive timestamps
+  use decoded capture time, with null for untimed records. Counts include
+  retransmissions and do not measure independent confirmation.
+* `identity_conflicts` maps each disputed attribute to distinct observed values.
+  For example, `{"firmware":["1.0","1.1"]}` means both values appeared for the
+  same IP in one run. Check the corresponding evidence records for their sources.
+
+Tracked attributes are `vendor`, `model`, `firmware`, `serial_number`,
+`device_type`, `component_name`, `mlfb` and ARP `mac`, when available.
+Active sources use probe names or `port_signature`. Passive sources identify
+ARP or the protocol and source port/transport. The same product name may
+populate both model and component name. Chassis slots remain separate from
+the host identity. Empty values and common unknown placeholders are ignored.
+Comparison collapses whitespace and ignores case for vendor, device type and
+MAC. It preserves version formatting, serial case and leading zeroes. Vendor
+aliases are not merged. Inferences such as a vendor derived from a port
+signature cannot by themselves create a conflict.
+
+Conflicts add coverage gaps. Risk and CVE calculations continue to use the
+selected inventory values, so review contested attributes before acting on
+those results. Shared addresses, gateway translation, replacement during a
+capture and differing product labels can all cause disagreement.
+
+The console lists sources and marks conflicts. HTML shows a warning and an
+escaped evidence table. Web job results, JSON and snapshots retain the maps.
+Inventory CSV appends two JSON columns for runs carrying the new fields.
+Legacy snapshots require no migration and do not acquire fabricated observations.
+Consumers using fixed column counts should use the CSV header.
+
 ### How to interpret a comparison
 
 The CLI, web jobs, saved reports and inline `--compare` runs use
@@ -347,9 +387,19 @@ drift alerts use the same comparison before retention can remove the baseline.
 | Previously open OT port outside coverage, filtered, or lacking sufficient evidence | `port_unassessed` | Info |
 | Previously open OT port absent from comparable, fully assessed active results within the port plan | `port_not_observed_open` | Info |
 | Vendor, model or firmware becomes unavailable or first becomes known | `identity_unavailable` or `identity_observed` | Info |
-| Two known firmware values differ | `firmware_change` | High |
+| Conflict first observed or its value set changes | `identity_conflict` | Medium |
+| Conflict no longer observed | `identity_conflict_unobserved` | Info |
+| Two known, uncontested firmware values differ | `firmware_change` | High |
 | A finding disappears with insufficient evidence | `resolution_unverified` | Info |
 | A finding disappears under comparable active assessment with full host coverage | `resolved_finding` | Info |
+
+For each disputed field, `identity_conflict_changes` records `before` and
+`after` value lists. Reordering packets or changing counts alone produces no
+conflict event. A disputed attribute on either side suppresses its ordinary
+scalar change event. A disappearing conflict can reflect loss of visibility.
+Disappearing findings remain unverified if either inventory has conflicting
+identity evidence. These rules also apply to records carrying conflicts
+without scan metadata. The host-list-only diff API retains its legacy behavior.
 
 The comparison checks scope, exclusions, target, TCP/UDP plan, profile, deep
 inspection and live CVE settings. It treats differences conservatively across
