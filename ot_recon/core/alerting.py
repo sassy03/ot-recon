@@ -28,6 +28,7 @@ def drift_payload(result, baseline_ts=None, host_count=None):
         "worst": result.get("worst"),
         "counts": result.get("counts", {}),
         "events": result.get("events", []),
+        **({"limitations": result["limitations"]} if result.get("limitations") else {}),
     }
 
 

@@ -2,7 +2,7 @@
 
 import pytest
 
-from ot_recon.core import history
+from ot_recon.core import alerting, drift, history
 
 
 IP = "10.0.0.1"
@@ -73,3 +73,30 @@ def test_udp_requires_assessment_even_when_in_plan():
 def test_newly_available_identity_is_not_a_replacement():
     diff = history.compare_snapshots(snapshot(firmware="Unknown"), snapshot())
     assert diff["host_changes"][IP] == {"identity_observed": {"firmware": "1.0"}}
+
+
+def test_visibility_loss_is_informational_across_formats():
+    new = snapshot(PASSIVE, firmware=None, ot_ports=[], risks=[])
+    diff = history.compare_snapshots(snapshot(), new)
+    result = drift.analyse(diff, new["hosts"])
+    assert {e["kind"] for e in result["events"]} == {
+        "identity_unavailable", "port_unassessed", "resolution_unverified"}
+    assert not drift.at_least(result, "low")
+    assert result["worst"] == "info"
+    assert alerting.drift_payload(result)["limitations"] == diff["limitations"]
+    assert "resolution_unverified" in alerting.events_csv(result["events"])
+    assert "Limited comparison" in drift.format_lines(result)[0]
+
+
+def test_limitations_alone_do_not_trigger_alerts():
+    snap = snapshot(PASSIVE)
+    result = drift.analyse(history.compare_snapshots(snap, snap), snap["hosts"])
+    assert not result["events"]
+    assert "nothing changed" not in " ".join(drift.format_lines(result))
+
+
+def test_direct_firmware_evidence_still_gates():
+    new = snapshot(PASSIVE, firmware="2.0")
+    result = drift.analyse(history.compare_snapshots(snapshot(), new), new["hosts"])
+    assert drift.at_least(result, "high")
+    assert result["events"][0]["kind"] == "firmware_change"

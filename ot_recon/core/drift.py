@@ -29,6 +29,22 @@ _OT_PROTOCOLS = {
 }
 
 
+def evidence_notes(change):
+    """Shared wording for qualified observations in reports and drift events."""
+    for field in change.get("identity_unavailable", []):
+        yield "identity_unavailable", f"{field} unavailable in latest assessment"
+    for field, value in change.get("identity_observed", {}).items():
+        yield "identity_observed", f"{field} newly observed: {value}"
+    for key, kind, label in (
+        ("unassessed_ports", "port_unassessed", "Port status unverified"),
+        ("no_longer_open", "port_not_observed_open", "No longer observed open"),
+    ):
+        if change.get(key):
+            yield kind, label + ": " + ", ".join(f"{p}/{t}" for p, t in change[key])
+    for finding in change.get("unverified_findings", []):
+        yield "resolution_unverified", f"Resolution unverified: {_finding_title(finding)}"
+
+
 def analyse(diff, new_hosts):
     """Return {"events": [...], "counts": {...}, "worst": "high"|None}."""
 
@@ -56,7 +72,14 @@ def analyse(diff, new_hosts):
             "summary": "device no longer seen (powered down, moved or replaced)",
         })
 
+    for ip in diff.get("unobserved_hosts", []):
+        events.append({"kind": "device_unobserved", "severity": "info", "ip": ip,
+                       "summary": "Device not observed in latest assessment"})
+
     for ip, change in diff.get("host_changes", {}).items():
+        for kind, summary in evidence_notes(change):
+            events.append({"kind": kind, "severity": "info", "ip": ip, "summary": summary})
+
 
         firmware = change.get("firmware_change")
         if firmware:
@@ -137,7 +160,10 @@ def analyse(diff, new_hosts):
 
     worst = max((e["severity"] for e in events), key=_rank, default=None)
 
-    return {"events": events, "counts": counts, "worst": worst}
+    result = {"events": events, "counts": counts, "worst": worst}
+    if diff.get("limitations"):
+        result["limitations"] = diff["limitations"]
+    return result
 
 
 def at_least(events_result, threshold):
@@ -156,10 +182,13 @@ def at_least(events_result, threshold):
 def format_lines(result):
     """One console line per event, worst first; empty when nothing drifted."""
 
+    notes = [f"[i] Limited comparison: {reason}" for reason in result.get("limitations", [])]
+    if not result.get("events") and notes:
+        return notes + ["[+] No differences observed in available evidence."]
     if not result.get("events"):
         return ["[+] No drift: nothing changed since the baseline."]
 
-    lines = [
+    lines = notes + [
         f"[!] {len(result['events'])} change(s) since the baseline "
         f"(worst: {result['worst']})"
     ]
