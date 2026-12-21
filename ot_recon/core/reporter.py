@@ -3,6 +3,7 @@ from rich.markup import escape as _e
 from rich.table import Table
 from rich import box
 
+from ot_recon.core.identity import source_label
 from ot_recon.core.drift import evidence_notes, format_lines
 
 # Explicit width rather than auto-detecting the terminal: headless/CI
@@ -117,7 +118,7 @@ def generate_report(data):
         for field, rows in sorted((host.get("identity_evidence") or {}).items()):
             for row in rows:
                 console.print(f"  {host['ip']} {field}={row['value']}  "
-                              f"{row['source']} ({row['kind']}, count {row['count']})",
+                              f"{source_label(row)} ({row['kind']}, count {row['count']})",
                               markup=False)
 
     # --- Detailed findings, one block per host with any risk (sorted by risk_score) ---

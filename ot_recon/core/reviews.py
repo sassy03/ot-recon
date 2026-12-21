@@ -39,9 +39,12 @@ def _time(value):
         r"\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,9})?)?(?:Z|[+-]\d\d:[0-5]\d)", value
     ):
         raise ValueError("Use ISO 8601 with an explicit offset, e.g. 2026-06-01T09:00:00Z.")
-    text = re.sub(r"\.(\d{1,9})", lambda m: "." + m[1][:6].ljust(6, "0"), value)
+    fraction = re.search(r"\.(\d+)", value)
+    nanos = (fraction[1] if fraction else "").ljust(9, "0")
+    text = re.sub(r"\.\d+", "." + nanos[:6], value)
     try:
-        return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(timezone.utc)
+        instant = datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(timezone.utc)
+        return instant, int(nanos[6:])
     except (OverflowError, ValueError) as exc:
         raise ValueError("Invalid review time.") from exc
 
@@ -82,21 +85,36 @@ def _state(db, name):
             "history": entries}
 
 
+def _iso(precise):
+    instant, tail = precise
+    if not tail:
+        return instant.isoformat()
+    return instant.isoformat(timespec="microseconds")[:-6] + f"{tail:03d}+00:00"
+
+
 def _window(args):
     start, end = _time(args.start), _time(args.end)
     if start >= end:
         raise ValueError("Window end must follow its start.")
-    if any(re.search(r"\.\d{7}", text) for text in (args.start, args.end)):
-        raise ValueError("Window boundaries support up to six fractional digits.")
     ip = str(ipaddress.ip_address(args.ip)) if args.ip else None
     if args.kind and not re.fullmatch("[a-z_]{1,64}", args.kind):
         raise ValueError("Use a drift event kind such as firmware_change.")
-    return {"start": start.isoformat(), "end": end.isoformat(), "ip": ip, "kind": args.kind}
+    return {"start": _iso(start), "end": _iso(end), "ip": ip, "kind": args.kind}
 
 
-def _interval(snapshot, host):
+def _interval(snapshot, host, field=None):
     scan = snapshot.get("scan") or {}
     if scan.get("mode") == "passive":
+        rows = (host.get("identity_evidence") or {}).get(field, [])
+        observed = [row for row in rows if row.get("kind") == "observed"]
+        if observed:
+            try:
+                intervals = [(row.get("first_seen"), row.get("last_seen")) for row in observed]
+                if any(_time(a) > _time(b) for a, b in intervals):
+                    return None, None
+                return min((a for a, _ in intervals), key=_time), max((b for _, b in intervals), key=_time)
+            except ValueError:
+                return None, None
         quality = (scan.get("passive") or {}).get("quality") or {}
         source = host if host.get("first_seen") and host.get("last_seen") else quality
         return source.get("first_seen"), source.get("last_seen")
@@ -151,7 +169,7 @@ def _compare(db, state, latest):
     # Check the frozen bytes' original JSON representation before migration.
     baseline = history.migrate_snapshot(baseline)
     diff = history.compare_snapshots(baseline, latest)
-    result = drift.analyse(diff, latest["hosts"])
+    result = drift.analyse(diff, latest["hosts"], include_fields=True)
     hosts = {h["ip"]: h for h in latest["hosts"]}
     scan = latest.get("scan") or {}
     # Inline comparisons acquire a run ID before export, before a snapshot timestamp exists.
@@ -166,10 +184,11 @@ def _compare(db, state, latest):
         legacy.setdefault(_digest(item), []).append(ordinal)
     pending = 0
     for index, event in enumerate(result["events"]):
+        field = event.pop("attribute", None)
         positions = legacy.get(_digest(event))
         ordinal = positions.pop(0) if positions else f"extended-{index}"
         event_id = _digest([comparison, ordinal, event])[:24]
-        interval = _interval(latest, hosts.get(event["ip"], {}))
+        interval = _interval(latest, hosts.get(event["ip"], {}), field)
         status, ids = _maintenance(state["windows"], event, interval)
         ack = state["acknowledgements"].get(event_id)
         event.update(event_id=event_id, maintenance=status, window_ids=ids,

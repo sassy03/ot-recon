@@ -39,17 +39,19 @@ class Observations:
         now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
         self.record(source, values, now, inferred=inferred)
 
-    def record(self, source, values, timestamp, *, inferred=()):
+    def record(self, source, values, timestamp, *, inferred=(), interface=None):
         for field in FIELDS:
             value = values.get(field)
             if not normalized(field, value):
                 continue
             kind = "inferred" if field in inferred else "observed"
-            key = (field, source, kind, str(value))
+            key = (field, source, kind, str(value), interface)
             row = self._rows.setdefault(key, {
                 "value": value, "source": source, "kind": kind, "count": 0,
                 "first_seen": timestamp, "last_seen": timestamp,
             })
+            if interface is not None:
+                row.update(section=interface[0], interface=interface[1])
             row["count"] += 1
             if timestamp:
                 row["first_seen"] = min(row["first_seen"] or timestamp, timestamp)
@@ -57,7 +59,7 @@ class Observations:
 
     def attach(self, host):
         evidence, observed = {}, {}
-        for (field, _, kind, _), row in self._rows.items():
+        for (field, _, kind, _, _), row in self._rows.items():
             evidence.setdefault(field, []).append(row)
             if kind == "observed":
                 key = normalized(field, row["value"])
@@ -67,3 +69,9 @@ class Observations:
             field: [values[key] for key in sorted(values)]
             for field, values in observed.items() if len(values) > 1
         }
+
+
+def source_label(row):
+    if "interface" in row:
+        return f'{row["source"]} (section {row.get("section")}, interface {row["interface"]})'
+    return row["source"]

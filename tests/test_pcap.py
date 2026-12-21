@@ -189,3 +189,13 @@ def test_classic_stream_stops_at_requested_record(tmp_path, monkeypatch):
     assert stream.tell() == len(first)
     packets.close()
     assert stream.closed
+
+
+def test_identity_rows_are_scoped_to_interface_and_section(tmp_path):
+    frame = _udp_frame("10.0.0.1", "10.0.0.2", 44818, 1111, _enip_list_identity())
+    path = tmp_path / "multi.pcapng"
+    path.write_bytes(section() + interface() + interface() + enhanced(1, frame=frame)
+                     + enhanced(2, 1, frame=frame) + section() + interface() + enhanced(3, frame=frame))
+    rows = passive.read_capture(path)["hosts"][0]["identity_evidence"]["model"]
+    assert [(r["section"], r["interface"], r["count"]) for r in rows] == [
+        (0, 0, 1), (0, 1, 1), (1, 0, 1)]

@@ -117,6 +117,7 @@ def capture(packets, scope=None):
 
     for packet in packets:
         timestamp = _timestamp_ns(packet)
+        interface = packet.get("capture_interface")
 
         if packet.get("ethertype") == pcap.ETHERTYPE_PROFINET and packet.get("src_mac"):
             profinet_sources[packet["src_mac"]] += 1
@@ -127,7 +128,7 @@ def capture(packets, scope=None):
                 continue
             host = _host(hosts, arp["ip"], timestamp)
             if arp.get("mac"):
-                host["_identity"].record("passive:arp", {"mac": arp["mac"]}, capture_time_ns(timestamp))
+                host["_identity"].record("passive:arp", {"mac": arp["mac"]}, capture_time_ns(timestamp), interface=interface)
             if arp.get("mac") and not host["mac"]:
                 host["mac"] = arp["mac"]
                 _note(host, f"ARP from {arp['mac']}")
@@ -169,7 +170,7 @@ def capture(packets, scope=None):
             identity = observed["identity"]
             source = f"passive:{observed['protocol']}:{port}/{transport}"
             host["_identity"].record(source, {**identity, "component_name": identity.get("product_name")},
-                                     capture_time_ns(timestamp))
+                                     capture_time_ns(timestamp), interface=interface)
             _apply_identity(host, identity)
 
         # A reply or a well-known/privileged source port means the host offers

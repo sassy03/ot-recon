@@ -675,9 +675,13 @@ decisions when the approved reference is supplied.
 
 Use ISO 8601 with an explicit offset, for example `2026-12-01T09:00:00-05:00`
 or `2026-12-01T14:00:00Z`. Windows include the start and exclude the end.
-The end must be later than the start. Boundaries support microsecond precision.
+The end must be later than the start. Boundaries support up to nine fractional digits.
 The latest active scan supplies start and finish times. Passive comparisons
-use the host's first and last observations, falling back to capture bounds.
+use the observed attribute interval for firmware, serial, vendor and model
+changes when available. Incomplete or reversed attribute intervals yield
+`unknown` for applicable windows. Otherwise reviews use the host interval,
+falling back to capture bounds. Passive identity rows carry zero-based
+`section` and `interface` indices. Classic PCAP uses zero for both.
 Legacy timestamps without a UTC offset cannot establish a window match.
 
 | Event label | Meaning |

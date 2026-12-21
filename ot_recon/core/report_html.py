@@ -19,6 +19,7 @@ import re
 from collections import Counter
 from datetime import datetime, timezone
 
+from ot_recon.core.identity import source_label
 from ot_recon import __version__
 from ot_recon.core.drift import evidence_notes
 from ot_recon.core.coverage import s7_cpu_state, s7_protection_reply_detail
@@ -1033,7 +1034,7 @@ def _render_host(h):
                       '<th>First seen (UTC)</th><th>Last seen (UTC)</th></tr>')
             for field, rows in sorted(observations.items()):
                 for row in rows:
-                    cells = (field, h.get(field) or "-", row["value"], row["source"], row["kind"],
+                    cells = (field, h.get(field) or "-", row["value"], source_label(row), row["kind"],
                              row["count"], row.get("first_seen") or "-", row.get("last_seen") or "-")
                     ev.append("<tr>" + "".join(f"<td>{_e(cell)}</td>" for cell in cells) + "</tr>")
             ev.append("</table>")
@@ -1228,21 +1229,21 @@ def render_asset_timeline(result):
            color:#182e38;background:#f5f8fa}article{background:white;padding:1rem;margin:1rem 0;
            border-left:4px solid #007975}pre{white-space:pre-wrap;overflow-wrap:anywhere}
            summary{cursor:pointer}h2{color:#075f61}@media print{details>pre{display:block}}</style>""",
-           f'<h1>{title}</h1><p>{_e(result["status"])} ? {result["observations"]} linked observations</p>',
+           f'<h1>{title}</h1><p>{_e(result["status"])} &middot; {result["observations"]} linked observations</p>',
            '<h2>Current associations in import order</h2>',
            '<p>Source times can precede earlier imports. Reasons describe the original match.</p>']
     for row in result["timeline"]:
-        out.append(f'<article><strong>#{row["observation"]} ? {_e(row["ip"])}</strong> ? '
-                   f'{_e(row["source"])} ? {_e(row["stamp"] or "time unknown")}'
+        out.append(f'<article><strong>#{row["observation"]} &middot; {_e(row["ip"])}</strong> &middot; '
+                   f'{_e(row["source"])} &middot; {_e(row["stamp"] or "time unknown")}'
                    f'<p>Original reason: {_e(row["reason"])}</p>')
         for event in row["events"]:
-            change = f'{event.get("before")} ? {event.get("after")}' if "before" in event else ""
+            change = f'{event.get("before")} -> {event.get("after")}' if "before" in event else ""
             out.append(f'<p>{_e(event["kind"])} {_e(event.get("field", ""))} {_e(change)}</p>')
         out.append('<details><summary>Observation and source digest</summary>' + details(row) +
                    '</details></article>')
     out.append('<h2>Decision and observation journal</h2>')
     for entry in result["journal"]:
-        out.append(f'<article>{_e(entry["recorded"])} ? {_e(entry["operator"])} ? '
-                   f'<strong>{_e(entry["kind"])}</strong> ? #{entry["observation"] or "?"}'
+        out.append(f'<article>{_e(entry["recorded"])} &middot; {_e(entry["operator"])} &middot; '
+                   f'<strong>{_e(entry["kind"])}</strong> &middot; #{entry["observation"] or "-"}'
                    + details(entry["detail"]) + '</article>')
     return "".join(out) + "</html>"

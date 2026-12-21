@@ -153,7 +153,7 @@ def _read(stream, size, path):
     return data
 
 
-def _decode_frame(interface, frame, original, ns, stats):
+def _decode_frame(interface, frame, original, ns, stats, index=0):
     if len(frame) < original:
         stats.snaplen_truncated += 1
     if len(frame) > original or (interface.snaplen and len(frame) > interface.snaplen):
@@ -164,6 +164,7 @@ def _decode_frame(interface, frame, original, ns, stats):
         stats.undecodable += 1
         return None
     stats.decoded += 1
+    packet["capture_interface"] = (stats.sections - 1, index)
     packet["ts_ns"] = ns
     packet["ts"] = ns / _NS if ns is not None else 0.0
     return packet
@@ -259,7 +260,7 @@ def _packet_block(stream, end, kind, interfaces, endian, path, stats):
     if captured > MAX_FRAME_BYTES:
         raise PcapError(f"frame exceeds {MAX_FRAME_BYTES} bytes in {path}")
     ns = None if simple else interface.timestamp((high << 32) | low, stats)
-    return _decode_frame(interface, _read(stream, captured, path), original, ns, stats)
+    return _decode_frame(interface, _read(stream, captured, path), original, ns, stats, index)
 
 
 def _iter_pcapng(stream, path, stats, check):

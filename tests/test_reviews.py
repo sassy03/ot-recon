@@ -211,3 +211,25 @@ def test_damaged_baseline_rejected(pair):
         db.close()
     with pytest.raises(ValueError, match="integrity"):
         verdict(pair)
+
+
+def test_observed_attribute_interval_and_nanosecond_end(pair):
+    first = "2026-06-01T10:00:00.000000001Z"
+    end = "2026-06-01T10:00:00.000000002Z"
+    decide("window", start=first, end=end)
+    snapshot = history.load_snapshot(pair)
+    snapshot["scan"]["mode"] = "passive"
+    row = dict(kind="observed", value="2", first_seen=first, last_seen=first)
+    snapshot["hosts"][0].update(first_seen=START, last_seen=END, identity_evidence={"firmware": [row]})
+
+    def status():
+        diff, _ = reviews.compare("approved:line1", snapshot)
+        return diff["reviewed_drift"]["events"][0]["maintenance"]
+
+    assert status() == "inside"
+    row["last_seen"] = end
+    assert status() == "overlap"
+    row["first_seen"] = end
+    assert status() == "outside"
+    row["last_seen"] = None
+    assert status() == "unknown"

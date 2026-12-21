@@ -51,7 +51,7 @@ def evidence_notes(change):
         yield "resolution_unverified", f"Resolution unverified: {_finding_title(finding)}"
 
 
-def analyse(diff, new_hosts):
+def analyse(diff, new_hosts, *, include_fields=False):
     """Return {"events": [...], "counts": {...}, "worst": "high"|None}."""
 
     by_ip = {host.get("ip"): host for host in new_hosts or []}
@@ -92,6 +92,7 @@ def analyse(diff, new_hosts):
         if firmware:
             events.append({
                 "kind": "firmware_change",
+                **({"attribute": "firmware"} if include_fields else {}),
                 "severity": "high",
                 "ip": ip,
                 "summary": f"firmware changed {firmware[0] or 'unknown'} -> {firmware[1] or 'unknown'}",
@@ -101,6 +102,7 @@ def analyse(diff, new_hosts):
             for old, new in [change.get(field)] if change.get(field) else []:
                 events.append({
                     "kind": "identity_change",
+                    **({"attribute": field.removesuffix("_change")} if include_fields else {}),
                     "severity": "high",
                     "ip": ip,
                     "summary": f"{field.split('_')[0]} changed {old or 'unknown'} -> {new or 'unknown'}",
