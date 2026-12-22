@@ -35,10 +35,11 @@ def _digest(data):
 
 
 @contextmanager
-def _database(write=False):
+def _database(write=False, database=None):
+    database = database or DATABASE
     try:
-        DATABASE.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(DATABASE)) as db, db:
+        database.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(database)) as db, db:
             db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             db.execute("CREATE TABLE IF NOT EXISTS baselines "
                        "(name TEXT PRIMARY KEY, digest TEXT, snapshot TEXT)")
@@ -179,13 +180,13 @@ def _compare(db, state, latest):
     return diff, baseline.get("timestamp")
 
 
-def compare(reference, latest):
+def compare(reference, latest, *, database=None):
     name = _name(reference.removeprefix(PREFIX))
-    with _database() as db:
+    with _database(database=database) as db:
         return _compare(db, _state(db, name), latest)
 
 
-def execute(args):
+def execute(args, *, database=None, saved=None):
     action = args.action
     write = action not in ("list", "show")
     if write and not (args.note or "").strip():
@@ -193,10 +194,13 @@ def execute(args):
     if action in ("approve", "ack", "reopen"):
         if not args.snapshot:
             raise ValueError("Specify --snapshot explicitly.")
-        path = history.find_snapshot(args.snapshot)
-        snapshot = history.load_current_snapshot(path)
+        if saved is None:
+            path = history.find_snapshot(args.snapshot)
+            snapshot = history.load_current_snapshot(path)
+        else:
+            path, snapshot = saved
         _validate_inventory(snapshot)
-    with _database(write) as db:
+    with _database(write, database) as db:
         if action == "list":
             names = db.execute("SELECT name FROM baselines ORDER BY name")
             baselines = []

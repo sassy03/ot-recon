@@ -644,6 +644,40 @@ based on rule, slot and subject. Detailed comparisons use these IDs when
 present and unique on both sides. Mixed legacy comparisons fall back to the
 description and CVE with additional evidence for collisions.
 
+### Offline fleet
+
+```bash
+ot-recon assets import --site line1 --bundle site.zip --sha256 TRUSTED_ARCHIVE_DIGEST --keep 10
+ot-recon assets fleet
+ot-recon assets runs --site line1
+ot-recon assets approve --site line1 --run 1 --name golden --note "WO-418 verified"
+ot-recon assets compare --site line1 --run 2 --name golden
+ot-recon assets baselines --site line1
+ot-recon assets revoke --site line1 --name golden --note "WO-419 replaced"
+```
+
+Use the actual run numbers and the archive SHA-256 received independently.
+Import verifies the package before reconciling the snapshot. It does not
+extract the raw capture. The operator selects the destination site. Repeated
+imports of the same snapshot are idempotent. **All sites** in the web workspace
+prepares the consolidated report. Active counts mean linked, unretired records.
+They cannot establish device availability.
+
+`assets reconcile` and `assets import` retain full migrated snapshot copies
+inside `assets.sqlite3`. Replay a previously registered source to populate a
+missing archive entry. Optional `--keep N` compresses older copies within that
+site, retaining up to N recent uncompressed snapshots. Zero compresses all.
+Compression preserves evidence and may leave free pages in SQLite. Registry
+retention is independent of `output.keep_snapshots`. Back up the registry and
+the `sites/` directory together while OT-Recon is stopped.
+
+Site approvals use the existing frozen snapshot and review journal logic
+with a separate database per case-sensitive site. The site name is hashed
+for the directory name. Site approval names can repeat across sites. Use
+`assets compare` for these baselines. Existing `review` and `approved:NAME`
+references continue to use the original global database. Filesystem access
+to the output root grants access to all sites.
+
 ### Investigation workspace
 
 In the local web UI choose **Asset inventory**, select the site, then start the

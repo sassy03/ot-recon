@@ -91,7 +91,7 @@ def package(source, destination, capture=None, check=None):
         raise
 
 
-def verify(path, expected=None, check=None):
+def verify(path, expected=None, check=None, *, include_snapshot=False):
     """Read a strict set of stored members without extracting paths."""
     with Path(path).open("rb") as stream:
         info = transfer(stream, check=check)
@@ -115,5 +115,11 @@ def verify(path, expected=None, check=None):
                     members[name] = transfer(source, check=check)
             if digest(manifest) != digest({"version": 1, "members": members}):
                 raise ValueError("Evidence manifest mismatch.")
-    return {"path": str(path), "integrity": "verified", "external_digest": bool(expected),
-            **info, **manifest}
+            result = {"path": str(path), "integrity": "verified", "external_digest": bool(expected),
+                      **info, **manifest}
+            if include_snapshot:
+                raw = archive.read("snapshot.json")
+                if hashlib.sha256(raw).hexdigest() != members["snapshot.json"]["sha256"]:
+                    raise ValueError("Snapshot changed during verification.")
+                result["snapshot"] = history.migrate_snapshot(json.loads(raw.decode("utf-8")))
+            return result

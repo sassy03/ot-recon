@@ -115,3 +115,14 @@ context.renderWorkspace("assets", {site:"line1", id:"asset-54", observation:7,
 find("button").find(b => b.textContent === "Decide").onclick();
 assert(context.buildArgs().includes("--finding=f"));
 assert(context.buildArgs().includes("--observation=7"));
+
+context.renderWorkspace("assets", {sites:[{site:"a", runs:2, active:1, retired:0, pending:0}]});
+find("button").find(b => b.textContent === "Archive").onclick();
+assert.deepEqual([...context.buildArgs()], ["runs", "--site=a"]);
+fields["asset-action"].value = "import";
+context.syncForm();
+assert(fields.sha256.required && fields.bundle.required);
+fields.command.value = "evidence";
+fields["evidence-action"].value = "verify";
+context.syncForm();
+assert(fields.bundle.required && !fields.sha256.required);

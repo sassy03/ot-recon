@@ -22,7 +22,7 @@ from uuid import uuid4
 
 from ot_recon import __version__
 from ot_recon.core import (
-    alerting, applicability, assets, assurance, coverage, demo, drift, evidence, guardrails, history, pcap,
+    alerting, applicability, assets, assurance, coverage, demo, drift, evidence, fleet, guardrails, history, pcap,
     passive, plan, profiles, remediation, reviews, runner, tags, zones,
 )
 from ot_recon.core.classifier import classify
@@ -314,10 +314,12 @@ def assets_job(args, job):
     if args.out and args.action != "timeline":
         raise EngineError("Use --out with assets timeline only.")
     try:
-        if args.action == "reconcile":
+        if args.action in fleet.ACTIONS:
+            result = fleet.execute(args, job.check_cancelled)
+        elif args.action == "reconcile":
             if not args.snapshot:
                 raise ValueError("Supply an explicit --snapshot to reconcile.")
-            result = assets.ingest(args.site, args.snapshot)
+            result = assets.ingest(args.site, args.snapshot, keep=args.keep)
         elif args.action in ("risks", "criticality", "disposition"):
             result = remediation.execute(args)
         elif args.action in ("confirm", "separate", "unlink", "retire"):
@@ -333,7 +335,7 @@ def assets_job(args, job):
                     stream.write(page)
                 job.artifact("html", str(out))
                 artifacts.append({"kind": "html", "path": str(out)})
-    except (OSError, ValueError, sqlite3.Error) as exc:
+    except (OSError, ValueError, sqlite3.Error, zipfile.BadZipFile, NotImplementedError) as exc:
         raise EngineError(str(exc)) from exc
     job.log(json.dumps(result, indent=2))
     return JobResult(command="assets", data=result, artifacts=artifacts, output_format="json")

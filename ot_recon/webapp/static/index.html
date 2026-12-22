@@ -13,6 +13,7 @@
   <p class="hint">Localhost only. The same guardrails and parser as the CLI apply.</p>
 
   <nav aria-label="Investigation shortcuts">
+    <button type="button" id="fleet">All sites</button>
     <button type="button" id="inventory">Asset inventory</button>
     <button type="button" id="queue">Identity review</button>
     <button type="button" id="archive">Snapshots</button>
@@ -71,7 +72,14 @@
     <label id="sha256-row" hidden>Trusted SHA-256 (optional)<input id="sha256"></label>
     <label id="asset-action-row" hidden>Asset action
       <select id="asset-action">
-        <option value="list">List assets</option>
+        <option value="fleet">All sites</option>
+        <option value="runs">Site archives</option>
+        <option value="import">Import verified package</option>
+        <option value="baselines">Site baselines</option>
+        <option value="approve">Approve archived site run</option>
+        <option value="compare">Compare with site baseline</option>
+        <option value="revoke">Revoke site baseline</option>
+        <option value="list" selected>List assets</option>
         <option value="show">Show latest identity</option>
         <option value="timeline">View lifecycle</option>
         <option value="conflicts">List pending observations</option>
@@ -85,6 +93,8 @@
         <option value="retire">Retire asset</option>
       </select>
     </label>
+    <label id="run-row" hidden>Site run<input id="run" type="number" min="1"></label>
+    <label id="keep-row" hidden>Keep uncompressed (optional)<input id="keep" type="number" min="0"></label>
     <label id="level-row" hidden>Operational criticality
       <select id="level"><option>low</option><option>medium</option><option>high</option><option>critical</option></select>
     </label>

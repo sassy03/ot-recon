@@ -18,6 +18,7 @@ function prepare(command, args = {}) {
 }
 
 $("theme").onclick = () => document.documentElement.classList.toggle("light");
+$("fleet").onclick = () => prepare("assets", {"asset-action": "fleet"});
 $("inventory").onclick = () => prepare("assets", {"asset-action": "list"});
 $("queue").onclick = () => prepare("assets", {"asset-action": "conflicts"});
 $("archive").onclick = () => prepare("history", {"history-action": "list"});
@@ -109,6 +110,15 @@ function renderWorkspace(command, data) {
   const asset = (action, id, extra = {}) => prepare("assets", {
     site: data.site, "asset-action": action, "asset-id": id, ...extra
   });
+  if (data.sites) table("Sites", ["Site", "Runs", "Active", "Retired", "Pending", "Actions"], data.sites,
+    r => [r.site, r.runs, r.active, r.retired, r.pending, buttons({
+      Assets: () => asset("list", "", {site: r.site}), Archive: () => asset("runs", "", {site: r.site}),
+      Baselines: () => asset("baselines", "", {site: r.site})
+    })]);
+  if (data.runs) table("Site archive", ["Run", "Time", "Source", "Storage", "Actions"], data.runs,
+    r => [r.run, r.stamp, r.source, r.compressed == null ? "Replay required" : r.compressed ? "Compressed" : "Raw",
+      buttons({Approve: () => asset("approve", "", {run: r.run, name: ""}),
+        Compare: () => asset("compare", "", {run: r.run, name: ""})})]);
   if (data.assets) table("Assets", ["ID", "Status", "Address", "Observations", "Investigate"], data.assets,
     r => [r.id, r.status, r.latest_ip, r.observations, buttons({
       Timeline: () => asset("timeline", r.id), Risks: () => asset("risks", r.id),
@@ -143,7 +153,10 @@ function renderWorkspace(command, data) {
       Package: () => prepare("evidence", {"evidence-action": "pack", snapshot: r.path})
     })]);
   if (data.baselines) table("Baselines", ["Name", "Status", "Actions"], data.baselines,
-    r => [r.name, r.revoked ? "Revoked" : "Approved", buttons({
+    r => [r.name, r.revoked ? "Revoked" : "Approved", command === "assets" ? buttons({
+      Compare: () => asset("compare", "", {name:r.name, run:""}),
+      Revoke: () => asset("revoke", "", {name:r.name})
+    }) : buttons({
       History: () => prepare("review", {action: "show", name: r.name}),
       Compare: () => prepare("drift", {baseline: "approved:" + r.name, latest: ""})
     })]);

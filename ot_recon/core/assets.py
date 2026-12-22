@@ -12,13 +12,16 @@ from ot_recon.core.identity import FIELDS
 from ot_recon.core.paths import OUTPUT_DIR
 
 ACTIONS = ("list", "show", "timeline", "conflicts", "reconcile", "confirm", "separate",
-           "unlink", "retire", "risks", "criticality", "disposition")
+           "unlink", "retire", "risks", "criticality", "disposition", "fleet", "runs",
+           "import", "approve", "compare", "baselines", "revoke")
 DATABASE = OUTPUT_DIR / "assets.sqlite3"
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY, site TEXT NOT NULL, source TEXT NOT NULL,
     run_key TEXT NOT NULL, digest TEXT NOT NULL, stamp TEXT, mode TEXT,
     UNIQUE(site, run_key));
+CREATE TABLE IF NOT EXISTS archives (
+    run INTEGER PRIMARY KEY REFERENCES runs(id), payload BLOB NOT NULL, compressed INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS assets (
     id INTEGER PRIMARY KEY, site TEXT NOT NULL, retired INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS observations (
@@ -97,12 +100,15 @@ def register(db, site, path, snapshot):
     return run, True
 
 
-def ingest(site, source):
-    from ot_recon.core import remediation
+def ingest(site, source, *, keep=None):
+    path = history.find_snapshot(source)
+    return ingest_snapshot(site, path, history.load_current_snapshot(path), keep)
+
+
+def ingest_snapshot(site, path, snapshot, keep=None):
+    from ot_recon.core import fleet, remediation
     from ot_recon.core.reconciliation import reconcile
 
-    path = history.find_snapshot(source)
-    snapshot = history.load_current_snapshot(path)
     rows = inventory(snapshot)
     with registry(site) as db:
         run, fresh = register(db, site, path, snapshot)
@@ -122,6 +128,7 @@ def ingest(site, source):
                 else:
                     record(db, site, None, observation, "pending", reason=reason)
         remediation.retain(db, run, snapshot)
+        fleet.archive(db, site, run, snapshot, keep)
         return {"site": site, "run": run, "replay": not fresh,
                 "observations": observations(db, site, "o.run=?", run)}
 

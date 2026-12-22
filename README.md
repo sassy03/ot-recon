@@ -157,6 +157,13 @@ uncertain matches before assigning them. The desktop and web forms expose the
 same actions. See [the asset workflow](docs/DOCUMENTATION.md#asset-registry)
 for decisions, corrections and data retention.
 
+### Offline fleet
+
+`ot-recon assets fleet` summarizes all registered sites. Use `assets runs --site line1`
+to list that site's archived snapshots. Reconciliation retains a full snapshot
+in the registry independently of history pruning. See [fleet operations](docs/DOCUMENTATION.md#offline-fleet)
+for verified package import, storage and site-specific approvals.
+
 ### Risk register
 
 Use `ot-recon assets risks --site line1 --id ASSET-000001` after reconciliation
