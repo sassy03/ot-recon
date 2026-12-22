@@ -50,8 +50,10 @@ def passive_args(tmp_path, monkeypatch):
 def test_passive_exports_match_across_entry_points(passive_args, tmp_path):
     main.run_passive(passive_args)
     passive_args.outfile = str(tmp_path / "background")
-    engine.passive_job(passive_args, jobs.Job("passive"))
+    result = engine.passive_job(passive_args, jobs.Job("passive"))
     console = json.loads((tmp_path / "console.json").read_text(encoding="utf-8"))
+    assert console["iec62443"] == result.data["iec62443"]
+    assert "iec62443" not in result.data["scan"]
     assert console["hosts"][0]["model"] == "1756-L61"
     assert console["scan"]["commands_run"] == 0
     assert console["scan"]["capture_digest"]["bytes"] == Path(passive_args.pcap).stat().st_size

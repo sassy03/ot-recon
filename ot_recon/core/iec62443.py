@@ -1,4 +1,5 @@
 """Report-only alignment of recorded observations to IEC 62443 review topics."""
+from ot_recon.core.identity import normalized
 from ot_recon.core.protocols.s7 import PROTECTION_TEXT, is_protection_level_1
 
 ADVERSE = "Adverse evidence observed"
@@ -78,7 +79,7 @@ def _integrity(host, add):
             if not code or verdicts.get(code) == "not_applicable":
                 continue
             detection = finding.get("detection") or "unverified"
-            strong = (detection == "version_matched" and host.get("firmware")
+            strong = (detection == "version_matched" and normalized("firmware", host.get("firmware"))
                       and not host.get("identity_conflicts")
                       and verdicts.get(code) in (None, "confirmed")
                       and finding.get("severity") in ("Critical", "High"))
@@ -91,8 +92,9 @@ def _integrity(host, add):
 def _segmentation(findings, add):
     for item in findings:
         rule = item.get("rule_id")
-        if rule == "zone.conduit" or (item.get("source") == "segmentation" and
-                                      str(item.get("finding")).startswith("Undeclared conduit:")):
+        legacy = (item.get("source") == "segmentation" and
+                  str(item.get("finding")).startswith("Undeclared conduit:"))
+        if rule == "zone.conduit" or legacy:
             add(5, ADVERSE, "zone.conduit", item.get("finding") or "Policy violation")
         elif rule == "zone.unassigned" or item.get("source") == "segmentation":
             add(5, PARTIAL, "segmentation", item.get("finding") or "Review zone assignment.")
@@ -155,6 +157,8 @@ def assess(hosts, scan=None):
                          affected_hosts=ips, affected_count=len(ips), recommendation=check))
 
     limitations = []
+    if scan.get("synthetic"):
+        limitations.append("Synthetic demonstration data. No operational assessment was performed.")
     if not hosts:
         limitations.append("No assets recorded.")
     limited = sum((h.get("coverage") or {}).get("status") != "full" or

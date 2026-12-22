@@ -9,6 +9,8 @@ import csv
 import json
 from datetime import datetime, timezone
 
+from ot_recon.core import iec62443
+
 
 def _now_iso():
     return datetime.now().astimezone().isoformat(timespec="seconds")
@@ -68,6 +70,7 @@ def export_json(data, path, scan=None):
         "generated_at": _now_iso(),
         "host_count": len(data),
         "network_summary": summary,
+        "iec62443": iec62443.assess(data, scan),
         "hosts": sorted_hosts,
     }
     if scan:

@@ -75,3 +75,64 @@ def test_scope_and_partial_conduit_coverage():
     paths.append({"from": "B", "to": "C", "status": "insufficient_evidence"})
     assert row(5, {}, scan)["status"] == iec.PARTIAL
     assert row(5, {}, {"segmentation": {"flows_checked": 2, "violations": 0}})["status"] == iec.UNKNOWN
+
+
+def test_saved_report_reassesses_without_writing_snapshot(tmp_path):
+    import json
+    from ot_recon import main
+    from ot_recon.core import engine, jobs
+
+    original = {"hosts": [{"ip": IP, "risk_score": 0, "risk_severity": "None"}],
+                "scan": {"segmentation": {"violations": 1}},
+                "iec62443": {"status": "Compliant"}}
+    source = tmp_path / "legacy.json"
+    source.write_text(json.dumps(original))
+    target = tmp_path / "report.html"
+    args = main.build_parser().parse_args(["report", "--snapshot", str(source), "--out", str(target)])
+    data = engine.report_job(args, jobs.Job("report")).data
+    assert data["iec62443"]["requirements"][4]["status"] == iec.ADVERSE
+    page = target.read_text(encoding="utf-8")
+    assert "Host scores exclude segmentation" in page
+    assert "Review recorded segmentation violations" in page
+    assert "SL-A" not in page and "Compliant" not in page
+    assert json.loads(source.read_text()) == original
+
+
+def test_console_json_and_html_share_escaped_evidence(tmp_path, capsys):
+    import json
+    from ot_recon.core import exporter, reporter, report_html
+
+    hostile = "<script>alert(1)</script>"
+    host = {"ip": IP, "risks": [{"finding": hostile, "rule_id": "zone.conduit",
+                                 "severity": "Critical", "source": "segmentation"}]}
+    scan = {"mode": "passive", "passive": {"quality": {"warnings": [hostile]}}}
+    reporter.print_alignment([host], scan)
+    assert iec.ADVERSE in capsys.readouterr().out
+    target = tmp_path / "out.json"
+    exporter.export_json([host], target, scan)
+    assert json.loads(target.read_text())["iec62443"] == iec.assess([host], scan)
+    page = report_html._section_iec62443([host], scan)
+    assert hostile not in page and "&lt;script&gt;" in page
+    assert iec.ADVERSE in page and 'href="#host-192-168-10-5"' in page
+
+
+def test_empty_and_partial_reports_cannot_claim_conformity():
+    from ot_recon.core.report_html import render_html
+    for hosts in ([], [{"ip": IP, "coverage": {"status": "limited"}}]):
+        page = render_html(hosts)
+        assert all(f"FR {n}" in page for n in range(1, 8))
+        assert iec.UNKNOWN in page and iec.MANUAL in page
+        for label in ("SL-A", "Compliant", "Compliance Status", "Observed Network Baseline Met"):
+            assert label not in page
+
+
+def test_demonstration_is_explicitly_synthetic(tmp_path):
+    from ot_recon import main
+    from ot_recon.core import engine, jobs
+
+    path = tmp_path / "demo.html"
+    args = main.build_parser().parse_args(["demo", "--out", str(path)])
+    result = engine.demo_job(args, jobs.Job("demo"))
+    assert "Synthetic" in result.data["iec62443"]["limitations"][0]
+    page = path.read_text(encoding="utf-8")
+    assert "Synthetic demonstration" in page and "SL-A" not in page

@@ -22,8 +22,8 @@ from uuid import uuid4
 
 from ot_recon import __version__
 from ot_recon.core import (
-    alerting, applicability, assets, assurance, coverage, demo, drift, evidence, fleet, guardrails, history, pcap,
-    passive, plan, profiles, remediation, reviews, runner, tags, zones,
+    alerting, applicability, assets, assurance, coverage, demo, drift, evidence, fleet, guardrails, history,
+    iec62443, pcap, passive, plan, profiles, remediation, reviews, runner, tags, zones,
 )
 from ot_recon.core.classifier import classify
 from ot_recon.core.config import load_config
@@ -542,7 +542,8 @@ def _finish_inventory(data, scan_ctx, config, args, job, on_report, *, flows=Non
                                keep_snapshots=output.get("keep_snapshots"), job=job)
     job.progress("export", 1, 1, "Reports written")
     return JobResult(command="scan" if scan_ctx["mode"] == "active" else "passive",
-                     data={"hosts": data, "scan": scan_ctx}, artifacts=artifacts,
+                     data={"hosts": data, "scan": scan_ctx, "iec62443": iec62443.assess(data, scan_ctx)},
+                     artifacts=artifacts,
                      output_format=out_format)
 
 
@@ -967,7 +968,8 @@ def report_job(args, job):
     job.artifact("html", str(out))
 
     return JobResult(command="report",
-                     data={"path": str(out), "snapshot": str(path), "hosts": len(hosts)},
+                     data={"path": str(out), "snapshot": str(path), "hosts": len(hosts),
+                           "iec62443": iec62443.assess(hosts, scan_ctx)},
                      artifacts=[{"kind": "html", "path": str(out)}],
                      output_format="html")
 
@@ -982,6 +984,7 @@ def demo_job(args, job):
     job.log(f"[+] Demonstration report written to {path} ({len(hosts)} synthetic asset(s))")
 
     return JobResult(command="demo",
-                     data={"path": str(path), "hosts": len(hosts)},
+                     data={"path": str(path), "hosts": len(hosts),
+                           "iec62443": iec62443.assess(hosts, _scan_ctx)},
                      artifacts=[{"kind": "html", "path": str(path)}],
                      output_format="html")

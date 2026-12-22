@@ -9,7 +9,7 @@ from pathlib import Path
 from ot_recon import __version__, sdk
 from ot_recon.core.reporter import (
     generate_report, generate_diff_report, print_coverage_summary,
-    print_segmentation_summary,
+    print_segmentation_summary, print_alignment,
 )
 from ot_recon.core.paths import OUTPUT_DIR, AUDIT_DIR, PROJECT_ROOT
 from ot_recon.core.config import load_config
@@ -474,8 +474,8 @@ def _open_audit(config, prefix="scan"):
 def _render_scan_console(data, scan_ctx):
     generate_report(data)
     print_coverage_summary(data, scan_ctx)
-    if scan_ctx.get("mode") == "passive":
-        print_segmentation_summary(data, scan_ctx)
+    print_segmentation_summary(data, scan_ctx)
+    print_alignment(data, scan_ctx)
 
 
 def _console_job(command, args, **options):

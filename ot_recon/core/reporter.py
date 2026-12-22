@@ -3,7 +3,7 @@ from rich.markup import escape as _e
 from rich.table import Table
 from rich import box
 
-from ot_recon.core import assurance
+from ot_recon.core import assurance, iec62443
 from ot_recon.core.identity import source_label
 from ot_recon.core.drift import evidence_notes, format_lines
 
@@ -346,3 +346,18 @@ def print_segmentation_summary(data, scan_ctx):
 
     for note in (scan_ctx or {}).get("segmentation_notes", []):
         console.print(f"  [yellow]![/yellow] {_e(note)}")
+
+
+def print_alignment(data, scan_ctx):
+    assessment = iec62443.assess(data, scan_ctx)
+    console.print("[bold]IEC 62443 Evidence and Control Alignment[/bold]")
+    console.print("Review guidance only. No conformity or security level determination.")
+    for note in assessment["limitations"]:
+        console.print(note, markup=False)
+    for row in assessment["requirements"]:
+        console.print(f"{row['id']}  {row['name']} | {row['status']}", markup=False)
+        for item in row["evidence"][:2]:
+            console.print(f"  {item['ip'] or 'Assessment'} [{item['source']}] {item['detail']}", markup=False)
+        if len(row["evidence"]) > 2:
+            console.print(f"  {len(row['evidence']) - 2} additional observations in HTML or JSON.")
+        console.print(f"  {row['recommendation']}", markup=False)

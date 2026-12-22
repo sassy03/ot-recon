@@ -163,6 +163,16 @@ function renderWorkspace(command, data) {
   const events = data.drift?.events || data.reviewed_drift?.events || data.scan?.change_review?.events;
   if (events) table("Changes", ["Address", "Severity", "Change", "Maintenance", "Evidence"], events,
     r => [r.ip, r.severity, r.summary, r.maintenance, details("Review", r)]);
+  if (data.iec62443) {
+    const alignment = data.iec62443;
+    box.append(element("p", "Review guidance only. No conformity or security level determination."));
+    for (const limit of alignment.limitations) box.append(element("p", limit));
+    table("IEC 62443 evidence and control alignment",
+      ["Topic", "Evidence status", "Observations", "Manual verification"], alignment.requirements,
+      r => [r.id + " / " + r.name, r.status,
+        r.evidence.length ? details("Sources (" + r.evidence.length + ")", r.evidence) : "No recorded evidence",
+        r.recommendation]);
+  }
   const policy = data.assurance || data.scan?.assurance || data.drift?.assurance;
   if (policy) box.append(details("Segmentation assurance", policy));
   $("raw").open = !box.childElementCount;

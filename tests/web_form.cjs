@@ -138,3 +138,11 @@ fields["asset-format"].value = "stix";
 context.syncForm();
 assert(context.buildArgs().includes("--format=stix"));
 assert(!context.buildArgs().includes("--mapping=profile.json"));
+
+context.renderWorkspace("report", {iec62443: {limitations: ["Coverage incomplete"], requirements: [
+  {id: "FR 5", name: "Restricted Data Flow", status: "Adverse evidence observed",
+   evidence: [{source:"<script>"}], recommendation: "Review policy"}
+]}});
+assert.equal(find("tbody")[0].children.length, 1);
+assert.equal(find("script").length, 0);
+assert(find("pre")[0].textContent.includes("<script>"));
