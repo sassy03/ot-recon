@@ -23,7 +23,7 @@ from uuid import uuid4
 from ot_recon import __version__
 from ot_recon.core import (
     alerting, applicability, assets, assurance, coverage, demo, drift, evidence, guardrails, history, pcap,
-    passive, plan, profiles, reviews, runner, tags, zones,
+    passive, plan, profiles, remediation, reviews, runner, tags, zones,
 )
 from ot_recon.core.classifier import classify
 from ot_recon.core.config import load_config
@@ -318,6 +318,8 @@ def assets_job(args, job):
             if not args.snapshot:
                 raise ValueError("Supply an explicit --snapshot to reconcile.")
             result = assets.ingest(args.site, args.snapshot)
+        elif args.action in ("risks", "criticality", "disposition"):
+            result = remediation.execute(args)
         elif args.action in ("confirm", "separate", "unlink", "retire"):
             result = assets.decide(args.site, args.action, args.id, args.observation, args.note)
         else:

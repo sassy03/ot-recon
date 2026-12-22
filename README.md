@@ -157,6 +157,13 @@ uncertain matches before assigning them. The desktop and web forms expose the
 same actions. See [the asset workflow](docs/DOCUMENTATION.md#asset-registry)
 for decisions, corrections and data retention.
 
+### Risk register
+
+Use `ot-recon assets risks --site line1 --id ASSET-000001` after reconciliation
+to inspect evidence, score contributions and decisions. The [remediation
+workflow](docs/DOCUMENTATION.md#remediation-register) covers ownership, expiring
+acceptance, compensating controls and verification.
+
 ### Snapshot upgrades
 
 New history snapshots use schema 2. OT-Recon reads unversioned and version 1

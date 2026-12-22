@@ -19,7 +19,7 @@ const ROWS = {
   review: ["action-row", "name-row", "note-row", "event-row", "snapshot-row",
            "window-id-row", "window-start-row", "window-end-row", "ip-row", "kind-row"],
   evidence: ["evidence-action-row", "capture-row", "bundle-row", "sha256-row"],
-  assets: ["asset-action-row", "asset-id-row", "site-row", "observation-row", "snapshot-row", "note-row"],
+  assets: ["level-row", "finding-row", "state-row", "owner-row", "until-row", "asset-action-row", "asset-id-row", "site-row", "observation-row", "snapshot-row", "note-row"],
   demo: ["out-row"],
 };
 
@@ -37,6 +37,8 @@ const REVIEW_FIELDS = {
 };
 
 const ASSET_FIELDS = {
+  risks: ["asset-id"], criticality: ["asset-id", "level", "note"],
+  disposition: ["asset-id", "observation", "finding", "state", "owner", "note"],
   list: [], conflicts: [], show: ["asset-id"], timeline: ["asset-id", "out"],
   reconcile: ["snapshot"], retire: ["asset-id", "note"],
   confirm: ["asset-id", "observation", "note"], separate: ["observation", "note"],
@@ -57,11 +59,12 @@ function syncForm() {
   const assets = command === "assets";
   const fields = assets ? ["site", ...ASSET_FIELDS[$("asset-action").value]]
     : command === "review" ? REVIEW_FIELDS[action] : [];
+  if (fields.includes("state") && $("state").value === "accepted") fields.push("until");
   const visible = new Set(command === "review" || assets
     ? [assets ? "asset-action-row" : "action-row", ...fields.map(id => id + "-row")] : ROWS[command]);
   const pack = command === "evidence" && $("evidence-action").value === "pack";
   $("bundle").required = command === "evidence" && !pack;
-  $("out").required = pack;
+
   $("out").placeholder = pack ? "New evidence ZIP" : "optional: default under output/";
   if (command === "evidence") {
     if (pack) {
@@ -78,9 +81,10 @@ function syncForm() {
     if (!migrate) visible.delete(id + "-row");
     $(id).required = migrate;
   }
-  for (const id of ["site", "observation", "asset-id", ...Object.values(REVIEW_FIELDS).flat()]) {
-    $(id).required = fields.includes(id) && !["ip", "kind"].includes(id);
+  for (const id of ["site", "until", ...Object.values(ASSET_FIELDS).flat(), ...Object.values(REVIEW_FIELDS).flat()]) {
+    $(id).required = fields.includes(id) && !["ip", "kind", "out"].includes(id);
   }
+  $("out").required = pack;
   $("snapshot").placeholder = command === "review" || assets || pack ? "Explicit snapshot path or name" : "optional: default newest";
   $("start").textContent = command === "review"
     ? $("action").selectedOptions[0].textContent : "Start";
@@ -110,7 +114,9 @@ function buildArgs() {
   if (command === "assets") {
     const action = val("asset-action");
     args.push(action, "--site=" + val("site"));
-    for (const id of ASSET_FIELDS[action]) {
+    const fields = [...ASSET_FIELDS[action]];
+    if (action === "disposition" && val("state") === "accepted") fields.push("until");
+    for (const id of fields) {
       if (id === "out" && !val(id)) continue;
       args.push("--" + (id === "asset-id" ? "id" : id) + "=" + val(id));
     }
@@ -319,6 +325,7 @@ for (const id of ["command", "asset-action", "evidence-action"]) {
     syncForm();
   });
 }
+$("state").addEventListener("change", syncForm);
 $("history-action").addEventListener("change", syncForm);
 $("action").addEventListener("change", () => {
   $("note").value = "";

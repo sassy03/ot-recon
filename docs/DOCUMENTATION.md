@@ -644,6 +644,36 @@ based on rule, slot and subject. Detailed comparisons use these IDs when
 present and unique on both sides. Mixed legacy comparisons fall back to the
 description and CVE with additional evidence for collisions.
 
+### Remediation register
+
+Each reconciliation retains assessment evidence in the site registry. Replay
+existing snapshots to backfill older registrations. Use the observation and
+finding identifiers returned by `risks`. The asset form exposes these actions.
+
+```bash
+ot-recon assets risks --site line1 --id ASSET-000001
+ot-recon assets criticality --site line1 --id ASSET-000001 --level critical --note "Safety interlock"
+ot-recon assets disposition --site line1 --id ASSET-000001 --observation 7 --finding FINDING_ID --state planned --owner engineering --note "WO-418"
+```
+
+Supported decisions are `reviewed`, `planned`, `controlled`, `accepted`, `pending`,
+`verified` and `reopened`. Record the compensating control or verification
+evidence in the note. Acceptance requires a future `--until` ISO time with
+offset and becomes expired at that instant. Refresh the register if another
+observation arrived. Asset timelines retain the operator, owner and reasons.
+
+Verification requires a later active assessment with comparable inputs,
+sufficient coverage, consistent identity and an evidence-qualified resolution.
+Passive silence and earlier backfilled assessments cannot verify a fix.
+Segmentation findings require independent policy review. A verified finding
+seen again reopens. IDs are address-scoped, so a move can introduce a new
+entry. Treat pending asset links as outside the register until reviewed.
+
+`score_explanation` shows individual severity weights, asset type multiplier,
+rounding and the 100-point cap. The legacy score is calculated before
+segmentation. Operational criticality, impact, detection basis, coverage
+and dispositions remain separate from this score and from drift gates.
+
 ### Asset registry
 
 The optional `assets` workflow reads saved snapshots. Normal acquisition,

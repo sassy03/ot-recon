@@ -71,9 +71,24 @@
         <option value="confirm">Confirm association</option>
         <option value="separate">Create separate asset</option>
         <option value="unlink">Undo association</option>
+        <option value="risks">Risk register</option>
+        <option value="criticality">Set criticality</option>
+        <option value="disposition">Record risk decision</option>
         <option value="retire">Retire asset</option>
       </select>
     </label>
+    <label id="level-row" hidden>Operational criticality
+      <select id="level"><option>low</option><option>medium</option><option>high</option><option>critical</option></select>
+    </label>
+    <label id="finding-row" hidden>Finding ID<input id="finding"></label>
+    <label id="state-row" hidden>Disposition
+      <select id="state">
+        <option>reviewed</option><option>planned</option><option>controlled</option>
+        <option>accepted</option><option>pending</option><option>verified</option><option>reopened</option>
+      </select>
+    </label>
+    <label id="owner-row" hidden>Owner<input id="owner"></label>
+    <label id="until-row" hidden>Expiry (ISO time with offset)<input id="until"></label>
     <label id="site-row" hidden>Site<input id="site" value="default"></label>
     <label id="asset-id-row" hidden>Asset ID<input id="asset-id" placeholder="ASSET-000001"></label>
     <label id="observation-row" hidden>Observation<input id="observation" type="number" min="1"></label>

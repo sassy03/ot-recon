@@ -59,3 +59,15 @@ context.syncForm();
 assert.equal(fields.snapshot.required, false);
 assert.equal(fields.out.required, false);
 assert.deepEqual([...context.buildArgs()], ["verify", "--bundle=test.zip"]);
+
+fields.command.value = "assets";
+fields["asset-action"].value = "disposition";
+fields.state.value = "accepted";
+fields.until.value = "2030-01-01T00:00:00Z";
+context.syncForm();
+assert.equal(fields.until.required, true);
+assert.equal(context.buildArgs().at(-1), "--until=2030-01-01T00:00:00Z");
+fields.state.value = "reopened";
+context.syncForm();
+assert.equal(fields.until.required, false);
+assert(!context.buildArgs().some(a => a.startsWith("--until")));

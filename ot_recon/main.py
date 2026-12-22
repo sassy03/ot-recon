@@ -13,7 +13,7 @@ from ot_recon.core.reporter import (
 )
 from ot_recon.core.paths import OUTPUT_DIR, AUDIT_DIR, PROJECT_ROOT
 from ot_recon.core.config import load_config
-from ot_recon.core import applicability, assets, drift, engine, history, jobs, reviews, runner
+from ot_recon.core import applicability, assets, drift, engine, history, jobs, remediation, reviews, runner
 
 
 def banner():
@@ -249,6 +249,11 @@ def register_commands(parser):
     asset.add_argument("--snapshot", help="Saved snapshot to reconcile")
     asset.add_argument("--observation", type=int, help="Observation number to decide")
     asset.add_argument("--out", help="New local HTML file for timeline")
+    asset.add_argument("--level", choices=remediation.LEVELS, help="Operational criticality")
+    asset.add_argument("--finding", help="Finding ID from assets risks")
+    asset.add_argument("--state", choices=remediation.STATES)
+    asset.add_argument("--owner", help="Remediation owner")
+    asset.add_argument("--until", help="Expiry with UTC offset for acceptance")
     asset.add_argument("--note", help="Reason or ticket for operator decisions")
     add_review_parser(subparsers)
 
