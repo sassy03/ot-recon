@@ -1,12 +1,10 @@
 # ot_recon/core/risk.py
 #
-# Risk engine v2: findings are structured dicts with severity levels,
-# impact/likelihood assessments, actionable remediation recommendations,
-# and correlation with local CVE records. Computes a quantitative risk_score
-# (0-100) taking into account device criticality weighting.
+# Host triage uses ordinal severity bands. Keep the original additive
+# calculation available for historical comparisons only.
 
 from ot_recon.core import cve as cve_engine
-from ot_recon.core import vendors
+from ot_recon.core import applicability, vendors
 from ot_recon.core.protocols.s7 import is_protection_level_1, is_remote_programmable
 
 # How a finding was established - shown on every finding and in the report
@@ -47,6 +45,10 @@ DEFAULT_LIKELIHOOD = {
     "Info": "Low",
 }
 
+SCORE_MODEL = "host-triage-v1"
+BANDS = {"Critical": 100, "High": 75, "Medium": 50, "Low": 25, "Info": 0}
+
+# Legacy weights. These do not contribute to host-triage-v1.
 SEVERITY_WEIGHTS = {
     "Critical": 40,
     "High": 20,
@@ -98,7 +100,7 @@ def _highest_severity(findings):
     return min(findings, key=lambda f: SEVERITY_RANK.get(f["severity"], 99))["severity"]
 
 
-def score_explanation(findings, host_type=None):
+def legacy_score_explanation(findings, host_type=None):
     parts = [{"rule": item.get("rule_id") or item.get("cve") or item.get("finding"),
               "severity": item.get("severity"),
               "points": SEVERITY_WEIGHTS.get(item.get("severity"), 0)}
@@ -109,6 +111,66 @@ def score_explanation(findings, host_type=None):
             "multiplier": multiplier, "cap": 100, "score": min(100, round(raw * multiplier))}
 
 
+def _basis(item, conflicts, verdicts):
+    detection = item.get("detection")
+    if item.get("source") == "segmentation":
+        return "excluded", "Separate segmentation assessment"
+    if item.get("severity") not in BANDS:
+        return "review", "Unrecognized severity"
+    if item.get("cve"):
+        # A chassis module is a separate subject from its parent.
+        if item.get("slot") is not None:
+            return "review", "Verify module applicability separately"
+        statuses = {status for code in item["cve"].split(",")
+                    for status in verdicts.get(code.strip(), (None,))}
+        if statuses == {"not_applicable"}:
+            return "excluded", "Contradicted by applicability checks"
+        if conflicts:
+            return "review", "Conflicting asset identity"
+        if item.get("source") != "local_db":
+            return "review", "External product match requires verification"
+        if statuses != {"confirmed"}:
+            return "review", "Curated preconditions incomplete or inconsistent"
+        if detection in ("product_matched", "version_matched"):
+            return "eligible", "Curated preconditions met"
+    elif detection == "observed":
+        state_fields = {"risk.s7.keyswitch": "keyswitch_mode", "risk.s7.protection": "protection_level"}
+        if state_fields.get(item.get("rule_id")) in (conflicts or {}):
+            return "review", "Conflicting device state"
+        if conflicts and (item.get("rule_id") or "").startswith("risk.br."):
+            return "review", "Vendor-dependent rule with conflicting identity"
+        return "eligible", "Observed exposure or device state"
+    return "review", "Insufficient evidence for host score"
+
+
+def score_explanation(findings, host_type=None, *, host=None):
+    """Score the strongest supported finding and retain a separate review queue."""
+    host = host or {}
+    verdicts = {}
+    for assessment in host.get("cve_applicability") or []:
+        for code in assessment.get("cve_ids") or [assessment.get("cve")]:
+            verdicts.setdefault(code, set()).add(assessment.get("status"))
+    parts = []
+    for index, item in enumerate(findings):
+        state, reason = _basis(item, host.get("identity_conflicts"), verdicts)
+        severity = item.get("severity")
+        # Local rules downgrade uncertain matches to Info. Retain advisory
+        # severity for review without treating it as an established exposure.
+        if state == "review" and item.get("source") == "local_db" and severity == "Info":
+            severity = item.get("impact") or severity
+        parts.append({"index": index, "rule": item.get("rule_id") or item.get("cve") or item.get("finding"),
+                      "severity": severity, "detection": item.get("detection"),
+                      "state": state, "reason": reason, "band": BANDS.get(severity, 0)})
+    score = max((p["band"] for p in parts if p["state"] == "eligible"), default=0)
+    review = [p for p in parts if p["state"] == "review"]
+    return {"model": SCORE_MODEL, "method": "maximum eligible band", "score": score,
+            "drivers": [p["index"] for p in parts if p["state"] == "eligible" and score and p["band"] == score],
+            "review_count": len(review), "review_peak": _highest_severity(review),
+            "contributions": parts,
+            "legacy": legacy_score_explanation(
+                [f for f in findings if f.get("source") != "segmentation"], host_type)}
+
+
 def _calculate_risk_score(findings, host_type=None):
     return score_explanation(findings, host_type)["score"]
 
@@ -116,7 +178,7 @@ def _calculate_risk_score(findings, host_type=None):
 def _generate_host_summary(host, findings, risk_score):
     """Generate a concise, human-readable risk summary for a host."""
     if not findings:
-        return "No security risks identified on exposed ports or services."
+        return "No host findings recorded. Check coverage before drawing conclusions."
 
     sev_counts = {}
     for f in findings:
@@ -130,9 +192,11 @@ def _generate_host_summary(host, findings, risk_score):
         )
     )
 
-    top_finding = min(
-        findings, key=lambda f: SEVERITY_RANK.get(f.get("severity"), 99)
-    )
+    explanation = host["score_explanation"]
+    if not explanation["drivers"]:
+        return (f"No scored host exposure. {counts_str}. "
+                f"Pending verification: {explanation['review_count']}. Check coverage.")
+    top_finding = findings[explanation["drivers"][0]]
     top_text = top_finding.get("finding", "")
     highest_sev = top_finding.get("severity", "Info")
 
@@ -140,8 +204,9 @@ def _generate_host_summary(host, findings, risk_score):
     dev_type = host.get("type") or "Device"
 
     return (
-        f"{vendor} {dev_type} assessed with {highest_sev} severity (risk score: {risk_score}/100) "
+        f"{vendor} {dev_type} assessed with {highest_sev} severity (triage band {risk_score}/100) "
         f"across {len(findings)} finding(s) ({counts_str}). "
+        f"Pending verification: {explanation['review_count']}. "
         f"Primary concern: {top_text}. Recommended action: {top_finding.get('recommendation')}"
     )
 
@@ -274,6 +339,7 @@ def _s7_state_findings(host):
 
 
 def assess_risk(data, cve_config=None, verbose=False):
+    applicability.annotate(data)
     for host in data:
         findings = []
 
@@ -442,7 +508,7 @@ def assess_risk(data, cve_config=None, verbose=False):
 
         host["risks"] = findings
         host["risk_severity"] = _highest_severity(findings) or "None"
-        host["score_explanation"] = score_explanation(findings, host.get("type"))
+        host["score_explanation"] = score_explanation(findings, host.get("type"), host=host)
         host["risk_score"] = host["score_explanation"]["score"]
         host["summary"] = _generate_host_summary(host, findings, host["risk_score"])
 

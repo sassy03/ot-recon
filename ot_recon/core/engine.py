@@ -22,7 +22,7 @@ from uuid import uuid4
 
 from ot_recon import __version__
 from ot_recon.core import (
-    alerting, applicability, assets, assurance, coverage, demo, drift, evidence, fleet, guardrails, history,
+    alerting, assets, assurance, coverage, demo, drift, evidence, fleet, guardrails, history,
     iec62443, pcap, passive, plan, profiles, remediation, reviews, runner, tags, zones,
 )
 from ot_recon.core.classifier import classify
@@ -514,7 +514,6 @@ def _assess_inventory(data, cve_config, args, job):
     data = assess_risk(data, cve_config=cve_config, verbose=getattr(args, "verbose", False))
     if cve_config.get("live_lookup"):
         job.log(coverage.nvd_summary(data))
-    data = applicability.annotate(data)
     job.progress("assess", 1, 1, "Risk assessment complete")
     job.check_cancelled()
     return data

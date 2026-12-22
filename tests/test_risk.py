@@ -202,26 +202,26 @@ def test_finding_schema_has_all_phase1_fields():
         assert isinstance(finding["related_ports"], list)
 
 
-def test_calculate_risk_score_and_asset_multiplier():
-    from ot_recon.core.risk import _calculate_risk_score
+def test_legacy_risk_score_and_asset_multiplier():
+    from ot_recon.core.risk import legacy_score_explanation
 
     # Critical (40) + High (20) = 60
     findings = [{"severity": "Critical"}, {"severity": "High"}]
 
-    generic_score = _calculate_risk_score(findings, host_type="Unknown")
+    generic_score = legacy_score_explanation(findings, "Unknown")["score"]
     assert generic_score == 60
 
     # Safety PLC: 60 * 1.3 = 78
-    safety_score = _calculate_risk_score(findings, host_type="Safety PLC")
+    safety_score = legacy_score_explanation(findings, "Safety PLC")["score"]
     assert safety_score == 78
 
     # PLC: 60 * 1.2 = 72
-    plc_score = _calculate_risk_score(findings, host_type="PLC")
+    plc_score = legacy_score_explanation(findings, "PLC")["score"]
     assert plc_score == 72
 
     # Score should cap at 100
     huge_findings = [{"severity": "Critical"}] * 5  # 5 * 40 = 200
-    capped_score = _calculate_risk_score(huge_findings, host_type="PLC")
+    capped_score = legacy_score_explanation(huge_findings, "PLC")["score"]
     assert capped_score == 100
 
 
@@ -300,3 +300,49 @@ def test_s7_protected_run_mode_adds_no_state_finding():
     findings = [f["finding"] for f in result["risks"]]
     assert not any("keyswitch allows remote programming" in f for f in findings)
     assert not any("protection Level 1" in f for f in findings)
+
+
+@pytest.mark.parametrize("severity, band", [
+    ("Critical", 100), ("High", 75), ("Medium", 50), ("Low", 25), ("Info", 0),
+])
+def test_ordinal_band_is_invariant_to_repetition_and_inferred_role(severity, band):
+    from ot_recon.core.risk import _calculate_risk_score
+    row = {"severity": severity, "detection": "observed"}
+    for role in ("Safety PLC", "HMI", None):
+        assert _calculate_risk_score([row], role) == band
+        assert _calculate_risk_score([row] * 50, role) == band
+
+
+def test_triage_drivers_ties_and_review_are_independent():
+    from ot_recon.core.risk import score_explanation
+    high = {"detection": "observed", "severity": "High"}
+    tentative = {"detection": "port_only", "severity": "Critical"}
+    policy = dict(high, source="segmentation", severity="Critical")
+    result = score_explanation([tentative, high, policy, high])
+    assert result["drivers"] == [1, 3]
+    assert result["score"] == 75 and result["review_peak"] == "Critical"
+    assert result["contributions"][2]["state"] == "excluded"
+    assert result["legacy"]["raw"] == 80
+    assert score_explanation([policy, tentative])["score"] == 0
+    assert score_explanation([])["review_peak"] is None
+
+
+@pytest.mark.parametrize("updates, verdict, conflict, expected", [
+    ({}, "confirmed", False, "eligible"),
+    ({}, "not_applicable", False, "excluded"),
+    ({}, "confirmed", True, "review"),
+    ({}, "possible", False, "review"),
+    ({"slot": 0}, "confirmed", False, "review"),
+    ({"source": "nvd_live"}, "confirmed", False, "review"),
+    ({"detection": "inconclusive", "severity": "Info"}, "likely", False, "review"),
+])
+def test_advisory_eligibility(updates, verdict, conflict, expected):
+    from ot_recon.core.risk import score_explanation
+    finding = {"severity": "Critical", "impact": "Critical", "cve": "A, B",
+               "source": "local_db", "detection": "version_matched", **updates}
+    host = {"identity_conflicts": {"model": ["A", "B"]} if conflict else {},
+            "cve_applicability": [{"cve_ids": ["A", "B"], "status": verdict}]}
+    result = score_explanation([finding], host=host)
+    assert result["contributions"][0]["state"] == expected
+    assert result["score"] == (100 if expected == "eligible" else 0)
+    assert result["review_peak"] == ("Critical" if expected == "review" else None)

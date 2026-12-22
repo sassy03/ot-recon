@@ -57,8 +57,9 @@ def test_acceptance_expires(monkeypatch):
 
 def test_score_is_explainable():
     result = risk.score_explanation([{"severity": "Critical"}] * 3, "PLC")
-    assert result["raw"] == 120 and result["score"] == 100
-    assert result["multiplier"] == 1.2
+    assert result["review_count"] == 3 and result["score"] == 0
+    assert result["legacy"]["raw"] == 120 and result["legacy"]["score"] == 100
+    assert result["legacy"]["multiplier"] == 1.2
 
 
 def test_backfill_cannot_verify_resolution():

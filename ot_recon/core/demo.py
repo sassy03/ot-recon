@@ -342,7 +342,7 @@ def build_demo_data():
         },
     ]
 
-    # Run the core risk engine to calculate quantitative risk scores,
+    # Run the core risk engine to calculate host triage bands,
     # severity ranks, CVE correlations, and actionable engineering recommendations.
     hosts = assess_risk(hosts)
 
