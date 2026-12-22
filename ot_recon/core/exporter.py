@@ -100,6 +100,10 @@ def export_csv(data, path):
     if include_identity:
         fieldnames.extend(("identity_evidence", "identity_conflicts"))
 
+    include_cve = any("cve_status" in host for host in sorted_hosts)
+    if include_cve:
+        fieldnames.extend(("cve_retrieval", "cve_status"))
+
     with open(path, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
@@ -128,6 +132,9 @@ def export_csv(data, path):
                 "summary": host.get("summary", ""),
             }
 
+            if include_cve:
+                base_row["cve_status"] = json.dumps(host.get("cve_status") or {}, separators=(",", ":"))
+
             if include_identity:
                 for key in ("identity_evidence", "identity_conflicts"):
                     base_row[key] = json.dumps(host.get(key) or {}, separators=(",", ":"))
@@ -153,6 +160,7 @@ def export_csv(data, path):
                 rel_ports = ", ".join(str(p) for p in r.get("related_ports", []))
                 writer.writerow({
                     **base_row,
+                    **({"cve_retrieval": r.get("retrieval", "")} if include_cve else {}),
                     "finding_severity": r.get("severity", ""),
                     "finding": r.get("finding", ""),
                     "remediation_priority": r.get("remediation_priority", ""),

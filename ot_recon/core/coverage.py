@@ -75,6 +75,62 @@ def s7_protection_reply_detail(host, fallback):
     return fallback
 
 
+def cve_source(finding):
+    if finding.get("source") == "local_db":
+        return "Local database"
+    if finding.get("source") == "nvd_live":
+        return {"live": "Live NVD", "cached": "Cached NVD"}.get(
+            finding.get("retrieval"), "NVD (retrieval unrecorded)")
+    return ""
+
+
+def _subjects(host):
+    status = host.get("cve_status") or {}
+    yield "", status
+    for module in status.get("modules", []):
+        yield f"Slot {module['slot']} / ", module
+
+
+def nvd_summary(data):
+    states = Counter()
+    for host in data:
+        for _, subject in _subjects(host):
+            live = subject.get("live", {})
+            states[live.get("state", "unknown")] += 1
+            states["added"] += live.get("added", 0)
+            states["write_errors"] += int(bool(live.get("cache_write_failed")))
+    return (f"NVD outcomes by host or module: {states['queried']} live, "
+            f"{states['cache_hit']} cached, {states['failed']} failed, "
+            f"{states['skipped']} skipped, {states['unknown']} unrecorded, "
+            f"{states['added']} new findings from NVD, {states['write_errors']} cache write errors.")
+
+
+def cve_lines(host):
+    for prefix, subject in _subjects(host):
+        local = subject.get("local", {})
+        if local.get("state") == "evaluated":
+            yield prefix + f"Local database: {local.get('matched', 0)} matched"
+        elif local:
+            yield prefix + f"Local database skipped: {local.get('reason', 'unknown')}"
+        live = subject.get("live", {})
+        state = live.get("state")
+        if state in ("cache_hit", "queried"):
+            label = "Cached NVD" if state == "cache_hit" else "Live NVD"
+            line = f"{label}: {live.get('results', 0)} candidates"
+            if "added" in live:
+                line += (f", {live['added']} added, {live.get('duplicates', 0)} duplicates, "
+                         f"{live.get('outside_range', 0)} outside firmware range")
+            if state == "queried" and "key_configured" in live:
+                line += " (API key configured)" if live["key_configured"] else " (anonymous)"
+            if live.get("cache_write_failed"):
+                line += " (cache write failed)"
+            yield prefix + line
+        elif state in ("failed", "skipped"):
+            yield prefix + f"Live NVD {state}: {live.get('reason', 'unknown')}"
+        elif state == "disabled":
+            yield prefix + "NVD disabled"
+
+
 def build_host_coverage(host, scan_ctx=None):
     """Return {"status", "checks", "gaps"} for one host.
 
@@ -207,19 +263,25 @@ def build_host_coverage(host, scan_ctx=None):
             checks.append({"check": "CVE correlation (local database)", "status": "completed",
                            "detail": f"{local.get('rules', 0)} rule(s) evaluated, {local.get('matched', 0)} matched"})
         elif ot_services:
-            gaps.append(f"CVE correlation did not run for this host: {local.get('reason', 'skipped')}.")
+            gaps.append(f"Local CVE correlation did not run for this host: {local.get('reason', 'skipped')}.")
             checks.append({"check": "CVE correlation (local database)", "status": "skipped",
                            "detail": local.get("reason", "skipped")})
 
-    live = cve_status.get("live")
-    if live and live.get("state") in ("queried", "cache_hit"):
-        checks.append({"check": "CVE correlation (live NVD)", "status": "completed",
-                       "detail": f"{live['state'].replace('_', ' ')}, {live.get('results', 0)} candidate(s)"})
-    elif live and live.get("state") == "failed":
-        gaps.append(f"Live NVD lookup failed ({live.get('reason', 'unknown')}) - only the local database was used.")
-        checks.append({"check": "CVE correlation (live NVD)", "status": "failed", "detail": live.get("reason", "")})
-    elif live and live.get("state") == "skipped" and ot_services:
-        gaps.append(f"Live NVD lookup skipped: {live.get('reason', 'insufficient identification')}.")
+    for prefix, subject in _subjects(host):
+        live = subject.get("live", {})
+        state = live.get("state")
+        if state in ("queried", "cache_hit"):
+            label = "cached NVD" if state == "cache_hit" else "live NVD"
+            checks.append({"check": prefix + f"CVE correlation ({label})", "status": "completed",
+                           "detail": f"{live.get('results', 0)} candidate(s)"})
+            if live.get("cache_write_failed"):
+                gaps.append(prefix + "NVD cache write failed. Live results were retained.")
+        elif state == "failed":
+            gaps.append(prefix + f"Live NVD lookup failed ({live.get('reason', 'unknown')}).")
+            checks.append({"check": prefix + "CVE correlation (live NVD)", "status": "failed",
+                           "detail": live.get("reason", "")})
+        elif state == "skipped" and ot_services:
+            gaps.append(prefix + f"Live NVD lookup skipped: {live.get('reason', 'insufficient identification')}.")
 
     for field in sorted(host.get("identity_conflicts") or {}):
         gaps.append(f"Conflicting {field} observations. Verify identity before relying on the selected value.")
@@ -260,6 +322,9 @@ def build_scan_coverage(data, scan_ctx):
             "Live NVD lookup was off: vulnerability data comes only from the curated local database, "
             "so recently published CVEs may be missing. Enable with --cve-live."
         )
+
+    if scan_ctx.get("cve_live"):
+        notes.append(nvd_summary(data))
 
     proto_hosts = Counter()
     for h in data:

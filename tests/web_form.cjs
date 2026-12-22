@@ -146,3 +146,14 @@ context.renderWorkspace("report", {iec62443: {limitations: ["Coverage incomplete
 assert.equal(find("tbody")[0].children.length, 1);
 assert.equal(find("script").length, 0);
 assert(find("pre")[0].textContent.includes("<script>"));
+
+for (const command of ["scan", "passive"]) {
+  fields.command.value = command;
+  context.syncForm();
+  assert.equal(fields["nvd-row"].hidden, false);
+  for (const mode of ["live", "refresh", ""]) {
+    fields.nvd.value = mode;
+    assert.deepEqual([...context.buildArgs()].filter(x => x.startsWith("--cve-")),
+      mode ? ["--cve-" + mode] : []);
+  }
+}

@@ -81,3 +81,41 @@ def test_invalid_cache_is_a_miss(transport):
     cve_cache.save_cache({"sample|widget": {"fetched_at": "bad", "results": [None]}})
     cve.correlate(host(), {"live_lookup": True})
     transport.assert_called_once()
+
+
+@pytest.mark.parametrize("argv", [["scan", "192.0.2.1"], ["passive", "--pcap", "sample.pcap"]])
+def test_refresh_once_per_product_and_report(transport, tmp_path, argv):
+    import csv
+    from ot_recon.main import build_parser
+    from ot_recon.core import coverage, engine, exporter, report_html
+
+    args = build_parser().parse_args(argv + ["--cve-refresh"])
+    if args.command == "passive":
+        method = report_html._section_methodology({"mode": "passive", "cve_live": True})
+        assert "Capture analysis with NVD enabled" in method
+        assert "Offline capture analysis" not in method
+    settings = engine._cve_config({"cve": {"live_lookup": False}}, args)
+    cve_cache.set_cached("Sample", "Widget", [])
+    hosts = [host(), dict(host(), ip="192.0.2.2")]
+    for h in hosts:
+        h["risks"] = cve.correlate(h, settings)
+    transport.assert_called_once()
+    assert "1 live, 1 cached" in coverage.nvd_summary(hosts)
+    for h, label in zip(hosts, ("Live NVD", "Cached NVD")):
+        assert label in report_html._render_host(h)
+        assert label in report_html._render_finding(h["risks"][0])
+    exporter.export_csv(hosts, tmp_path / "results.csv")
+    with (tmp_path / "results.csv").open() as f:
+        rows = list(csv.DictReader(f))
+    assert [r["cve_retrieval"] for r in rows] == ["live", "cached"]
+    assert json.loads(rows[1]["cve_status"])["live"]["state"] == "cache_hit"
+
+
+def test_module_and_host_report_separate_outcomes(transport):
+    from ot_recon.core import coverage
+    h = dict(host(), chassis_modules=[{"slot": 2, "model": "Widget Pro"}])
+    cve_cache.set_cached("Sample", "Widget", [])
+    transport.side_effect = TimeoutError()
+    cve.correlate(h, {"live_lookup": True})
+    assert "1 cached, 1 failed" in coverage.nvd_summary([h])
+    assert any("Slot 2 / Live NVD failed" in line for line in coverage.cve_lines(h))

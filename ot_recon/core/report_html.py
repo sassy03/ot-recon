@@ -20,6 +20,7 @@ from collections import Counter
 from datetime import datetime, timezone
 
 from ot_recon.core import assurance, iec62443
+from ot_recon.core.coverage import cve_lines, cve_source
 from ot_recon.core.identity import source_label
 from ot_recon import __version__
 from ot_recon.core.drift import evidence_notes
@@ -433,7 +434,7 @@ def _section_methodology(ctx):
                 ("Allowed scope (policy)", ", ".join(scope.get("allowed") or []) or "none configured"),
                 ("TCP ports observed", ctx.get("tcp_ports")),
                 ("UDP ports observed", ctx.get("udp_ports")),
-                ("Live NVD lookup", "enabled" if ctx.get("cve_live") else "disabled"),
+                ("NVD enrichment setting", "enabled" if ctx.get("cve_live") else "disabled"),
                 ("Analysis started / finished", f'{ctx.get("started")} / {ctx.get("finished")}'),
                 ("Operator", ctx.get("operator")),
                 ("OT-Recon", ctx.get("tool_version")),
@@ -452,7 +453,7 @@ def _section_methodology(ctx):
                 ("Fingerprint workers / timeout", f'{ps.get("workers")} / {ps.get("nmap_script_timeout")}s'),
                 ("TCP ports scanned", ctx.get("tcp_ports")),
                 ("UDP scanned", f'yes ({ctx.get("udp_ports")})' if ctx.get("udp_scanned") else "no"),
-                ("Live NVD lookup", "enabled" if ctx.get("cve_live") else "disabled (local database only)"),
+                ("NVD enrichment setting", "enabled" if ctx.get("cve_live") else "disabled (local database only)"),
                 ("Deep OT inspection", "enabled (CIP backplane, S7comm keyswitch/SZL, Modbus MEI)" if ctx.get("deep_inspection") else "disabled (standard fingerprinting)"),
                 ("Started / finished (UTC)", f'{ctx.get("started")} / {ctx.get("finished")}'),
                 ("Operator", ctx.get("operator")),
@@ -464,7 +465,8 @@ def _section_methodology(ctx):
             f'<tr><td>{_e(k)}</td><td>{_e(v)}</td></tr>' for k, v in rows) + '</table>')
 
     if (ctx or {}).get("mode") == "passive":
-        out.append("<h3>What was done</h3><p>Offline capture analysis. Device identity and "
+        mode = "Capture analysis with NVD enabled" if ctx.get("cve_live") else "Offline capture analysis"
+        out.append(f"<h3>What was done</h3><p>{mode}. Device identity and "
                    "service observations depend on traffic visible at the capture point. "
                    "No active device probes were sent.</p>")
         return "".join(out)
@@ -696,6 +698,8 @@ def _render_finding(f):
     if f.get("recommendation"):
         out.append(f'<div><b>Action:</b> {_e(f["recommendation"])}</div>')
     refs = []
+    if cve_source(f):
+        refs.append(_e(cve_source(f)))
     if f.get("cve"):
         refs.append(_cve_links(f["cve"]))
     if _safe_url(f.get("advisory")):
@@ -761,6 +765,8 @@ def _render_host(h):
         head.append(f'Coverage: {_badge(COVERAGE_LABEL[cstat], COVERAGE_CLASS[cstat])}')
     head.append("</div></div><div class=\"host-body\">")
     out = ["".join(head)]
+    for line in cve_lines(h):
+        out.append(f'<div class="small">{_e(line)}</div>')
 
     for field, values in sorted((h.get("identity_conflicts") or {}).items()):
         out.append(f'<p class="gap"><b>Identity conflict for {_e(field)}</b> &mdash; '

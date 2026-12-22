@@ -52,6 +52,13 @@
         <option value="fast">fast</option>
       </select>
     </label>
+    <label id="nvd-row">NVD enrichment (online queries send vendor and model)
+      <select id="nvd">
+        <option value="">Use configuration (default off)</option>
+        <option value="live">Enable, use fresh cache first</option>
+        <option value="refresh">Refresh from NVD</option>
+      </select>
+    </label>
     <label id="deep-row"><input type="checkbox" id="deep"> Deep inspection</label>
     <label id="vendor-row" hidden>Vendor
       <select id="vendor">

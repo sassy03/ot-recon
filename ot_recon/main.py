@@ -125,9 +125,13 @@ def register_commands(parser):
     )
     scan_p.add_argument(
         "--cve-live", action="store_true", default=None,
-        help="Supplement local CVE correlation with a live NVD lookup (needs internet; "
+        help="Supplement local CVE correlation with cache-first NVD lookup (needs internet; "
              "requires 'pip install -e \".[cve-live]\"'). Set NVD_API_KEY env var for higher "
              "rate limits. Default: from config (cve.live_lookup)."
+    )
+    scan_p.add_argument(
+        "--cve-refresh", action="store_true",
+        help="Enable NVD and bypass previously cached results for this run."
     )
     scan_p.add_argument(
         "--cve-timeout", type=int, default=None,
@@ -173,7 +177,7 @@ def register_commands(parser):
     # --- passive ---
     passive_p = subparsers.add_parser(
         "passive",
-        help="Discover OT assets from a capture file (sends no packets)",
+        help="Read a capture without device probes (optional NVD uses internet)",
     )
     passive_p.add_argument(
         "--pcap", type=str, required=True,
@@ -206,9 +210,13 @@ def register_commands(parser):
     )
     passive_p.add_argument(
         "--cve-live", action="store_true", default=None,
-        help="Supplement local CVE correlation with a live NVD lookup (needs internet; "
+        help="Supplement local CVE correlation with cache-first NVD lookup (needs internet; "
              "requires 'pip install -e \".[cve-live]\"'). Set NVD_API_KEY env var for higher "
              "rate limits. Default: from config (cve.live_lookup)."
+    )
+    passive_p.add_argument(
+        "--cve-refresh", action="store_true",
+        help="Enable NVD and bypass previously cached results for this run."
     )
     passive_p.add_argument(
         "--cve-timeout", type=int, default=None,

@@ -9,9 +9,9 @@ const FORMATS = {
 };
 
 const ROWS = {
-  scan: ["target-row", "format-row", "profile-row", "deep-row", "baseline-row"],
+  scan: ["target-row", "format-row", "profile-row", "deep-row", "nvd-row", "baseline-row"],
   tags: ["target-row", "format-row", "vendor-row", "values-row"],
-  passive: ["pcap-row", "format-row", "baseline-row"],
+  passive: ["pcap-row", "format-row", "nvd-row", "baseline-row"],
   drift: ["baseline-row", "latest-row", "format-row"],
   diff: ["from-row", "to-row"],
   history: ["history-action-row", "limit-row", "migrate-row", "migration-out-row"],
@@ -138,7 +138,11 @@ function buildArgs() {
     }
     return args;
   }
-  if (command === "scan" || command === "passive") opt(args, "--compare", val("baseline"));
+  if (command === "scan" || command === "passive") {
+    opt(args, "--compare", val("baseline"));
+    if (val("nvd") === "live") args.push("--cve-live");
+    if (val("nvd") === "refresh") args.push("--cve-refresh");
+  }
   if (command === "scan" || command === "tags") {
     args.push(val("target"));
   } else if (command === "passive") {

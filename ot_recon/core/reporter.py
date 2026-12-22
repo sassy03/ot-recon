@@ -4,6 +4,7 @@ from rich.table import Table
 from rich import box
 
 from ot_recon.core import assurance, iec62443
+from ot_recon.core.coverage import cve_lines, cve_source
 from ot_recon.core.identity import source_label
 from ot_recon.core.drift import evidence_notes, format_lines
 
@@ -112,6 +113,8 @@ def generate_report(data):
     console.print(table)
 
     for host in sorted_data:
+        for line in cve_lines(host):
+            console.print(f"{host['ip']} {line}", markup=False)
         conflicts = host.get("identity_conflicts") or {}
         for field, values in sorted(conflicts.items()):
             console.print(f"{host['ip']} Identity conflict for {field}: " + " | ".join(map(str, values)),
@@ -161,6 +164,8 @@ def generate_report(data):
                 if impact or likelihood:
                     line += f"\n        [dim]Impact: {_e(str(impact or '-'))} | Likelihood: {_e(str(likelihood or '-'))}[/dim]"
 
+                if cve_source(r):
+                    line += f"  [dim]{cve_source(r)}[/dim]"
                 if r.get("detection"):
                     line += f"\n        [dim]Detection: {_e(str(r['detection']))}[/dim]"
 

@@ -496,6 +496,8 @@ def _cve_config(config, args):
     settings = dict(config.get("cve", {}))
     if getattr(args, "cve_live", None) is not None:
         settings["live_lookup"] = args.cve_live
+    if getattr(args, "cve_refresh", False):
+        settings.update(live_lookup=True, refresh=True, _refreshed=set())
     if getattr(args, "cve_timeout", None) is not None:
         settings["request_timeout"] = args.cve_timeout
     return settings
@@ -505,7 +507,13 @@ def _assess_inventory(data, cve_config, args, job):
     job.check_cancelled()
     job.progress("assess", 0, 1, "Classifying assets and assessing risk")
     data = classify(data)
+    if cve_config.get("live_lookup"):
+        mode = "refresh" if cve_config.get("refresh") else "cache first"
+        auth = "API key configured" if cve_config.get("api_key") else "anonymous"
+        job.log(f"[+] NVD enabled ({mode}, {auth}). Vendor/model queries may leave this system.")
     data = assess_risk(data, cve_config=cve_config, verbose=getattr(args, "verbose", False))
+    if cve_config.get("live_lookup"):
+        job.log(coverage.nvd_summary(data))
     data = applicability.annotate(data)
     job.progress("assess", 1, 1, "Risk assessment complete")
     job.check_cancelled()
@@ -714,7 +722,7 @@ def passive_job(args, job, on_report=None):
 
     started = datetime.now().astimezone().isoformat(timespec="seconds")
     job.log(f"[+] Passive discovery: {capture_path}")
-    job.log("[+] No packets are sent - this reads traffic that was already captured")
+    job.log("[+] No device probes are sent. Reading previously captured traffic.")
 
     try:
         before = capture_path.stat()
