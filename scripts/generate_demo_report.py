@@ -25,7 +25,7 @@ def main():
     print("[*] Generating industrial reconnaissance dataset with full capabilities...")
     print(f"[*] Assessed {len(hosts)} industrial assets across Purdue Levels 1, 2, and 3.")
     for h in hosts:
-        print(f"    - {h['ip']} ({h.get('type')}) -> Risk Score: {h.get('risk_score')}/100, Sev: {h.get('risk_severity')}")
+        print(f"    - {h['ip']} ({h.get('type')}) -> Host triage: {h.get('risk_score')}/100, Sev: {h.get('risk_severity')}")
 
     print(f"[*] Rendering HTML report to: {report_path}")
     print(f"[+] Demonstration report successfully written: {report_path}")

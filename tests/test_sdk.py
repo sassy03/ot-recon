@@ -59,3 +59,13 @@ def test_stix_exports_no_identifiers_or_free_text(registry):
     assert obj["external_references"] == [{"source_name": "cve", "external_id": "CVE-2025-12345"}]
     for text in ("private", DEVICE["ip"], DEVICE["vendor"], "formula"):
         assert text not in json.dumps(bundle)
+
+
+def test_triage_is_versioned_without_redefining_sdk_v1(tmp_path):
+    from ot_recon.core import risk
+    host = dict(DEVICE, type="PLC", ot_ports=[{"port": 502, "state": "open", "protocol": "Modbus"}])
+    risk.assess_risk([host])
+    identifier = assets.ingest("a", saved(tmp_path, "new", host))["observations"][0]["asset"]
+    row, = assets.inspect("a", "timeline", identifier)["timeline"]
+    assert row["score_model"] == risk.SCORE_MODEL and row["score"] == 75
+    assert sdk.inventory("a")["assets"][0]["risk_score"] == 24

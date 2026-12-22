@@ -47,7 +47,7 @@ def generate_report(data):
     table.add_column("Firmware")
     table.add_column("Confidence")
     table.add_column("Protocols")
-    table.add_column("Risk")
+    table.add_column("Severity / triage")
     table.add_column("Findings")
 
     ot_assets = 0
@@ -111,6 +111,9 @@ def generate_report(data):
         table.add_row(*row)
 
     console.print(table)
+    if any((h.get("score_explanation") or {}).get("model") for h in sorted_data):
+        console.print("Host triage uses the highest eligible severity band. Zero does not establish safety. "
+                      "Review coverage, pending matches and site consequences.")
 
     for host in sorted_data:
         for line in cve_lines(host):
@@ -135,8 +138,16 @@ def generate_report(data):
             score = host.get("risk_score", 0)
             console.print(
                 f"\n[bold]{_e(str(host['ip']))}[/bold] ({_e(str(host.get('type', '-')))}, {_e(str(host.get('vendor') or 'vendor unknown'))}) "
-                f"- [bold]Risk Score: {score}/100[/bold]"
+                f"- [bold]Host score: {score}/100[/bold]"
             )
+            explanation = host.get("score_explanation") or {}
+            if explanation.get("model"):
+                console.print(f"  {explanation['model']} | {explanation['method']} | "
+                              f"pending: {explanation['review_count']} | "
+                              f"highest pending: {explanation.get('review_peak') or 'none'}", markup=False)
+                for part in explanation["contributions"]:
+                    state = "driver" if part["index"] in explanation["drivers"] else part["state"]
+                    console.print(f"  {state} / {part['rule']} / {part['severity']} / {part['reason']}", markup=False)
             if host.get("summary"):
                 console.print(f"  [italic dim]{_e(str(host['summary']))}[/italic dim]")
 

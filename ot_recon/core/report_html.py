@@ -26,7 +26,7 @@ from ot_recon import __version__
 from ot_recon.core.drift import evidence_notes
 from ot_recon.core.coverage import s7_cpu_state, s7_protection_reply_detail
 from ot_recon.core.risk import (
-    DETECTION_LEVELS, SEVERITY_ORDER, SEVERITY_WEIGHTS, ASSET_MULTIPLIERS,
+    BANDS, SCORE_MODEL, DETECTION_LEVELS, SEVERITY_ORDER, SEVERITY_WEIGHTS, ASSET_MULTIPLIERS,
 )
 from ot_recon.core.protocols.s7 import is_remote_programmable
 
@@ -105,6 +105,10 @@ def _top_finding(host):
     risks = host.get("risks", [])
     if not risks:
         return None
+    explanation = host.get("score_explanation") or {}
+    if explanation.get("model") == SCORE_MODEL:
+        return next((risks[i] for i in explanation.get("drivers", [])
+                     if type(i) is int and 0 <= i < len(risks)), None)
     return min(risks, key=lambda f: SEVERITY_ORDER.index(f["severity"])
                if f.get("severity") in SEVERITY_ORDER else 99)
 
@@ -333,6 +337,21 @@ def _section_summary(data, ctx):
     if violations:
         out.append(f'<p class="gap"><a href="#section-iec62443">FR 5</a> &middot; '
                    f'{_e(violations)} site policy violation(s). Host scores exclude segmentation.</p>')
+    current = [h for h in data if (h.get("score_explanation") or {}).get("model") == SCORE_MODEL]
+    if current:
+        if sum(counts.values()):
+            out[1] = f'<div class="posture {css}">Highest reported finding severity: ' + _e(
+                next((s for s in SEVERITY_ORDER if counts[s]), "unknown")) + '</div>'
+        out.append('<p>Host triage uses the highest eligible severity band. Finding totals also include '
+                   'items awaiting verification. Zero means no scored exposure. Check coverage and site impact.</p>')
+        pending = [h for h in current if h["score_explanation"].get("review_count")]
+        if pending:
+            out.append('<h3>Pending verification outside host scores</h3><ul>')
+            for host in pending:
+                summary = host["score_explanation"]
+                out.append(f'<li><a href="#{_anchor(host["ip"])}">{_e(host["ip"])}</a> &middot; '
+                           f'{_e(summary["review_count"])} pending, highest {_e(summary.get("review_peak"))}</li>')
+            out.append("</ul>")
     tiles = [
         (len(data), "Hosts discovered"),
         (ot_hosts, "OT assets identified"),
@@ -398,9 +417,11 @@ def _section_summary(data, ctx):
     elif cov is None:
         out.append('<div class="note">Coverage information was not recorded for this report.</div>')
 
-    ranked = [h for h in _sorted_hosts(data) if (h.get("risk_score") or 0) > 0][:5]
+    if current and len(current) != len(data):
+        out.append('<p class="gap">Multiple score models. Ranking shows host-triage-v1 only.</p>')
+    ranked = [h for h in _sorted_hosts(current or data) if (h.get("risk_score") or 0) > 0][:5]
     if ranked:
-        out.append('<h3>Highest host scores before segmentation</h3><table class="data"><tr><th>Host</th><th>Type</th>'
+        out.append('<h3>Highest host triage scores before segmentation</h3><table class="data"><tr><th>Host</th><th>Type</th>'
                    '<th>Vendor / Model</th><th>Score</th><th>Top finding</th></tr>')
         for h in ranked:
             top = _top_finding(h)
@@ -498,7 +519,7 @@ def _section_inventory(data):
     out.append('<table class="data"><tr><th>Host</th>'
                + ('<th>Zone</th>' if show_zone else '')
                + '<th>Purdue Level</th><th>Type</th><th>Vendor</th><th>Model</th><th>Firmware</th>'
-               '<th>Services</th><th>Host risk before segmentation</th><th>Coverage</th></tr>')
+               '<th>Services</th><th>Finding severity / host triage</th><th>Coverage</th></tr>')
     for h in _sorted_hosts(data):
         protos = list(dict.fromkeys(
             p["protocol"] for p in h.get("ot_ports", [])
@@ -773,9 +794,24 @@ def _render_host(h):
                    + " | ".join(_e(value) for value in values)
                    + ". Verify identity before relying on the inventory value.</p>")
 
-    if h.get("score_explanation"):
-        out.append("<details><summary>Score calculation before segmentation checks</summary><pre>"
-                   + _e(json.dumps(h["score_explanation"], indent=2)) + "</pre></details>")
+    explanation = h.get("score_explanation") or {}
+    if explanation.get("model") == SCORE_MODEL:
+        out.append(f'<p><b>Host triage {_e(explanation["score"])}/100</b> &middot; {_e(SCORE_MODEL)}'
+                   f' &middot; Pending verification: {_e(explanation["review_count"])}'
+                   f' &middot; Highest pending severity: {_e(explanation.get("review_peak") or "none")}</p>')
+        if explanation.get("contributions"):
+            out.append('<details><summary>How the host score was determined</summary>'
+                       '<table class="data"><tr><th>Rule</th><th>Severity</th><th>Decision</th><th>Basis</th></tr>')
+            for part in explanation["contributions"]:
+                state = "Score driver" if part["index"] in explanation["drivers"] else part["state"]
+                out.append(f'<tr><td>{_e(part["rule"])}</td><td>{_e(part["severity"])}</td>'
+                           f'<td>{_e(state)}</td><td>{_e(part["reason"])}</td></tr>')
+            out.append("</table></details>")
+    elif h.get("risk_score") is not None:
+        out.append('<p>Historical score (legacy or unversioned). Compare only within the same model.</p>')
+    if explanation:
+        out.append("<details><summary>Recorded score inputs and calculation</summary><pre>"
+                   + _e(json.dumps(explanation, indent=2)) + "</pre></details>")
     boundary = [f for f in h.get("risks", []) if f.get("source") == "segmentation"]
     if boundary:
         out.append(f'<p class="gap">{len(boundary)} segmentation finding(s) outside the host score. '
@@ -1083,12 +1119,17 @@ def _section_changes(diff, previous_timestamp):
 
 
 def _section_appendix():
+    bands = ", ".join(f"{k} = {v}" for k, v in BANDS.items())
     weights = ", ".join(f"{k} = {v}" for k, v in SEVERITY_WEIGHTS.items())
     mult = ", ".join(f"{k} x{v}" for k, v in ASSET_MULTIPLIERS.items())
     return (
         '<h2 id="section-appendix">Appendix: Definitions</h2>'
         '<table class="data kv">'
-        f'<tr><td>Host score before segmentation (0-100)</td><td>Sum of finding weights ({_e(weights)}), multiplied by an asset-criticality '
+        f'<tr><td>Host triage ({SCORE_MODEL})</td><td>Maximum eligible band ({_e(bands)}). '
+        'Observed exposures and applicable curated matches qualify. An open port alone cannot establish access rights. Unverified matches need separate review. '
+        'These project-defined ranks exclude segmentation. Site consequences, likelihood and safety require '
+        'operator assessment. See FIRST CVSS v4.0 User Guide and NIST SP 800-82 Rev. 3.</td></tr>'
+        f'<tr><td>Legacy score (0-100)</td><td>Sum of finding weights ({_e(weights)}), multiplied by an asset-criticality '
         f'factor ({_e(mult)}; other types x1.0), capped at 100. It ranks hosts for triage; it is not a '
         f'probability of compromise.</td></tr>'
         '<tr><td>Severity</td><td>Critical / High / Medium / Low / Info - the seriousness of the issue if it applies. '
@@ -1170,6 +1211,8 @@ def render_asset_timeline(result):
         out.append(f'<article><strong>#{row["observation"]} &middot; {_e(row["ip"])}</strong> &middot; '
                    f'{_e(row["source"])} &middot; {_e(row["stamp"] or "time unknown")}'
                    f'<p>Original reason: {_e(row["reason"])}</p>')
+        if row.get("score") is not None:
+            out.append(f'<p>Score {_e(row["score"])} &middot; {_e(row.get("score_model") or "unversioned")}</p>')
         for event in row["events"]:
             change = f'{event.get("before")} -> {event.get("after")}' if "before" in event else ""
             out.append(f'<p>{_e(event["kind"])} {_e(event.get("field", ""))} {_e(change)}</p>')

@@ -205,10 +205,13 @@ def inspect(site, action, identifier=None):
             result.update(summary(asset, rows))
             result["latest"] = rows[-1] if rows else None
             if action == "timeline":
-                scores = {obs: json.loads(raw).get("hosts", [{}])[0].get("risk_score")
-                          for obs, raw in db.execute("""SELECT o.id, a.evidence FROM observations o
-                              JOIN assessments a ON a.observation=o.id WHERE o.asset=?""", (asset["id"],))}
-                result["timeline"] = [dict(row, score=scores.get(row["observation"]))
+                scores = {}
+                for obs, raw in db.execute("""SELECT o.id, a.evidence FROM observations o
+                        JOIN assessments a ON a.observation=o.id WHERE o.asset=?""", (asset["id"],)):
+                    host = json.loads(raw)["hosts"][0]
+                    model = (host.get("score_explanation") or {}).get("model", "unversioned")
+                    scores[obs] = {"score": host.get("risk_score"), "score_model": model}
+                result["timeline"] = [dict(row, **scores.get(row["observation"], {"score": None}))
                                       for row in transitions(rows)]
                 result["journal"] = [
                     dict(row, detail=json.loads(row["detail"])) for row in db.execute(

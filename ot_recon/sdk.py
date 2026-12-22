@@ -53,11 +53,13 @@ def inventory(site="default", *, version=VERSION):
             identity = json.loads(row["evidence"])
             host = json.loads(row["assessment"])["hosts"][0] if row["assessment"] else {}
             entry = {k: _text(identity.get(k)) for k in ("vendor", "model", "serial_number", "firmware")}
+            # The fixed v1 contract predates versioned host triage.
+            legacy = (host.get("score_explanation") or {}).get("legacy") or {}
             entry.update(site=site, asset_id=assets.label(row["id"]), ip=row["ip"],
                          status="retired" if row["retired"] else "active",
                          observation=row["observation"], source_digest=row["digest"],
                          criticality=json.loads(row["level"])["level"] if row["level"] else None,
-                         risk_score=host.get("risk_score"), conflicts=identity.get("identity_conflicts") or {},
+                         risk_score=legacy.get("score", host.get("risk_score")), conflicts=identity.get("identity_conflicts") or {},
                          evidence=identity.get("identity_evidence") or {},
                          findings=[{k: _text(item.get(k)) for k in ("rule_id", "finding_id", "severity",
                                    "finding", "cve")} for item in host.get("risks", [])])

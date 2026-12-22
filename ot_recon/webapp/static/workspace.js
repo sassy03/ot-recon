@@ -83,7 +83,7 @@ function compareRows(rows) {
     picker.selectedIndex = index;
     const refresh = () => {
       const row = rows[picker.selectedIndex];
-      view.textContent = JSON.stringify({ip: row.ip, score: row.score, ...row.evidence}, null, 2);
+      view.textContent = JSON.stringify({ip: row.ip, score: row.score, score_model: row.score_model, ...row.evidence}, null, 2);
     };
     picker.onchange = refresh;
     refresh();
@@ -133,8 +133,8 @@ function renderWorkspace(command, data) {
   }
   if (data.timeline) {
     compareRows(data.timeline);
-    table("Lifecycle", ["Observation", "Address", "Score", "Transitions", "Source"], data.timeline,
-      r => [r.observation, r.ip, r.score, r.events.map(e => e.kind + " " + (e.field || "")).join(", "),
+    table("Lifecycle", ["Observation", "Address", "Score", "Model", "Transitions", "Source"], data.timeline,
+      r => [r.observation, r.ip, r.score, r.score_model || "unversioned", r.events.map(e => e.kind + " " + (e.field || "")).join(", "),
         details(r.source, r)]);
     table("Decision journal", ["When", "Operator", "Action", "Details"], data.journal,
       r => [r.recorded, r.operator, r.kind, details("Record", r)]);

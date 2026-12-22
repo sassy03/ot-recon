@@ -488,3 +488,23 @@ def test_inventory_table_has_zone_column_only_when_zones_exist():
     inventory = with_zones.split("3. Asset Inventory")[1].split("</table>")[0]
     assert "<th>Zone</th>" in inventory
     assert "<td>process</td>" in inventory
+
+
+def test_pending_critical_is_not_the_host_score_driver():
+    from ot_recon.core.risk import score_explanation
+    findings = [_finding(finding="Tentative", detection="port_only", severity="Critical"),
+                _finding(finding="Observed service", rule_id=XSS)]
+    host = _host(risks=findings, risk_score=75, risk_severity="Critical",
+                 score_explanation=score_explanation(findings))
+    out = render_html([host], scan_ctx=_ctx())
+    ranked = out.split("Highest host triage scores")[1].split("</table>")[0]
+    assert "Observed service" in ranked and "Tentative" not in ranked
+    assert "1 pending, highest Critical" in out and "Score driver" in out
+    assert XSS not in out and "host-triage-v1" in out
+
+
+def test_historical_score_preserved_and_labelled():
+    host = _host(risk_score=48)
+    out = render_html([host], scan_ctx=_ctx())
+    assert "Historical score" in out and "48/100" in out
+    assert "score_explanation" not in host
