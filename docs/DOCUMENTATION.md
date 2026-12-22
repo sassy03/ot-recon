@@ -80,7 +80,7 @@ OT-Recon executes a deterministic 9-stage assessment pipeline:
                               │
                               ▼
 ┌────────────────────────────────────────────────────────────┐
-│ 7. Quantitative Risk Engine & CVE Correlation              │
+│ 7. Host triage and CVE correlation                        │
 │    • Curated Local ICS Advisory Database Matching          │
 │    • Optional Live NVD API v2 Lookups (7-Day Cache)        │
 │    • Physical Operational Risk Evaluation                  │
@@ -290,25 +290,74 @@ conduits:
 
 ---
 
-## 7. Quantitative Risk Engine & CVE Correlation
+## 7. Host triage and CVE correlation
 
-OT-Recon uses a project-defined host score for triage. The score excludes segmentation findings and does not measure IEC 62443 alignment. The implementation rounds the weighted total before applying the cap.
+### Score methodology
 
-$$\text{Risk Score} = \min\left(100, \;\operatorname{round}\left(\sum (\text{Severity Weights}) \times \text{Asset Multiplier}\right)\right)$$
+`host-triage-v1` ranks evidence for operator review. For a host, take the
+maximum band of its eligible findings, using zero for an empty set.
+The output field remains `risk_score`. These are ordinal labels only.
 
-### Finding Severity Weights:
-- **Critical Finding**: 40 points (e.g., RCE vulnerability, remote-programmable keyswitch with known exploit path)
-- **High Finding**: 20 points (e.g., Unauthenticated Modbus TCP control, VNC exposed without encryption)
-- **Medium Finding**: 10 points (e.g., Cleartext HTTP administrative interface, SNMP default community)
-- **Low Finding**: 3 points (e.g., SSH management open, banner info disclosure)
-- **Info Finding**: 0 points (e.g., Asset type identified)
+| Rule severity | Critical | High | Medium | Low | Info |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Band | 100 | 75 | 50 | 25 | 0 |
 
-### Asset Criticality Multipliers:
-- **Safety PLC (SIS)**: $1.3\times$ (Failure directly impacts life, health, or environmental safety)
-- **Standard PLC / RTU**: $1.2\times$ (Failure halts production or damages mechanical assets)
-- **Human-Machine Interface (HMI)**: $1.1\times$ (Operator visibility and supervisory control)
-- **SCADA / Operations Server**: $1.0\times$
-- **General Network / Unclassified Host**: $1.0\times$
+OT-Recon defines the numbers, eligibility rules and aggregation. They have
+no statistical calibration. A 100 carries no probability interpretation,
+and 50 does not imply twice the loss or likelihood of 25. A zero can
+reflect missing observations. Always inspect coverage.
+
+**Why these choices**
+
+- FIRST distinguishes intrinsic vulnerability severity from environmental
+  and threat context. OT-Recon keeps rule severity separate from evidence
+  quality and makes no CVSS calculation for hosts.
+  [FIRST CVSS v4.0 User Guide](https://www.first.org/cvss/v4.0/user-guide)
+- OT consequences depend on performance, reliability and safety requirements.
+  Device type alone cannot establish those consequences. Validate the process
+  function, failure modes, compensating controls and recovery options with
+  operations before scheduling work.
+  [NIST SP 800-82 Rev. 3](https://csrc.nist.gov/pubs/sp/800/82/r3/final)
+- Neither reference specifies this formula. Taking a maximum avoids counting
+  overlapping observations as independent events. It creates ties and cannot
+  represent cumulative exposure. Break ties with site criticality, validated
+  threat evidence, reachable paths and operational impact. Rule impact and
+  likelihood labels are qualitative judgments. They do not enter the equation.
+
+**Evidence decisions**
+
+| Decision | Treatment |
+| --- | --- |
+| Eligible | Observed service or device state, or a curated product/version match with confirmed preconditions and uncontested identity. Exposure means the service was observed. Control effectiveness and exploitability require independent review. |
+| Review | Port-only inferences, incomplete or inconsistent preconditions, NVD keyword candidates even with a version range, chassis advisories without separate module assessment, and relevant conflicts. Review severity stays visible separately. |
+| Excluded | Contradicted applicability and segmentation findings. Conduit violations remain in policy review. |
+
+For example, five Medium observations, one High observation and an unverified
+Critical NVD candidate produce **75** with **Critical pending**. Repeating
+the Medium findings or changing the inferred device type leaves both values
+unchanged. If the High observation disappears, the score drops to 50.
+Check evidence coverage before treating that change as remediation.
+
+**Outputs and migration**
+
+- `risk_severity` retains the highest reported host finding severity, including
+  tentative findings. `score_explanation.model` identifies the calculation.
+  `contributions` records the decision, band and reason for each assessed
+  finding. `drivers` contains zero-based indices into the original host findings,
+  including ties. `review_count` and `review_peak` describe pending verification.
+  For uncertain local advisories marked Info, review uses the advisory impact.
+- Assessment CSV adds `score_model`, `review_count`, `review_peak` and
+  `legacy_score`. Existing snapshots retain their recorded totals. Compare
+  scores within a model only. Revisit any external numeric alert thresholds.
+- `score_explanation.legacy.score` preserves the old calculation on today's
+  findings. Sum 40/20/10/3/0 for Critical through Info, multiply by 1.3 for
+  Safety PLC, 1.2 for PLC or PLC/CPU, 1.1 for HMI or 1 otherwise, round
+  to the nearest integer with ties to even, then cap at 100. The fixed SDK
+  v1 inventory and its CMDB projection continue to expose this legacy value
+  under `risk_score`. Use assessment JSON for versioned triage.
+- Scores precede segmentation checks. Neither model measures IEC 62443
+  alignment. Registry criticality and dispositions stay separate from
+  historical observations and drift gates.
 
 ### CVE correlation architecture
 
@@ -379,7 +428,7 @@ Reports generated by OT-Recon (`--format html` or `ot-recon report`) are designe
 Industrial environments are static by nature; unauthorized changes are primary indicators of compromise or rogue devices.
 
 OT-Recon automatically stores every completed scan snapshot in `output/history/<timestamp>.json`. If two runs finish in the same second, later files get a `_0001` style suffix, so they never overwrite each other. Each snapshot records a `schema_version`; older snapshots without the field load as version 0. Set `output.keep_snapshots` to a number to keep only the newest N snapshots (for example `30`), or leave it `null` to keep all.
-- **`ot-recon history`**: Lists all recorded historical snapshots with discovered asset counts and risk scores.
+- **`ot-recon history`**: Lists all recorded historical snapshots with host counts and counts of High or Critical hosts.
 - **`ot-recon diff --from older.json --to newer.json`** compares inventories by IP address. An IP may be reassigned. Confirm asset continuity before attributing a change to a particular controller.
 
 ### Identity provenance
@@ -809,10 +858,9 @@ Segmentation findings require independent policy review. A verified finding
 seen again reopens. IDs are address-scoped, so a move can introduce a new
 entry. Treat pending asset links as outside the register until reviewed.
 
-`score_explanation` shows individual severity weights, asset type multiplier,
-rounding and the 100-point cap. The legacy score is calculated before
-segmentation. Operational criticality, impact, detection basis, coverage
-and dispositions remain separate from this score and from drift gates.
+See [score methodology](#score-methodology) for evidence decisions,
+legacy totals and model compatibility. Review operational criticality
+and coverage alongside the recorded score.
 
 ### Asset registry
 

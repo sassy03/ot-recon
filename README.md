@@ -181,6 +181,20 @@ to list that site's archived snapshots. Reconciliation retains a full snapshot
 in the registry independently of history pruning. See [fleet operations](docs/DOCUMENTATION.md#offline-fleet)
 for verified package import, storage and site-specific approvals.
 
+### Host triage
+
+New assessments use `host-triage-v1`. The highest eligible finding sets
+`risk_score` (Critical 100, High 75, Medium 50, Low 25, Info 0). Repeated
+findings and inferred device type cannot inflate the band. Review pending
+advisories, coverage, segmentation and site consequences separately.
+Zero means no scored exposure was established.
+
+These project-defined ranks do not estimate probability or financial loss.
+Check [score methodology and sources](docs/DOCUMENTATION.md#score-methodology)
+before comparing historical scores or changing alert thresholds. Assessment
+JSON retains the old total under `score_explanation.legacy.score`. SDK v1
+and its CMDB exports retain the old scale.
+
 ### Risk register
 
 Use `ot-recon assets risks --site line1 --id ASSET-000001` after reconciliation
