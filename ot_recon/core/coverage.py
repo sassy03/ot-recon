@@ -20,10 +20,25 @@ from collections import Counter
 from ot_recon.core.vendors import BR_RAW_PORTS
 
 # Protocols for which OT-Recon sends an identification probe.
-PROBED_PROTOCOLS = {"S7", "EtherNet/IP"}      # HTTP/B&R handled via web probes
+PROBED_PROTOCOLS = {"S7", "EtherNet/IP", "Modbus"}      # HTTP/B&R handled via web probes
 
 # OT protocols detected by port/service but never actively identified.
-UNPROBED_OT_PROTOCOLS = {"Modbus", "DNP3", "OPC UA"}
+UNPROBED_OT_PROTOCOLS = {"DNP3", "OPC UA"}
+
+
+def _passive(host, ctx):
+    return (ctx or {}).get("mode") == "passive" or host.get("discovery") == "passive"
+
+
+def _modbus_identity(host, ctx):
+    # A different service on the same IP cannot satisfy Modbus coverage.
+    if _passive(host, ctx):
+        return any(row.get("kind") == "observed" and
+                   str(row.get("source", "")).startswith("passive:Modbus:")
+                   for rows in (host.get("identity_evidence") or {}).values() for row in rows)
+    return any(p.get("probe") == "native-modbus-mei" and p.get("status") == "data"
+               for p in host.get("probes", []))
+
 
 _PROBE_STATUS = {
     "data": ("completed", "returned identifying data"),
@@ -151,10 +166,12 @@ def build_host_coverage(host, scan_ctx=None):
         p["port"] for p in _open(host.get("ot_ports", []))
     }
 
+    captured = _passive(host, scan_ctx)
+    count = len(_open(host.get("services", [])) or _open(host.get("ot_ports", [])))
     checks.append({
-        "check": "Service enumeration (TCP)",
+        "check": "Passive service observation" if captured else "Service enumeration",
         "status": "completed",
-        "detail": f"{len(_open(host.get('services', [])) or _open(host.get('ot_ports', [])))} open service(s) found",
+        "detail": f"{count} inferred service(s) in capture" if captured else f"{count} open service(s) found",
     })
 
     # --- fingerprint probes ---------------------------------------------------
@@ -236,9 +253,19 @@ def build_host_coverage(host, scan_ctx=None):
                            "detail": f"No verified protection value (SZL 0x0132: {detail})"})
             gaps.append(f"S7 access protection was not assessed (SZL 0x0132: {detail}).")
 
-    # --- protocols with no identification probe -------------------------------
+    if "Modbus" in ot_protocols:
+        identified = _modbus_identity(host, scan_ctx)
+        method = "captured reply" if captured else "native probe"
+        detail = f"Identity evidence from {method}" if identified else "No identifying reply recorded"
+        checks.append({"check": "Modbus device identification",
+                       "status": "completed" if identified else "inconclusive", "detail": detail})
+        if not identified:
+            gaps.append(f"Modbus detected without device identification evidence from a {method}.")
+
     for proto in ot_protocols:
-        if proto in UNPROBED_OT_PROTOCOLS:
+        if captured and proto in UNPROBED_OT_PROTOCOLS:
+            gaps.append(f"{proto} traffic alone does not establish device identity.")
+        elif proto in UNPROBED_OT_PROTOCOLS:
             gaps.append(
                 f"{proto} detected, but OT-Recon has no read-only identification probe for it - "
                 f"device identity and configuration were not verified."
@@ -311,7 +338,9 @@ def build_scan_coverage(data, scan_ctx):
     quality = (scan_ctx.get("passive") or {}).get("quality") or {}
     gaps.extend(f"Capture quality: {warning}" for warning in quality.get("warnings", []))
 
-    if not scan_ctx.get("udp_scanned"):
+    if scan_ctx.get("mode") == "passive":
+        notes.append("Passive service observations depend on capture visibility. No device probes were sent.")
+    elif not scan_ctx.get("udp_scanned"):
         gaps.append(
             "UDP was not scanned: EtherNet/IP implicit I/O (2222) and SNMP (161) over UDP were not "
             "assessed. Re-run with --udp (requires root) to cover them."
@@ -329,17 +358,19 @@ def build_scan_coverage(data, scan_ctx):
     proto_hosts = Counter()
     for h in data:
         for proto in {s.get("protocol") for s in _ot_services(h)}:
-            if proto in UNPROBED_OT_PROTOCOLS:
+            if proto == "Modbus" and not _modbus_identity(h, scan_ctx):
+                proto_hosts[proto] += 1
+            elif proto in UNPROBED_OT_PROTOCOLS:
                 proto_hosts[proto] += 1
     for proto, n in sorted(proto_hosts.items()):
-        gaps.append(f"{proto} found on {n} host(s) but not actively identified (no probe implemented).")
+        gaps.append(f"{proto} found on {n} host(s) without protocol-specific identification evidence.")
 
     failed = sum(1 for h in data for p in h.get("probes", []) if p.get("status") in ("timeout", "error"))
     if failed:
         gaps.append(f"{failed} fingerprint probe(s) timed out or errored - see per-host coverage.")
 
     profile = (scan_ctx.get("profile") or {}).get("name")
-    if profile == "safe":
+    if profile == "safe" and scan_ctx.get("mode") != "passive":
         notes.append(
             "Scanned with the 'safe' profile: polite timing and minimal service-detection probing. "
             "This lowers risk to fragile devices at the cost of speed and some detail."

@@ -433,7 +433,9 @@ def test_fingerprint_native_modbus_mei():
         "product_code": "BMX P34 2020",
         "firmware": "02.30",
     }
-    with patch("ot_recon.core.protocols.modbus.query_modbus_device_id", return_value=fake_mb):
+    with (patch("ot_recon.core.protocols.modbus.query_modbus_device_id", return_value=fake_mb),
+          patch.object(fingerprinter, "time") as clock):
+        clock.monotonic.side_effect = [5.0, 5.1234]
         res = fingerprinter._fingerprint_host(host, deep_inspection=True)
 
     assert res["vendor"] == "Schneider Electric"
@@ -441,7 +443,8 @@ def test_fingerprint_native_modbus_mei():
     assert res["model"] == "BMX P34 2020"
     assert res["firmware"] == "02.30"
     assert any("Modbus Vendor: Schneider Electric" in e for e in res["evidence"])
-    assert any(p["probe"] == "native-modbus-mei" for p in res["probes"])
+    probe, = [p for p in res["probes"] if p["probe"] == "native-modbus-mei"]
+    assert probe["duration_s"] == 0.123
 
 
 def test_fingerprint_deep_inspection_disabled_by_default():

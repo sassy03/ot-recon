@@ -530,7 +530,9 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
     #
     if "Modbus" in protocols and deep_inspection:
         try:
+            started = time.monotonic()
             mb_data = modbus.query_modbus_device_id(ip, timeout=min(script_timeout, 1.5))
+            elapsed = time.monotonic() - started
             if mb_data and (mb_data.get("vendor") or mb_data.get("product_code") or mb_data.get("model")):
                 observations.active("native-modbus-mei", {
                     **mb_data, "model": mb_data.get("product_code") or mb_data.get("model"),
@@ -557,7 +559,7 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
                     "command": f"native Modbus FC43/14 Read Device Identification {ip}:502",
                     "status": "data",
                     "returncode": 0,
-                    "duration_s": 0.05,
+                    "duration_s": round(elapsed, 3),
                     "output": f"Vendor: {mb_data.get('vendor')}, Product: {mb_data.get('product_code')}, Rev: {mb_data.get('firmware')}",
                     "error": None,
                 })
