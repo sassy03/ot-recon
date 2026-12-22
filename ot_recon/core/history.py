@@ -167,7 +167,10 @@ def _finding_key(finding):
     """Identity for comparing findings across snapshots - text + CVE id,
     since severity/order aren't part of what defines 'the same finding'."""
 
-    return (finding.get("finding", ""), finding.get("cve") or "")
+    text = finding.get("finding", "")
+    if finding.get("source") == "nvd_live":
+        text = text.replace("(NVD live match,", "(NVD match,")
+    return (text, finding.get("cve") or "")
 
 
 def _finding_pair(old, new, detailed):

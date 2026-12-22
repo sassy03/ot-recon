@@ -191,6 +191,7 @@ def query_nvd(vendor, model, api_key=None, timeout=30, max_results=20):
         return []
 
     headers = {}
+    api_key = (api_key or "").strip()
     if api_key:
         headers["apiKey"] = api_key
 
@@ -201,9 +202,16 @@ def query_nvd(vendor, model, api_key=None, timeout=30, max_results=20):
         params={"keywordSearch": keyword, "resultsPerPage": max_results},
         headers=headers,
         timeout=timeout,
+        allow_redirects=False,  # Never forward the custom credential header.
     )
     resp.raise_for_status()
+    if resp.is_redirect is True:
+        raise ValueError("Unexpected NVD redirect")
     data = resp.json()
+    if not isinstance(data, dict) or not isinstance(data.get("vulnerabilities"), list):
+        raise ValueError("Invalid NVD response")
+    if not data["vulnerabilities"] and data.get("totalResults", 0):
+        raise ValueError("Incomplete NVD response")
 
     model_tokens = _model_tokens(model)
     results = []
@@ -212,7 +220,7 @@ def query_nvd(vendor, model, api_key=None, timeout=30, max_results=20):
         cve_obj = item.get("cve", {})
         cve_id = cve_obj.get("id")
         if not cve_id:
-            continue
+            raise ValueError("Missing NVD identifier")
 
         criteria_list = _extract_cpe_criteria(cve_obj)
 
