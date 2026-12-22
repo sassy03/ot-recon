@@ -8,9 +8,17 @@
 </head>
 <body>
 <main>
-  <h1>OT-Recon</h1>
+  <header><div><span class="eyebrow">LOCAL WORKSPACE</span><h1>OT-Recon</h1></div>
+    <button type="button" id="theme">Switch theme</button></header>
   <p class="hint">Localhost only. The same guardrails and parser as the CLI apply.</p>
 
+  <nav aria-label="Investigation shortcuts">
+    <button type="button" id="inventory">Asset inventory</button>
+    <button type="button" id="queue">Identity review</button>
+    <button type="button" id="archive">Snapshots</button>
+    <button type="button" id="approvals">Baselines</button>
+    <button type="button" id="verify">Verify package</button>
+  </nav>
   <form id="job-form">
     <label>Command
       <select id="command">
@@ -169,15 +177,18 @@
   <section id="status-box" hidden>
     <p>Job <code id="job-id"></code>: <strong id="job-status">starting</strong></p>
     <progress id="progress" max="1" value="0"></progress>
-    <pre id="log"></pre>
+    <details id="logs" open><summary>Job log</summary><pre id="log"></pre></details>
   </section>
 
   <section id="result-box" hidden>
-    <h2>Result</h2>
+    <header><h2 tabindex="-1" id="result-heading">Result</h2>
+      <button type="button" id="download" hidden>Save result JSON</button></header>
+    <div id="workspace"></div>
     <div id="review-events"></div>
-    <pre id="result"></pre>
+    <details id="raw"><summary>JSON preview</summary><pre id="result"></pre></details>
   </section>
 </main>
 <script src="/static/app.js"></script>
+<script src="/static/workspace.js"></script>
 </body>
 </html>

@@ -32,7 +32,7 @@ jobs:
         if: matrix.python-version == '3.13'
         run: python -m pip install "Flask>=3.0"
 
-      - name: Check history form arguments
+      - name: Check offline workspace rendering and form arguments
         run: node tests/web_form.cjs
 
       - name: Run test suite

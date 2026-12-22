@@ -267,6 +267,7 @@ async function poll(jobId) {
     if (result.result) {
       if (result.result.command === "review") $("note").value = "";
       showReview(result.result.data, result.result.artifacts);
+      renderWorkspace(result.result.command, result.result.data);
       const text = JSON.stringify(result.result.data, null, 2) ?? "null";
       $("result").textContent = text.length > 20000 ? text.slice(0, 20000) + "\n..." : text;
     } else if (result.status === "cancelled") {
@@ -286,6 +287,11 @@ $("job-form").addEventListener("submit", async (e) => {
   $("cancel").disabled = true;
   currentJobId = null;
   $("log").textContent = "";
+  $("logs").open = true;
+  $("raw").open = true;
+  $("workspace").replaceChildren();
+  $("download").hidden = true;
+  $("download").onclick = null;
   $("result-box").hidden = true;
   $("review-events").replaceChildren();
   $("status-box").hidden = false;

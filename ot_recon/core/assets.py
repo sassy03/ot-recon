@@ -183,7 +183,11 @@ def inspect(site, action, identifier=None):
             result.update(summary(asset, rows))
             result["latest"] = rows[-1] if rows else None
             if action == "timeline":
-                result["timeline"] = list(transitions(rows))
+                scores = {obs: json.loads(raw).get("hosts", [{}])[0].get("risk_score")
+                          for obs, raw in db.execute("""SELECT o.id, a.evidence FROM observations o
+                              JOIN assessments a ON a.observation=o.id WHERE o.asset=?""", (asset["id"],))}
+                result["timeline"] = [dict(row, score=scores.get(row["observation"]))
+                                      for row in transitions(rows)]
                 result["journal"] = [
                     dict(row, detail=json.loads(row["detail"])) for row in db.execute(
                         """SELECT id,observation,kind,detail,operator,recorded FROM journal

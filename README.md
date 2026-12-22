@@ -233,6 +233,12 @@ python -m ot_recon.webapp.server
 
 ### Local Web UI
 
+The offline workspace provides searchable asset, change and risk tables.
+Choose an asset timeline to compare two observations side by side. Shortcuts
+prepare commands for explicit submission. **Save result JSON** downloads the
+full local result, including sensitive evidence and any operator notes.
+
+
 The web UI runs on this machine only (`127.0.0.1`) and needs Flask.
 Install it once with `python -m pip install -e ".[web]"`, then start it
 with `python -m ot_recon.webapp.server` (or `ot-recon-web`), or

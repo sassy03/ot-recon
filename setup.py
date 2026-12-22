@@ -14,6 +14,7 @@ setup(
     name="ot-recon",
     version=_version,
     packages=find_packages(),
+    package_data={"ot_recon.webapp": ["static/*.html", "static/*.js", "static/*.css"]},
     install_requires=["pyyaml", "rich"],
     extras_require={
         "dev": ["pytest", "pytest-cov"],

@@ -71,3 +71,47 @@ fields.state.value = "reopened";
 context.syncForm();
 assert.equal(fields.until.required, false);
 assert(!context.buildArgs().some(a => a.startsWith("--until")));
+
+
+// Exercise the result renderer without launching a browser or sending a request.
+class Element {
+  constructor(tag) { this.tag = tag; this.children = []; this.value = ""; }
+  get childElementCount() { return this.children.length; }
+  append(...items) { this.children.push(...items); }
+  replaceChildren() { this.children = []; }
+  child(tag) { const item = new Element(tag); this.append(item); return item; }
+  createTHead() { return this.child("thead"); }
+  createTBody() { return this.child("tbody"); }
+  insertRow() { return this.child("tr"); }
+  insertCell() { return this.child("td"); }
+  *walk() {
+    yield this;
+    for (const item of this.children) if (item instanceof Element) yield* item.walk();
+  }
+}
+context.document.createElement = tag => new Element(tag);
+fields.workspace = new Element("div");
+fields["job-form"].scrollIntoView = () => {};
+fields["result-heading"].focus = fields.start.focus = () => {};
+vm.runInNewContext(read("workspace.js"), context);
+const find = tag => [...fields.workspace.walk()].filter(e => e.tag === tag);
+const inventory = Array.from({length: 55}, (_, i) => ({id: "asset-" + i, latest_ip: "IP-" + i}));
+context.renderWorkspace("assets", {site: "line1", assets: inventory});
+assert.equal(find("tbody")[0].children.length, 50);
+const filter = find("input")[0];
+filter.value = "IP-54";
+filter.oninput();
+assert.equal(find("tbody")[0].children.length, 1);
+find("button").find(b => b.textContent === "Timeline").onclick();
+assert.deepEqual([...context.buildArgs()], ["timeline", "--site=line1", "--id=asset-54"]);
+const timeline = [1, 2].map(n => ({observation:n, source:"<script>", evidence:{model:"<img>"},
+  events:[{kind:"observed"}]}));
+context.renderWorkspace("assets", {site:"line1", timeline, journal:[]});
+assert.equal(find("select").length, 2);
+assert.equal(find("script").length, 0);
+assert(find("pre")[0].textContent.includes("<img>"));
+context.renderWorkspace("assets", {site:"line1", id:"asset-54", observation:7,
+  findings:[{finding:"f", detail:{finding:"label"}, state:"observed"}]});
+find("button").find(b => b.textContent === "Decide").onclick();
+assert(context.buildArgs().includes("--finding=f"));
+assert(context.buildArgs().includes("--observation=7"));

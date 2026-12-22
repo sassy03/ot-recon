@@ -644,6 +644,23 @@ based on rule, slot and subject. Detailed comparisons use these IDs when
 present and unique on both sides. Mixed legacy comparisons fall back to the
 description and CVE with additional evidence for collisions.
 
+### Investigation workspace
+
+In the local web UI choose **Asset inventory**, select the site, then start the
+job. Filter the table by address, status or ID. **Timeline** prepares an asset
+history query. Choose two observation selectors to compare recorded identity
+evidence and scores. Expand each source record to inspect the capture details.
+**Identity review** lists unresolved observations. Associate requires an
+explicit asset ID and a note. Separate creates a new asset after submission.
+
+**Risks** opens the register. Use **Decide** to populate the current observation
+and finding fields. Review scope and owner before submitting. Baseline
+comparisons show maintenance labels alongside drift events. Search applies to
+all loaded rows and the table initially displays 50. The JSON preview can be
+truncated. **Save result JSON** exports the full result, including hidden rows
+and administrative notes. Store downloads securely. The interface uses
+bundled static assets and supports light and dark themes.
+
 ### Remediation register
 
 Each reconciliation retains assessment evidence in the site registry. Replay

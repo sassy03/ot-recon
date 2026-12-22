@@ -36,6 +36,7 @@ def test_api_requires_token_except_health_and_static():
     assert client.post("/api/jobs", json={"command": "scan", "args": []}).status_code == 401
     assert client.get("/api/health").status_code == 200
     assert client.get("/static/style.css").status_code == 200
+    assert client.get("/static/workspace.js").status_code == 200
     assert client.get("/?token=" + TOKEN).status_code == 200
 
 
