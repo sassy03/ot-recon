@@ -168,6 +168,8 @@ def _finding_key(finding):
     since severity/order aren't part of what defines 'the same finding'."""
 
     text = finding.get("finding", "")
+    if text == "Modbus exposed (no authentication)":
+        text = "Modbus exposed (verify authentication and access controls)"
     if finding.get("source") == "nvd_live":
         text = text.replace("(NVD live match,", "(NVD match,")
     return (text, finding.get("cve") or "")

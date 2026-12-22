@@ -15,7 +15,7 @@ DETECTION_LEVELS = {
     "product_matched": "Product positively identified; the advisory applies to it regardless of version.",
     "version_matched": "Product and firmware identified; the firmware is in the affected range.",
     "inconclusive": "Product matches but the firmware version could not be read - verify manually.",
-    "external_unverified": "From a live NVD keyword/CPE match; not firmware-verified - review before acting.",
+    "external_unverified": "NVD candidate with unverified firmware. Review applicability.",
 }
 
 SEVERITY_ORDER = ["Critical", "High", "Medium", "Low", "Info"]
@@ -353,7 +353,7 @@ def assess_risk(data, cve_config=None, verbose=False):
         # \U0001f538 OT protocol risks
         if "Modbus" in open_by_protocol:
             findings.append(_finding(
-                "Modbus exposed (no authentication)",
+                "Modbus exposed (verify authentication and access controls)",
                 "High",
                 impact="High",
                 likelihood="High",

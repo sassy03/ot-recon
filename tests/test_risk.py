@@ -346,3 +346,12 @@ def test_advisory_eligibility(updates, verdict, conflict, expected):
     assert result["contributions"][0]["state"] == expected
     assert result["score"] == (100 if expected == "eligible" else 0)
     assert result["review_peak"] == ("Critical" if expected == "review" else None)
+
+
+def test_modbus_wording_change_does_not_create_drift():
+    from ot_recon.core import history
+    old = {"finding": "Modbus exposed (no authentication)"}
+    host = {"ip": "192.0.2.1", "ot_ports": [{"port": 502, "state": "open", "protocol": "Modbus"}]}
+    finding, = assess_risk([host])[0]["risks"]
+    assert "verify authentication" in finding["finding"]
+    assert history._finding_key(old) == history._finding_key(finding)
