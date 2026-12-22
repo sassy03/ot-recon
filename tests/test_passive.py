@@ -332,3 +332,45 @@ def test_arp_conflict_preserves_first_mac():
     assert host["mac"] == "AA:BB"
     assert host["identity_conflicts"] == {"mac": ["AA:BB", "cc:dd"]}
     assert host["identity_evidence"]["mac"][0]["first_seen"] is None
+
+
+@pytest.mark.parametrize("make,parse", [
+    (_enip_list_identity, passive._enip_identity),
+    (_modbus_device_id, passive._modbus_device_id),
+])
+def test_incomplete_identity_never_contributes_fields(make, parse):
+    payload = make()
+    assert parse(payload)["vendor"]
+    for end in range(len(payload)):
+        assert not parse(payload[:end]), end
+
+
+def test_modbus_cannot_borrow_from_following_message():
+    first = bytearray(_modbus_device_id())
+    first[4:6] = (len(first) - 7).to_bytes(2, "big")
+    assert not passive._modbus_device_id(first[:-1] + _modbus_device_id())
+    assert passive._modbus_device_id(_modbus_device_id() * 2)["firmware"] == "V6.1"
+
+
+def test_modbus_duplicate_object_is_ambiguous():
+    data = bytearray(_modbus_device_id())
+    data[16 + data[15]] = data[14]
+    assert not passive._modbus_device_id(data)
+
+
+def test_enip_invalid_length_status_and_ambiguous_items():
+    for index in (2, 8, 24, 28, 62):
+        data = bytearray(_enip_list_identity())
+        data[index] += 1
+        assert not passive._enip_identity(data)
+        packet = {"src": "10.0.0.1", "sport": 44818, "transport": "udp", "payload": bytes(data)}
+        host, = passive.analyse([packet])
+        assert not host["identity_evidence"] and not host["serial_number"]
+
+
+def test_profinet_ethertype_does_not_assert_dcp():
+    mac = "00:11:22:33:44:55"
+    host, = passive.analyse([{"arp": {"ip": "10.0.0.1", "mac": mac}},
+                              {"ethertype": pcap.ETHERTYPE_PROFINET, "src_mac": mac}])
+    assert "PROFINET" in host["passive_protocols"]
+    assert "DCP" not in " ".join(host["evidence"])

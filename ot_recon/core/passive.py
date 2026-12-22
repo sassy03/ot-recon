@@ -193,7 +193,7 @@ def capture(packets, scope=None):
     for host in data:
         if host["mac"] and host["mac"] in profinet_sources:
             host["passive_protocols"] = sorted(set(host["passive_protocols"]) | {"PROFINET"})
-            host["evidence"].append(f"PROFINET DCP frames observed from {host['mac']}")
+            host["evidence"].append(f"PROFINET EtherType observed from {host['mac']}")
 
     data.sort(key=lambda h: ipaddress.ip_address(h["ip"]))
 
@@ -255,16 +255,16 @@ def _infer(packet):
         }
 
     if port == 102 and payload[:1] == b"\x03":
-        return {"service": "iso-tsap", "protocol": "S7", "identity": None, "reply": False, "note": "S7comm traffic observed"}
+        return {"service": "iso-tsap", "protocol": "S7", "identity": None, "reply": False, "note": "Possible S7 traffic (transport signature only)"}
 
     if payload[:2] == b"\x05\x64":
-        return {"service": None, "protocol": "DNP3", "identity": None, "reply": False, "note": "DNP3 traffic observed"}
+        return {"service": None, "protocol": "DNP3", "identity": None, "reply": False, "note": "Possible DNP3 traffic (signature only)"}
 
     if port == 2404 and payload[:1] == b"\x68":
-        return {"service": None, "protocol": "IEC 60870-5-104", "identity": None, "reply": False, "note": "IEC 60870-5-104 traffic observed"}
+        return {"service": None, "protocol": "IEC 60870-5-104", "identity": None, "reply": False, "note": "Possible IEC 60870-5-104 traffic (signature only)"}
 
     if port == 47808 and payload[:1] == b"\x81":
-        return {"service": None, "protocol": "BACnet", "identity": None, "reply": False, "note": "BACnet/IP traffic observed"}
+        return {"service": None, "protocol": "BACnet", "identity": None, "reply": False, "note": "Possible BACnet/IP traffic (signature only)"}
 
     if payload.startswith(b"SSH-"):
         banner = payload.split(b"\r\n")[0].decode("utf-8", errors="replace").strip()
@@ -279,17 +279,23 @@ def _infer(packet):
 def _enip_identity(payload):
     """Parse an EtherNet/IP ListIdentity reply into identity attributes."""
 
-    item_count = int.from_bytes(payload[24:26], "little")
-    if item_count < 1:
+    # Only attribute an unambiguous, completely captured identity item.
+    if len(payload) < 30 or payload[:2] != b"\x63\x00":
         return None
-
+    if int.from_bytes(payload[2:4], "little") != len(payload) - 24 or any(payload[8:12]):
+        return None
+    if int.from_bytes(payload[24:26], "little") != 1:
+        return None
     item_type = int.from_bytes(payload[26:28], "little")
     item_len = int.from_bytes(payload[28:30], "little")
-
-    if item_type != 0x000C:
+    if item_type != 0x000C or item_len != len(payload) - 30:
         return None
 
-    value = payload[30: 30 + item_len]
+    value = payload[30:]
+    # The counted product name must fit before the final state byte.
+    name_offset = 18 + 14
+    if len(value) <= name_offset or name_offset + 2 + value[name_offset] != len(value):
+        return None
 
     try:
         return cip.parse_identity_item(value, has_encap_header=True)
@@ -300,24 +306,31 @@ def _enip_identity(payload):
 def _modbus_device_id(payload):
     """Parse a Modbus/TCP Read Device Identification (0x2B / 0x0E) reply."""
 
-    if len(payload) < 15 or payload[7] != 0x2B or payload[8] != 0x0E:
+    if len(payload) < 14 or payload[2:4] != b"\x00\x00" or payload[7:9] != b"\x2b\x0e":
         return None
-
-    try:
-        object_count = payload[13]
-        offset = 14
-        fields = {}
-
-        for _ in range(object_count):
-            object_id = payload[offset]
-            length = payload[offset + 1]
-            value = payload[offset + 2: offset + 2 + length].decode("latin-1", errors="replace").strip()
-            offset += 2 + length
-
-            name = _MODBUS_DEVICE_ID_OBJECTS.get(object_id)
-            if name and value:
+    # Bound reads to the first ADU. A following TCP message cannot supply
+    # missing bytes of a truncated object in this one.
+    end = 6 + int.from_bytes(payload[4:6], "big")
+    if not 14 <= end <= len(payload):
+        return None
+    offset = 14
+    fields = {}
+    seen = set()
+    for _ in range(payload[13]):
+        if offset + 2 > end:
+            return None
+        object_id, length = payload[offset:offset + 2]
+        offset += 2
+        if object_id in seen or offset + length > end:
+            return None
+        seen.add(object_id)
+        name = _MODBUS_DEVICE_ID_OBJECTS.get(object_id)
+        if name:
+            value = payload[offset:offset + length].decode("latin-1").strip()
+            if value:
                 fields[name] = value
-    except IndexError:
+        offset += length
+    if offset != end:
         return None
 
     if not fields:
