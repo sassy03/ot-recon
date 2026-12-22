@@ -440,6 +440,18 @@ module contract and workflow.
 
 ---
 
+## Offline regression checks
+
+```bash
+python -m pytest -q tests/test_replay.py tests/test_assets.py tests/test_fleet.py
+node tests/web_form.cjs
+python -m pytest -q
+```
+
+The synthetic [replay corpus](tests/fixtures/replay/lifecycle.json) exercises
+three snapshot generations, reconciliation and correction history without
+live devices. See [regression checks](docs/DOCUMENTATION.md#regression-checks).
+
 ## Documentation Index
 
 * 📖 **[Full Operations & Technical Documentation](docs/DOCUMENTATION.md)**: Exhaustive manual detailing protocol packet structures, scoring algorithms, configuration parameters, and compliance references.

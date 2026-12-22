@@ -45,3 +45,15 @@ previously linked inventory before assigning incoming rows. `lifecycle.transitio
 derives changes from current links in import order. Keep the original decisions
 in the journal when correcting links. Test changes with `tests/test_assets.py`
 and `tests/test_reconciliation.py`.
+
+## Offline assurance and interchange
+
+- `evidence.py` fingerprints inputs and verifies portable archives.
+  `instants.py` preserves nanoseconds for review and policy exceptions.
+- `assurance.py` compares recorded zone declarations, evidence and violations.
+  `remediation.py` derives dispositions from observation-bound journal entries.
+- `fleet.py` confines archive reads and approvals to the selected site.
+  `ot_recon.sdk` reads the registry in SQLite read-only mode.
+- Run `tests/test_replay.py` for the historical lifecycle corpus and
+  `tests/test_sdk.py` for the public inventory contract. Keep the optional
+  validation packages confined to `tests/validate_exports.py`.

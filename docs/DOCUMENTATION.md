@@ -1147,6 +1147,29 @@ This generates `output/demonstration_ot_recon_report.html`, synthesizing a compl
 
 ---
 
+### Regression checks
+
+The synthetic `tests/fixtures/replay/lifecycle.json` case spans 2024 through
+2026. Each input has a fixed expected reconciliation reason. The fixture
+also fixes the expected lifecycle transitions and final site inventory.
+Replay runs with no compression, full compression and one uncompressed run.
+Reverse-order replays must preserve the journal and exported identities.
+
+```bash
+python -m pytest -q tests/test_replay.py tests/test_fleet.py tests/test_remediation.py
+node tests/web_form.cjs
+python -m pytest -q
+```
+
+The order-invariance test permutes the same five observations. Stream tests
+bound read sizes without depending on machine speed. The Node harness checks
+DOM text handling, filters and form arguments without a browser or network.
+CI on Python 3.13 additionally runs `python -m tests.validate_exports` with
+`jsonschema` and `stix2` installed. These validation packages are optional
+and never imported by the application. Keep golden fixtures synthetic.
+Check expected changes against the original assessment and documented
+compatibility rules before updating them.
+
 ## 14. Troubleshooting & Operational FAQ
 
 #### Q: Why does Nmap report "Host seems down" during ping sweeps?
