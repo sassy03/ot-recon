@@ -100,12 +100,12 @@ def register(db, site, path, snapshot):
     return run, True
 
 
-def ingest(site, source, *, keep=None):
+def ingest(site, source, *, keep=None, check=None):
     path = history.find_snapshot(source)
-    return ingest_snapshot(site, path, history.load_current_snapshot(path), keep)
+    return ingest_snapshot(site, path, history.load_current_snapshot(path), keep, check)
 
 
-def ingest_snapshot(site, path, snapshot, keep=None):
+def ingest_snapshot(site, path, snapshot, keep=None, check=None):
     from ot_recon.core import fleet, remediation
     from ot_recon.core.reconciliation import reconcile
 
@@ -118,6 +118,8 @@ def ingest_snapshot(site, path, snapshot, keep=None):
                                   (site,))
             prior = ((a, ip, json.loads(raw)) for a, ip, raw in previous)
             for ip, asset, reason, candidates in reconcile(prior, rows):
+                if check:
+                    check()
                 if reason == "first_seen":
                     asset = db.execute("INSERT INTO assets(site) VALUES(?)", (site,)).lastrowid
                 observation = db.execute("""INSERT INTO observations(run,ip,evidence,asset,reason,candidates)
@@ -129,6 +131,8 @@ def ingest_snapshot(site, path, snapshot, keep=None):
                     record(db, site, None, observation, "pending", reason=reason)
         remediation.retain(db, run, snapshot)
         fleet.archive(db, site, run, snapshot, keep)
+        if check:
+            check()
         return {"site": site, "run": run, "replay": not fresh,
                 "observations": observations(db, site, "o.run=?", run)}
 
@@ -147,9 +151,20 @@ def observations(db, site, condition, *params):
     return rows
 
 
+def _retirement_cutoff(db, site, asset):
+    row = db.execute("""SELECT detail FROM journal WHERE site=? AND asset=?
+                        AND kind='retire' ORDER BY id DESC LIMIT 1""", (site, asset)).fetchone()
+    return json.loads(row["detail"]).get("through_run") if row else None
+
+
 def observe(db, site, asset, observation, reason):
-    revived = db.execute("UPDATE assets SET retired=0 WHERE site=? AND id=? AND retired=1",
-                         (site, asset)).rowcount
+    revived = False
+    if db.execute("SELECT retired FROM assets WHERE id=?", (asset,)).fetchone()[0]:
+        cutoff = _retirement_cutoff(db, site, asset)
+        run = db.execute("SELECT run FROM observations WHERE id=?", (observation,)).fetchone()[0]
+        if cutoff is None or run > cutoff:
+            db.execute("UPDATE assets SET retired=0 WHERE id=?", (asset,))
+            revived = True
     record(db, site, asset, observation, "reappeared" if revived else "observed", reason=reason)
 
 
@@ -242,7 +257,16 @@ def decide(site, action, identifier=None, observation=None, note=None):
             else:
                 raise ValueError("Unknown decision.")
             db.execute("UPDATE observations SET asset=? WHERE id=?", (target, observation))
-        record(db, site, asset, observation, action, note=note.strip())
+        detail = {"note": note.strip()}
+        if action == "retire":
+            detail["through_run"] = db.execute("SELECT max(id) FROM runs WHERE site=?", (site,)).fetchone()[0]
+        elif action == "unlink":
+            cutoff = _retirement_cutoff(db, site, asset)
+            if cutoff is not None:
+                db.execute("""UPDATE assets SET retired=1 WHERE id=? AND NOT EXISTS
+                              (SELECT 1 FROM observations WHERE asset=? AND run>?)""",
+                           (asset, asset, cutoff))
+        record(db, site, asset, observation, action, **detail)
         if action in ("confirm", "separate"):
             observe(db, site, asset, observation, "operator")
         return {"site": site, "action": action, "id": label(asset), "observation": observation}

@@ -156,3 +156,33 @@ def test_conflict_and_evidence_do_not_change_original_observations(tmp_path):
     assert assets.inspect("a", "show", one["asset"])["latest"] == one
     assert assets.inspect("a", "conflicts")["pending"][0]["evidence"] == {
         k: v for k, v in disputed.items() if k != "ip"}
+
+
+def test_late_confirmation_and_unlink_preserve_retirement(tmp_path):
+    original = assets.ingest("a", saved(tmp_path, "first", DEVICE))["observations"][0]["asset"]
+    moved = dict(DEVICE, ip="10.0.0.2")
+    prior = assets.ingest("a", saved(tmp_path, "second", moved))["observations"][0]
+    assets.decide("a", "retire", original, note="decommissioned")
+    assets.decide("a", "confirm", original, prior["observation"], "earlier move")
+    assert assets.inspect("a", "show", original)["status"] == "retired"
+    recent = assets.ingest("a", saved(tmp_path, "third", moved))["observations"][0]
+    assert assets.inspect("a", "show", original)["status"] == "active"
+    assets.decide("a", "unlink", original, recent["observation"], "incorrect association")
+    assert assets.inspect("a", "show", original)["status"] == "retired"
+
+
+def test_cancellation_before_import_commit_rolls_back_every_table(tmp_path):
+    from ot_recon.core.jobs import JobCancelled
+
+    calls = []
+    def check():
+        calls.append(1)
+        if len(calls) == 2:
+            raise JobCancelled()
+
+    path = saved(tmp_path, "one", DEVICE)
+    with pytest.raises(JobCancelled):
+        assets.ingest("a", path, check=check)
+    with assets.registry("a") as db:
+        for table in ("runs", "assets", "observations", "assessments", "archives", "journal"):
+            assert db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0

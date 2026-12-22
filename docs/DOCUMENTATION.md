@@ -810,8 +810,9 @@ ot-recon assets retire --site line1 --id ASSET-000001 --note "WO-419 decommissio
 ```
 
 Unlink returns an observation to the pending queue. An asset with no links is
-retained as unlinked. A subsequent association with a retired asset records
-reappearance. Review the timeline journal for operator, UTC decision time and
+retained as unlinked. Reappearance requires a run imported after retirement.
+Confirming an older pending row preserves retirement. Unlinking the last
+post-retirement observation restores retired status. Review the timeline journal for operator, UTC decision time and
 reason. HTML export is optional and refuses existing destinations. It includes
 identity evidence, original filenames, digests and decision notes.
 

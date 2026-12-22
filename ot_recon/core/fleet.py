@@ -61,7 +61,7 @@ def execute(args, check):
             raise ValueError("Supply --bundle and its independently recorded --sha256.")
         verified = evidence.verify(args.bundle, args.sha256, check, include_snapshot=True)
         check()
-        return assets.ingest_snapshot(site, Path(args.bundle), verified["snapshot"], args.keep)
+        return assets.ingest_snapshot(site, Path(args.bundle), verified["snapshot"], args.keep, check)
     with assets.registry(site) as db:
         if action == "fleet":
             return summary(db)

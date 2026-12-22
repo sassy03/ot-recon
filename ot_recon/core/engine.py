@@ -326,7 +326,7 @@ def assets_job(args, job):
         elif args.action == "reconcile":
             if not args.snapshot:
                 raise ValueError("Supply an explicit --snapshot to reconcile.")
-            result = assets.ingest(args.site, args.snapshot, keep=args.keep)
+            result = assets.ingest(args.site, args.snapshot, keep=args.keep, check=job.check_cancelled)
         elif args.action in ("risks", "criticality", "disposition"):
             result = remediation.execute(args)
         elif args.action in ("confirm", "separate", "unlink", "retire"):
