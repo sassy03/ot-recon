@@ -865,6 +865,9 @@ def _render_host(h):
                    + " | ".join(_e(value) for value in values)
                    + ". Verify identity before relying on the inventory value.</p>")
 
+    if h.get("score_explanation"):
+        out.append("<details><summary>Score calculation before segmentation checks</summary><pre>"
+                   + _e(json.dumps(h["score_explanation"], indent=2)) + "</pre></details>")
     if h.get("summary"):
         out.append(f'<p class="muted">{_e(h["summary"])}</p>')
 

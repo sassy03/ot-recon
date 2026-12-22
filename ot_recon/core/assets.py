@@ -12,7 +12,7 @@ from ot_recon.core.identity import FIELDS
 from ot_recon.core.paths import OUTPUT_DIR
 
 ACTIONS = ("list", "show", "timeline", "conflicts", "reconcile", "confirm", "separate",
-           "unlink", "retire")
+           "unlink", "retire", "risks", "criticality", "disposition")
 DATABASE = OUTPUT_DIR / "assets.sqlite3"
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS observations (
     ip TEXT NOT NULL, evidence TEXT NOT NULL, asset INTEGER REFERENCES assets(id),
     reason TEXT NOT NULL, candidates TEXT NOT NULL,
     UNIQUE(run, ip), UNIQUE(run, asset));
+CREATE TABLE IF NOT EXISTS assessments (
+    observation INTEGER PRIMARY KEY REFERENCES observations(id), evidence TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS by_asset ON observations(asset, run);
 CREATE TABLE IF NOT EXISTS journal (
     id INTEGER PRIMARY KEY, site TEXT NOT NULL, asset INTEGER REFERENCES assets(id),
@@ -96,6 +98,7 @@ def register(db, site, path, snapshot):
 
 
 def ingest(site, source):
+    from ot_recon.core import remediation
     from ot_recon.core.reconciliation import reconcile
 
     path = history.find_snapshot(source)
@@ -118,6 +121,7 @@ def ingest(site, source):
                     observe(db, site, asset, observation, reason)
                 else:
                     record(db, site, None, observation, "pending", reason=reason)
+        remediation.retain(db, run, snapshot)
         return {"site": site, "run": run, "replay": not fresh,
                 "observations": observations(db, site, "o.run=?", run)}
 

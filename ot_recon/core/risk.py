@@ -98,15 +98,19 @@ def _highest_severity(findings):
     return min(findings, key=lambda f: SEVERITY_RANK.get(f["severity"], 99))["severity"]
 
 
-def _calculate_risk_score(findings, host_type=None):
-    """Compute a normalized 0-100 risk score based on finding severities and
-    the criticality of the asset type."""
-    if not findings:
-        return 0
+def score_explanation(findings, host_type=None):
+    parts = [{"rule": item.get("rule_id") or item.get("cve") or item.get("finding"),
+              "severity": item.get("severity"),
+              "points": SEVERITY_WEIGHTS.get(item.get("severity"), 0)}
+             for item in findings]
+    raw = sum(item["points"] for item in parts)
+    multiplier = ASSET_MULTIPLIERS.get(host_type, 1.0)
+    return {"contributions": parts, "raw": raw, "asset_type": host_type,
+            "multiplier": multiplier, "cap": 100, "score": min(100, round(raw * multiplier))}
 
-    raw = sum(SEVERITY_WEIGHTS.get(f.get("severity"), 0) for f in findings)
-    mult = ASSET_MULTIPLIERS.get(host_type, 1.0)
-    return min(100, round(raw * mult))
+
+def _calculate_risk_score(findings, host_type=None):
+    return score_explanation(findings, host_type)["score"]
 
 
 def _generate_host_summary(host, findings, risk_score):
@@ -438,7 +442,8 @@ def assess_risk(data, cve_config=None, verbose=False):
 
         host["risks"] = findings
         host["risk_severity"] = _highest_severity(findings) or "None"
-        host["risk_score"] = _calculate_risk_score(findings, host.get("type"))
+        host["score_explanation"] = score_explanation(findings, host.get("type"))
+        host["risk_score"] = host["score_explanation"]["score"]
         host["summary"] = _generate_host_summary(host, findings, host["risk_score"])
 
     return data
