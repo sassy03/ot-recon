@@ -4,6 +4,7 @@ import sys
 import pytest
 
 from ot_recon import main as main_module
+from ot_recon.core import engine as engine_module
 from ot_recon.core import enricher, pcap, passive
 
 
@@ -236,7 +237,7 @@ def test_capture_summary_counts_protocols(tmp_path):
 def test_passive_command_exports_without_touching_the_network(tmp_path, monkeypatch, capsys):
     capture = _write_pcap(tmp_path / "c.pcap", [_udp_frame("192.168.10.5", "192.168.10.1", 44818, 52000, _enip_list_identity())])
 
-    monkeypatch.setattr(main_module, "OUTPUT_DIR", tmp_path / "output")
+    monkeypatch.setattr(engine_module, "OUTPUT_DIR", tmp_path / "output")
     monkeypatch.setattr(sys, "argv", [
         "ot-recon", "passive", "--pcap", str(capture),
         "--format", "json", "--no-history",
@@ -289,14 +290,14 @@ def test_passive_command_passes_cve_flags_to_risk(tmp_path, monkeypatch):
         tmp_path / "c.pcap",
         [_udp_frame("192.168.10.5", "192.168.10.1", 44818, 52000, _enip_list_identity())],
     )
-    monkeypatch.setattr(main_module, "OUTPUT_DIR", tmp_path / "output")
+    monkeypatch.setattr(engine_module, "OUTPUT_DIR", tmp_path / "output")
     captured = {}
 
     def fake_risk(data, cve_config=None, verbose=False):
         captured["cve_config"] = cve_config
         return data
 
-    monkeypatch.setattr(main_module, "assess_risk", fake_risk)
+    monkeypatch.setattr(engine_module, "assess_risk", fake_risk)
     monkeypatch.setattr(sys, "argv", [
         "ot-recon", "passive", "--pcap", str(capture),
         "--no-history", "--cve-live", "--cve-timeout", "7",
@@ -306,3 +307,70 @@ def test_passive_command_passes_cve_flags_to_risk(tmp_path, monkeypatch):
 
     assert captured["cve_config"]["live_lookup"] is True
     assert captured["cve_config"]["request_timeout"] == 7
+
+
+def test_repeated_and_conflicting_identity_packets():
+    def packet(name, ts):
+        return {"src": "10.0.0.1", "sport": 44818, "transport": "udp",
+                "payload": _enip_list_identity(name), "ts": ts}
+
+    host = passive.analyse([packet(b"Adapter", 20), packet(b"Other", 15),
+                            packet(b"Adapter", 10), packet(b"Adapter", 0)])[0]
+    assert host["model"] == "Adapter"
+    assert host["identity_conflicts"]["model"] == ["Adapter", "Other"]
+    row = host["identity_evidence"]["model"][0]
+    assert row == {"source": "passive:EtherNet/IP:44818/udp", "value": "Adapter",
+                   "kind": "observed", "count": 3, "first_seen": "1970-01-01T00:00:10.000000+00:00",
+                   "last_seen": "1970-01-01T00:00:20.000000+00:00"}
+
+
+def test_arp_conflict_preserves_first_mac():
+    def arp(mac):
+        return {"arp": {"ip": "10.0.0.1", "mac": mac}}
+
+    host = passive.analyse([arp("AA:BB"), arp("aa:bb"), arp("cc:dd")])[0]
+    assert host["mac"] == "AA:BB"
+    assert host["identity_conflicts"] == {"mac": ["AA:BB", "cc:dd"]}
+    assert host["identity_evidence"]["mac"][0]["first_seen"] is None
+
+
+@pytest.mark.parametrize("make,parse", [
+    (_enip_list_identity, passive._enip_identity),
+    (_modbus_device_id, passive._modbus_device_id),
+])
+def test_incomplete_identity_never_contributes_fields(make, parse):
+    payload = make()
+    assert parse(payload)["vendor"]
+    for end in range(len(payload)):
+        assert not parse(payload[:end]), end
+
+
+def test_modbus_cannot_borrow_from_following_message():
+    first = bytearray(_modbus_device_id())
+    first[4:6] = (len(first) - 7).to_bytes(2, "big")
+    assert not passive._modbus_device_id(first[:-1] + _modbus_device_id())
+    assert passive._modbus_device_id(_modbus_device_id() * 2)["firmware"] == "V6.1"
+
+
+def test_modbus_duplicate_object_is_ambiguous():
+    data = bytearray(_modbus_device_id())
+    data[16 + data[15]] = data[14]
+    assert not passive._modbus_device_id(data)
+
+
+def test_enip_invalid_length_status_and_ambiguous_items():
+    for index in (2, 8, 24, 28, 62):
+        data = bytearray(_enip_list_identity())
+        data[index] += 1
+        assert not passive._enip_identity(data)
+        packet = {"src": "10.0.0.1", "sport": 44818, "transport": "udp", "payload": bytes(data)}
+        host, = passive.analyse([packet])
+        assert not host["identity_evidence"] and not host["serial_number"]
+
+
+def test_profinet_ethertype_does_not_assert_dcp():
+    mac = "00:11:22:33:44:55"
+    host, = passive.analyse([{"arp": {"ip": "10.0.0.1", "mac": mac}},
+                              {"ethertype": pcap.ETHERTYPE_PROFINET, "src_mac": mac}])
+    assert "PROFINET" in host["passive_protocols"]
+    assert "DCP" not in " ".join(host["evidence"])

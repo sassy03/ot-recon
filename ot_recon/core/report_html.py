@@ -14,14 +14,19 @@
 # opening the report.
 
 import html
+import json
 import re
 from collections import Counter
 from datetime import datetime, timezone
 
+from ot_recon.core import assurance, iec62443
+from ot_recon.core.coverage import cve_lines, cve_source
+from ot_recon.core.identity import source_label
 from ot_recon import __version__
+from ot_recon.core.drift import evidence_notes
 from ot_recon.core.coverage import s7_cpu_state, s7_protection_reply_detail
 from ot_recon.core.risk import (
-    DETECTION_LEVELS, SEVERITY_ORDER, SEVERITY_WEIGHTS, ASSET_MULTIPLIERS,
+    BANDS, SCORE_MODEL, DETECTION_LEVELS, SEVERITY_ORDER, SEVERITY_WEIGHTS, ASSET_MULTIPLIERS,
 )
 from ot_recon.core.protocols.s7 import is_remote_programmable
 
@@ -100,6 +105,10 @@ def _top_finding(host):
     risks = host.get("risks", [])
     if not risks:
         return None
+    explanation = host.get("score_explanation") or {}
+    if explanation.get("model") == SCORE_MODEL:
+        return next((risks[i] for i in explanation.get("drivers", [])
+                     if type(i) is int and 0 <= i < len(risks)), None)
     return min(risks, key=lambda f: SEVERITY_ORDER.index(f["severity"])
                if f.get("severity") in SEVERITY_ORDER else 99)
 
@@ -120,119 +129,9 @@ def _purdue_level(device_type):
     return "Unclassified / IT Host", "purdue-na"
 
 
-def _has_open_unauthenticated_service(h):
-    """True if the host exposes cleartext/unauthenticated OT or management services."""
-    unauth_protos = {"Modbus", "S7", "EtherNet/IP", "HTTP", "Telnet", "FTP", "VNC"}
-    for p in h.get("ot_ports", []) or []:
-        if p.get("state", "open") == "open" and p.get("protocol") in unauth_protos:
-            return True
-    for s in h.get("services", []) or []:
-        if s.get("state", "open") == "open" and (
-            s.get("authentication") == "none" or s.get("protocol") in unauth_protos
-        ):
-            return True
-    return False
-
-
-def _has_protection_level_1(h):
-    prot = h.get("protection_level")
-    if prot is None:
-        return False
-    p_str = str(prot).strip()
-    return "LEVEL 1" in p_str.upper() or "NO PROTECTION" in p_str.upper() or p_str == "1"
-
-
-def _compute_iec62443_matrix(data):
-    """Map detected assets and exposures against IEC 62443 Foundational Requirements."""
-    reqs = [
-        {
-            "id": "FR 1",
-            "name": "Identification & Authentication Control (IAC)",
-            "standard": "IEC 62443-3-3 SR 1.1 / 1.2",
-            "condition": _has_open_unauthenticated_service,
-            "risk": "Industrial control or management protocols operate without cryptographic identification or mutual authentication, allowing unauthenticated commands.",
-            "recommendation": "Deploy OT-aware micro-segmentation conduits, industrial firewall rules, and migrate to secure protocol profiles (CIP Security, S7comm TLS, Modbus Security) where supported."
-        },
-        {
-            "id": "FR 2",
-            "name": "Use Control & Mode Authorization (UC)",
-            "standard": "IEC 62443-3-3 SR 2.1 / 2.3",
-            "condition": _has_protection_level_1,
-            "risk": "Controller Protection Level 1 (No Protection / Open) was directly observed, allowing unauthenticated read/write access to memory blocks without a password; user-level authorization policies are not assessed.",
-            "recommendation": "Configure PLC protection level 2 or 3 with strong passwords and verify operator authorization policies with plant engineering."
-        },
-        {
-            "id": "FR 3",
-            "name": "System Integrity & Vulnerability Management (SI)",
-            "standard": "IEC 62443-4-2 EDR 3.1 / 3.2",
-            "condition": lambda h: any(
-                f.get("cve") and f.get("severity") in ("Critical", "High")
-                for f in h.get("risks", [])
-            ),
-            "risk": "Discovered field devices match Critical/High cataloged CVEs, exposing systems to denial of service, memory corruption, or logic manipulation.",
-            "recommendation": "Establish a validated firmware patch schedule for upcoming plant maintenance turnarounds; enforce virtual patching via deep packet inspection rules."
-        },
-        {
-            "id": "FR 4",
-            "name": "Data Confidentiality & Cleartext Control (DC)",
-            "standard": "IEC 62443-3-3 SR 4.1",
-            "condition": lambda h: any(
-                p.get("protocol") in ("HTTP", "Telnet", "FTP") or p.get("port") in (80, 23, 21)
-                for p in (h.get("ot_ports", []) + h.get("services", []))
-                if p.get("state", "open") == "open"
-            ),
-            "risk": "Unencrypted administrative protocols transmit sensitive industrial setpoints, engineering telemetry, and credentials in plaintext across the LAN.",
-            "recommendation": "Disable plaintext HTTP/Telnet/FTP management services on controllers; enforce encrypted HTTPS/SSH management sessions with strict cipher suites."
-        },
-        {
-            "id": "FR 5",
-            "name": "Restricted Data Flow & Conduit Separation (RDF)",
-            "standard": "IEC 62443-3-2 Zone & Conduit Architecture",
-            "condition": lambda h: (
-                len({s.get("category") for s in h.get("services", []) if s.get("category")}) > 1
-            ) or (
-                any(p.get("port") in (80, 443, 22, 161) for p in h.get("ot_ports", []) if p.get("state", "open") == "open")
-                and any(p.get("protocol") in ("S7", "EtherNet/IP", "Modbus") for p in h.get("ot_ports", []) if p.get("state", "open") == "open")
-            ),
-            "risk": "Controllers expose dual IT and OT services on the same interface, bridging Level 1 control loops directly with supervisory or plant enterprise networks.",
-            "recommendation": "Enforce ISA-95 zone boundaries; isolate real-time industrial control I/O from general management traffic using dedicated conduits and VLANs."
-        },
-    ]
-
-    matrix = []
-    for r in reqs:
-        affected = [h["ip"] for h in data if r["condition"](h)]
-        if r["id"] == "FR 2":
-            if affected:
-                status = "Exposed"
-                status_css = "iec-status-exposed"
-            else:
-                status = "Not assessed"
-                status_css = "muted"
-                r["risk"] = "These checks do not establish who is authorized to operate the controller."
-                r["recommendation"] = "Verify access rights with plant engineering. Do not infer authorization from CPU state or selector position."
-        elif not data:
-            status = "Compliant"
-            status_css = "iec-status-compliant"
-        elif affected:
-            status = "Non-Compliant" if r["id"] in ("FR 1", "FR 3") else "Exposed"
-            status_css = "iec-status-noncompliant" if status == "Non-Compliant" else "iec-status-exposed"
-        else:
-            status = "Compliant"
-            status_css = "iec-status-compliant"
-
-        matrix.append({
-            "id": r["id"],
-            "name": r["name"],
-            "standard": r["standard"],
-            "status": status,
-            "status_css": status_css,
-            "affected_count": len(affected),
-            "affected_hosts": affected,
-            "risk": r["risk"],
-            "recommendation": r["recommendation"],
-        })
-    return matrix
+def _compute_iec62443_matrix(data, scan_ctx=None):
+    """Compatibility view for callers of the earlier HTML helper."""
+    return iec62443.assess(data, scan_ctx)["requirements"]
 
 
 # --------------------------------------------------------------------------
@@ -315,10 +214,12 @@ a{color:#0284c7;text-decoration:none}a:hover{text-decoration:underline}
 .purdue-card-val{font-size:22px;font-weight:700;color:#0f172a}
 .purdue-card-desc{font-size:11px;color:#64748b;margin-top:2px}
 
-/* IEC 62443 Compliance Badges */
-.iec-status-noncompliant{background:#fef2f2;color:#991b1b;border:1px solid #fecaca;padding:3px 8px;border-radius:4px;font-weight:700;font-size:11px}
-.iec-status-exposed{background:#fffbeb;color:#92400e;border:1px solid #fde68a;padding:3px 8px;border-radius:4px;font-weight:700;font-size:11px}
-.iec-status-compliant{background:#f0fdf4;color:#166534;border:1px solid #bbf7d0;padding:3px 8px;border-radius:4px;font-weight:700;font-size:11px}
+.alignment td{vertical-align:top;overflow-wrap:anywhere}
+.alignment ul{margin:4px 0;padding-left:18px}
+.alignment details{margin-top:6px}
+.alignment .adverse{color:#991b1b;font-weight:700}
+@media print{.alignment details>ul{display:block}}
+
 
 /* Operational Risk Alerts */
 .op-alert{border-left:4px solid;padding:12px 16px;margin:12px 0;border-radius:6px;font-size:13px;line-height:1.45}
@@ -405,7 +306,7 @@ def _render_nav_bar():
         '<a href="#section-exec">Executive Summary</a>'
         '<a href="#section-methodology">Scope &amp; Methodology</a>'
         '<a href="#section-inventory">Asset Inventory</a>'
-        '<a href="#section-iec62443">IEC 62443 Matrix</a>'
+        '<a href="#section-iec62443">IEC 62443 evidence</a>'
         '<a href="#section-segmentation">Zones &amp; Conduits</a>'
         '<a href="#section-remediation">Remediation Plan</a>'
         '<a href="#section-coverage">Coverage &amp; Limitations</a>'
@@ -417,6 +318,7 @@ def _render_nav_bar():
 
 def _section_summary(data, ctx):
     counts = _severity_counts(data)
+    counts.update(f.get("severity") for f in ctx.get("segmentation_findings") or [])
     label, css = _posture(counts)
     ot_hosts = sum(1 for h in data if h.get("type") not in (None, "Unknown"))
     l1_hosts = sum(1 for h in data if _purdue_level(h.get("type"))[0].startswith("L1"))
@@ -426,6 +328,30 @@ def _section_summary(data, ctx):
     out = ['<h2 id="section-exec">1. Executive Summary</h2>',
            f'<div class="posture {css}">{_e(label)}</div>']
 
+    violations = (ctx.get("segmentation") or {}).get("violations") or len(
+        (ctx.get("assurance") or {}).get("violations") or [])
+    if not data and not sum(counts.values()):
+        out[1] = '<div class="posture">Insufficient evidence. No assets recorded.</div>'
+    if violations and not sum(counts.values()):
+        out[1] = '<div class="posture sev-high">Review recorded segmentation violations</div>'
+    if violations:
+        out.append(f'<p class="gap"><a href="#section-iec62443">FR 5</a> &middot; '
+                   f'{_e(violations)} site policy violation(s). Host scores exclude segmentation.</p>')
+    current = [h for h in data if (h.get("score_explanation") or {}).get("model") == SCORE_MODEL]
+    if current:
+        if sum(counts.values()):
+            out[1] = f'<div class="posture {css}">Highest reported finding severity: ' + _e(
+                next((s for s in SEVERITY_ORDER if counts[s]), "unknown")) + '</div>'
+        out.append('<p>Host triage uses the highest eligible severity band. Finding totals also include '
+                   'items awaiting verification. Zero means no scored exposure. Check coverage and site impact.</p>')
+        pending = [h for h in current if h["score_explanation"].get("review_count")]
+        if pending:
+            out.append('<h3>Pending verification outside host scores</h3><ul>')
+            for host in pending:
+                summary = host["score_explanation"]
+                out.append(f'<li><a href="#{_anchor(host["ip"])}">{_e(host["ip"])}</a> &middot; '
+                           f'{_e(summary["review_count"])} pending, highest {_e(summary.get("review_peak"))}</li>')
+            out.append("</ul>")
     tiles = [
         (len(data), "Hosts discovered"),
         (ot_hosts, "OT assets identified"),
@@ -491,9 +417,11 @@ def _section_summary(data, ctx):
     elif cov is None:
         out.append('<div class="note">Coverage information was not recorded for this report.</div>')
 
-    ranked = [h for h in _sorted_hosts(data) if (h.get("risk_score") or 0) > 0][:5]
+    if current and len(current) != len(data):
+        out.append('<p class="gap">Multiple score models. Ranking shows host-triage-v1 only.</p>')
+    ranked = [h for h in _sorted_hosts(current or data) if (h.get("risk_score") or 0) > 0][:5]
     if ranked:
-        out.append('<h3>Highest-risk assets</h3><table class="data"><tr><th>Host</th><th>Type</th>'
+        out.append('<h3>Highest host triage scores before segmentation</h3><table class="data"><tr><th>Host</th><th>Type</th>'
                    '<th>Vendor / Model</th><th>Score</th><th>Top finding</th></tr>')
         for h in ranked:
             top = _top_finding(h)
@@ -514,38 +442,63 @@ def _section_methodology(ctx):
         out.append('<div class="note">Scan metadata was not recorded for this report (the snapshot was created '
                    'by an older version of OT-Recon), so scope, profile and coverage details are unavailable.</div>')
     else:
+        if ctx.get("assessment"):
+            inputs = {"assessment": ctx["assessment"], "capture": ctx.get("capture_digest")}
+            out.append("<details><summary>Assessment fingerprints (SHA-256)</summary><pre>"
+                       + _e(json.dumps(inputs, indent=2)) + "</pre></details>")
         prof = ctx.get("profile") or {}
         ps = prof.get("settings") or {}
         scope = ctx.get("scope") or {}
-        rows = [
-            ("Target", ctx.get("target")),
-            ("Addresses in scope", scope.get("address_count")),
-            ("Allowed scope (policy)", ", ".join(scope.get("allowed") or []) or "none configured"),
-            ("Guardrails overridden", "; ".join(scope.get("overridden") or []) or "none"),
-            ("Excluded from scan", (", ".join(ctx.get("excluded") or []) or "no do-not-scan entries")
-             + ("; this machine itself" if ctx.get("exclude_self") else "")),
-            ("Scan profile", f'{prof.get("name", "?")} - {prof.get("description", "")}'),
-            ("Timing / pacing", f'TCP {ps.get("tcp_timing")}, UDP {ps.get("udp_timing")}, '
-                                f'delay {ps.get("scan_delay") or "default"}, retries {ps.get("max_retries") if ps.get("max_retries") is not None else "default"}'),
-            ("Fingerprint workers / timeout", f'{ps.get("workers")} / {ps.get("nmap_script_timeout")}s'),
-            ("TCP ports scanned", ctx.get("tcp_ports")),
-            ("UDP scanned", f'yes ({ctx.get("udp_ports")})' if ctx.get("udp_scanned") else "no"),
-            ("Live NVD lookup", "enabled" if ctx.get("cve_live") else "disabled (local database only)"),
-            ("Deep OT inspection", "enabled (CIP backplane, S7comm keyswitch/SZL, Modbus MEI)" if ctx.get("deep_inspection") else "disabled (standard fingerprinting)"),
-            ("Started / finished (UTC)", f'{ctx.get("started")} / {ctx.get("finished")}'),
-            ("Operator", ctx.get("operator")),
-            ("OT-Recon / Nmap", f'{ctx.get("tool_version")} / {ctx.get("nmap_version") or "unknown"}'),
-            ("Commands executed", ctx.get("commands_run")),
-            ("Audit log", ctx.get("audit_log") or "not recorded"),
-        ]
+        if ctx.get("mode") == "passive":
+            rows = [
+                ("Capture file", ctx.get("target")),
+                ("Allowed scope (policy)", ", ".join(scope.get("allowed") or []) or "none configured"),
+                ("TCP ports observed", ctx.get("tcp_ports")),
+                ("UDP ports observed", ctx.get("udp_ports")),
+                ("NVD enrichment setting", "enabled" if ctx.get("cve_live") else "disabled"),
+                ("Analysis started / finished", f'{ctx.get("started")} / {ctx.get("finished")}'),
+                ("Operator", ctx.get("operator")),
+                ("OT-Recon", ctx.get("tool_version")),
+            ]
+        else:
+            rows = [
+                ("Target", ctx.get("target")),
+                ("Addresses in scope", scope.get("address_count")),
+                ("Allowed scope (policy)", ", ".join(scope.get("allowed") or []) or "none configured"),
+                ("Guardrails overridden", "; ".join(scope.get("overridden") or []) or "none"),
+                ("Excluded from scan", (", ".join(ctx.get("excluded") or []) or "no do-not-scan entries")
+                 + ("; this machine itself" if ctx.get("exclude_self") else "")),
+                ("Scan profile", f'{prof.get("name", "?")} - {prof.get("description", "")}'),
+                ("Timing / pacing", f'TCP {ps.get("tcp_timing")}, UDP {ps.get("udp_timing")}, '
+                                    f'delay {ps.get("scan_delay") or "default"}, retries {ps.get("max_retries") if ps.get("max_retries") is not None else "default"}'),
+                ("Fingerprint workers / timeout", f'{ps.get("workers")} / {ps.get("nmap_script_timeout")}s'),
+                ("TCP ports scanned", ctx.get("tcp_ports")),
+                ("UDP scanned", f'yes ({ctx.get("udp_ports")})' if ctx.get("udp_scanned") else "no"),
+                ("NVD enrichment setting", "enabled" if ctx.get("cve_live") else "disabled (local database only)"),
+                ("Deep OT inspection", "enabled (CIP backplane, S7comm keyswitch/SZL, Modbus MEI)" if ctx.get("deep_inspection") else "disabled (standard fingerprinting)"),
+                ("Started / finished (UTC)", f'{ctx.get("started")} / {ctx.get("finished")}'),
+                ("Operator", ctx.get("operator")),
+                ("OT-Recon / Nmap", f'{ctx.get("tool_version")} / {ctx.get("nmap_version") or "unknown"}'),
+                ("Commands executed", ctx.get("commands_run")),
+                ("Audit log", ctx.get("audit_log") or "not recorded"),
+            ]
         out.append('<table class="data kv">' + "".join(
             f'<tr><td>{_e(k)}</td><td>{_e(v)}</td></tr>' for k, v in rows) + '</table>')
 
+    if (ctx or {}).get("mode") == "passive":
+        mode = "Capture analysis with NVD enabled" if ctx.get("cve_live") else "Offline capture analysis"
+        out.append(f"<h3>What was done</h3><p>{mode}. Device identity and "
+                   "service observations depend on traffic visible at the capture point. "
+                   "No active device probes were sent.</p>")
+        return "".join(out)
+
+    if (ctx or {}).get("synthetic"):
+        out.append("<p>Synthetic demonstration. No device assessment was performed.</p>")
+        return "".join(out)
     out.append(
-        '<h3>What was done</h3><ul>'
-        '<li>Host discovery (ping sweep) and a TCP connect scan of OT and IT service ports.</li>'
-        '<li>Native read-only deep protocol inspection (Siemens S7comm SZL CPU state &amp; protection, Rockwell '
-        'EtherNet/IP CIP backplane chassis enumeration, Modbus TCP MEI device identification) and safe vendor-specific probes.</li>'
+        '<h3>Assessment methods</h3><ul>'
+        '<li>See the recorded scope and per-asset evidence for methods actually used. '
+        'Configured checks may have been skipped, incomplete or unavailable.</li>'
         '<li>Evidence-based device classification and rule-based exposure assessment.</li>'
         '<li>Correlation of identified products and firmware against known vulnerabilities (curated local '
         'database, plus NVD when enabled).</li></ul>'
@@ -566,13 +519,15 @@ def _section_inventory(data):
     out.append('<table class="data"><tr><th>Host</th>'
                + ('<th>Zone</th>' if show_zone else '')
                + '<th>Purdue Level</th><th>Type</th><th>Vendor</th><th>Model</th><th>Firmware</th>'
-               '<th>Services</th><th>Risk</th><th>Coverage</th></tr>')
+               '<th>Services</th><th>Finding severity / host triage</th><th>Coverage</th></tr>')
     for h in _sorted_hosts(data):
         protos = list(dict.fromkeys(
             p["protocol"] for p in h.get("ot_ports", [])
             if p.get("state", "open") == "open" and p.get("protocol")))
         sev = h.get("risk_severity")
         risk = (_sev_badge(sev) + f' {_e(h.get("risk_score"))}') if sev and sev != "None" else '<span class="muted">none</span>'
+        if any(f.get("source") == "segmentation" for f in h.get("risks", [])):
+            risk += ' <a href="#section-iec62443">Review FR 5</a>'
         cstat = (h.get("coverage") or {}).get("status")
         cov = _badge(COVERAGE_LABEL[cstat], COVERAGE_CLASS[cstat]) if cstat in COVERAGE_LABEL else '<span class="muted">not recorded</span>'
         p_label, p_css = _purdue_level(h.get("type"))
@@ -589,69 +544,77 @@ def _section_inventory(data):
     return "".join(out)
 
 
-def _estimate_sl_achieved(matrix):
-    """Estimate observed network-layer IEC 62443 Security Level (SL-A)."""
-    non_compliant = sum(1 for row in matrix if row["status"] == "Non-Compliant")
-    exposed = sum(1 for row in matrix if row["status"] == "Exposed")
-    if non_compliant > 0:
-        return "SL-A 0 (Critical / Unauthenticated OT Gaps)", "sev-critical"
-    if exposed > 0:
-        return "SL-A 1 (Partial Baseline — Exposed Management / Conduits)", "sev-medium"
-    return "SL-A 2+ (Observed Network Baseline Met)", "cov-full"
-
-
-def _section_iec62443(data):
-    matrix = _compute_iec62443_matrix(data)
-    sl_label, sl_css = _estimate_sl_achieved(matrix)
+def _section_iec62443(data, scan_ctx=None):
+    assessment = iec62443.assess(data, scan_ctx)
+    known = {h.get("ip") for h in data}
     out = [
-        '<h2 id="section-iec62443">IEC 62443 Security Posture &amp; Compliance</h2>',
-        '<p class="muted">Alignment of discovered asset exposures and control architectures against '
-        '<b>IEC 62443-3-3</b> (System Security Requirements) and <b>IEC 62443-4-2</b> (Technical Security Requirements for IACS Components).</p>',
-        f'<div class="security-posture"><b>Estimated Achieved Security Level (Network-Observed):</b> '
-        f'{_badge(sl_label, sl_css)} '
-        f'<span class="small muted">&mdash; Physical, personnel, and organizational controls require manual audit.</span></div>',
-        '<table class="data">',
-        '<tr><th>Requirement</th><th>Standard Ref</th><th>Compliance Status</th><th>Affected Assets</th><th>Primary Risk &amp; Recommended Engineering Controls</th></tr>'
+        '<h2 id="section-iec62443">IEC 62443 Evidence and Control Alignment</h2>',
+        '<p>These observations guide review of the seven foundational requirements. '
+        'They do not establish conformity, certification or an achieved security level. '
+        'Supporting evidence applies only to the observations listed. Missing evidence remains unknown.</p>',
     ]
-    for row in matrix:
-        affected_links = ", ".join(f'<a href="#{_anchor(ip)}">{_e(ip)}</a>' for ip in row["affected_hosts"][:6])
-        if len(row["affected_hosts"]) > 6:
-            affected_links += f' <span class="small muted">+{len(row["affected_hosts"]) - 6} more</span>'
-        if not affected_links:
-            affected_links = '<span class="muted">None identified</span>'
-
-        out.append(
-            f'<tr>'
-            f'<td><b>{_e(row["id"])}</b><br><span class="small">{_e(row["name"])}</span></td>'
-            f'<td><code>{_e(row["standard"])}</code></td>'
-            f'<td><span class="{_e(row["status_css"])}">{_e(row["status"])}</span></td>'
-            f'<td><b>{row["affected_count"]}</b><br><span class="small">{affected_links}</span></td>'
-            f'<td><b>Risk:</b> {_e(row["risk"])}<br><div style="margin-top:4px;color:#0284c7"><b>Control:</b> {_e(row["recommendation"])}</div></td>'
-            f'</tr>'
-        )
-    out.append('</table>')
-    return "".join(out)
+    for limit in assessment["limitations"]:
+        out.append(f'<p class="gap">{_e(limit)}</p>')
+    out.append('<table class="data alignment"><thead><tr><th>Review topic</th><th>Evidence status</th>'
+               '<th>Observations and sources</th><th>Manual verification</th></tr></thead><tbody>')
+    for row in assessment["requirements"]:
+        style = "adverse" if row["status"] == iec62443.ADVERSE else ""
+        out.append(f'<tr><td><b>{row["id"]}</b><br>{_e(row["name"])}</td>'
+                   f'<td class="{style}">{_e(row["status"])}</td><td>')
+        items = row["evidence"]
+        if not items:
+            out.append("Requires site records." if row["status"] == iec62443.MANUAL
+                       else "No qualifying observation recorded.")
+        else:
+            out.append("<ul>")
+            for index, item in enumerate(items):
+                if index == 3:
+                    out.append(f'</ul><details><summary>Show {len(items)-3} more</summary><ul>')
+                ip = item["ip"]
+                label = _e(ip or "Assessment")
+                if ip and ip in known:
+                    label = f'<a href="#{_anchor(ip)}">{label}</a>'
+                out.append(f'<li>{label} &middot; <code>{_e(item["source"])}</code><br>'
+                           f'{_e(item["detail"])}</li>')
+            out.append("</ul>")
+            if len(items) > 3:
+                out.append("</details>")
+        out.append(f'</td><td>{_e(row["recommendation"])}</td></tr>')
+    return "".join(out) + "</tbody></table>"
 
 
 def _section_segmentation(ctx):
+    review = ctx.get("assurance") or {}
     seg = ctx.get("segmentation")
     if not seg:
         return ""
 
     out = [
         '<h2 id="section-segmentation">Zones &amp; Conduits (IEC 62443-3-2)</h2>',
-        '<p class="muted">The site\'s declared zone model, checked against the traffic this run actually '
-        'observed. Configure it under <code>zones:</code> / <code>conduits:</code> in the config.</p>',
+        '<p class="muted">Passive evidence covers observed traffic. Active evidence covers '
+        'scanner reachability only. Zero violations cannot establish effective enforcement.</p>',
         '<table class="data">'
-        f'<tr><th>Zones</th><th>Unzoned hosts</th><th>Declared conduits</th><th>Cross-zone flows checked</th><th>Violations</th></tr>'
+        '<tr><th>Zones</th><th>Unzoned hosts</th><th>Declared conduits</th>'
+        f'<th>{"Cross-zone flows" if "crossings" in review else "Flows checked"}</th><th>Violations</th></tr>'
         f'<tr><td>{_e(", ".join(f"{n} ({c})" for n, c in seg.get("zones", {}).items()) or "-")}</td>'
-        f'<td>{seg.get("unzoned", 0)}</td>'
-        f'<td>{seg.get("conduits_declared", 0)}</td>'
-        f'<td>{seg.get("flows_checked", 0)}</td>'
-        f'<td>{_badge(str(seg.get("violations", 0)), "sev-critical" if seg.get("violations") else "cov-full")}</td></tr>'
+        f'<td>{_e(seg.get("unzoned", 0))}</td>'
+        f'<td>{_e(seg.get("conduits_declared", 0))}</td>'
+        f'<td>{_e(review.get("crossings", seg.get("flows_checked", 0)))}</td>'
+        f'<td>{_badge(str(seg.get("violations", 0)), "sev-critical" if seg.get("violations") else "sev-info")}</td></tr>'
         '</table>',
     ]
 
+    if review:
+        out.append(f'<p>Revision <code>{_e(review["revision"])}</code> / {_e(review["basis"])}</p>')
+        out.append('<table class="data"><tr><th>From</th><th>To</th><th>Ports</th><th>Evidence</th></tr>')
+        for row in review["conduits"]:
+            cells = (row["from"], row["to"], row["ports"] or "any", row["status"])
+            out.append("<tr>" + "".join(f"<td>{_e(c)}</td>" for c in cells) + "</tr>")
+        out.append("</table>")
+        if review["violations"] or review["exceptions"]:
+            out.append("<details><summary>Violation IDs and exception decisions</summary><pre>"
+                       + _e(json.dumps({k: review[k] for k in ("violations", "exceptions")}, indent=2))
+                       + "</pre></details>")
     for note in ctx.get("segmentation_notes", []):
         out.append(f'<p class="gap small">{_e(note)}</p>')
 
@@ -700,6 +663,20 @@ def _section_coverage(data, ctx):
            '<p>A report that lists only what was found invites the conclusion that everything else is fine. '
            'This section states what could <b>not</b> be assessed.</p>']
 
+    quality = ((ctx or {}).get("passive") or {}).get("quality")
+    if quality:
+        rows = [
+            ("Format", quality.get("format")),
+            ("Sections / interfaces", f"{quality.get('sections')} / {quality.get('interfaces')}"),
+            ("Records / decoded / skipped",
+             f"{quality.get('records')} / {quality.get('decoded')} / {quality.get('skipped_records')}"),
+            ("First timestamp (UTC)", quality.get("first_seen") or "Unknown"),
+            ("Last timestamp (UTC)", quality.get("last_seen") or "Unknown"),
+            ("Other blocks skipped", quality.get("skipped_blocks", 0)),
+        ]
+        out.append('<h3>Capture quality</h3><table class="data kv">' + "".join(
+            f'<tr><td>{_e(label)}</td><td>{_e(value)}</td></tr>' for label, value in rows) + '</table>')
+
     scov = (ctx or {}).get("coverage")
     if scov is None:
         out.append('<div class="note">Coverage details were not recorded for this report.</div>')
@@ -742,6 +719,8 @@ def _render_finding(f):
     if f.get("recommendation"):
         out.append(f'<div><b>Action:</b> {_e(f["recommendation"])}</div>')
     refs = []
+    if cve_source(f):
+        refs.append(_e(cve_source(f)))
     if f.get("cve"):
         refs.append(_cve_links(f["cve"]))
     if _safe_url(f.get("advisory")):
@@ -807,8 +786,37 @@ def _render_host(h):
         head.append(f'Coverage: {_badge(COVERAGE_LABEL[cstat], COVERAGE_CLASS[cstat])}')
     head.append("</div></div><div class=\"host-body\">")
     out = ["".join(head)]
+    for line in cve_lines(h):
+        out.append(f'<div class="small">{_e(line)}</div>')
 
-    if h.get("summary"):
+    for field, values in sorted((h.get("identity_conflicts") or {}).items()):
+        out.append(f'<p class="gap"><b>Identity conflict for {_e(field)}</b> &mdash; '
+                   + " | ".join(_e(value) for value in values)
+                   + ". Verify identity before relying on the inventory value.</p>")
+
+    explanation = h.get("score_explanation") or {}
+    if explanation.get("model") == SCORE_MODEL:
+        out.append(f'<p><b>Host triage {_e(explanation["score"])}/100</b> &middot; {_e(SCORE_MODEL)}'
+                   f' &middot; Pending verification: {_e(explanation["review_count"])}'
+                   f' &middot; Highest pending severity: {_e(explanation.get("review_peak") or "none")}</p>')
+        if explanation.get("contributions"):
+            out.append('<details><summary>How the host score was determined</summary>'
+                       '<table class="data"><tr><th>Rule</th><th>Severity</th><th>Decision</th><th>Basis</th></tr>')
+            for part in explanation["contributions"]:
+                state = "Score driver" if part["index"] in explanation["drivers"] else part["state"]
+                out.append(f'<tr><td>{_e(part["rule"])}</td><td>{_e(part["severity"])}</td>'
+                           f'<td>{_e(state)}</td><td>{_e(part["reason"])}</td></tr>')
+            out.append("</table></details>")
+    elif h.get("risk_score") is not None:
+        out.append('<p>Historical score (legacy or unversioned). Compare only within the same model.</p>')
+    if explanation:
+        out.append("<details><summary>Recorded score inputs and calculation</summary><pre>"
+                   + _e(json.dumps(explanation, indent=2)) + "</pre></details>")
+    boundary = [f for f in h.get("risks", []) if f.get("source") == "segmentation"]
+    if boundary:
+        out.append(f'<p class="gap">{len(boundary)} segmentation finding(s) outside the host score. '
+                   '<a href="#section-iec62443">Review FR 5</a>.</p>')
+    if h.get("summary") and not boundary:
         out.append(f'<p class="muted">{_e(h["summary"])}</p>')
 
     if h.get("s7_szl_status") is not None:
@@ -867,28 +875,26 @@ def _render_host(h):
             alerts.append(
                 '<div class="op-alert op-alert-danger">'
                 f'<div class="op-alert-title">⚠️ Operational Risk: Mode Selector in {_e(mode)}</div>'
-                'A programming device on the network can download or change the program and switch the CPU '
-                'between RUN and STOP, unless password protection (level 2 or 3) is configured.'
+                'The reported selector mode warrants review. '
+                'Effective programming permissions were not tested.'
                 '</div>'
             )
         elif mode.upper() == "RUN":
             alerts.append(
                 '<div class="op-alert op-alert-info">'
                 '<div class="op-alert-title">🔒 Mode Selector in RUN</div>'
-                'Program changes from programming devices are blocked by the mode selector (S7-300/400).'
+                'Selector position alone cannot establish effective programming permissions.'
                 '</div>'
             )
 
-    if h.get("protection_level") is not None:
-        prot = str(h["protection_level"])
-        if "Level 1" in prot or "Open" in prot or "No Protection" in prot or prot == "1":
-            alerts.append(
-                '<div class="op-alert op-alert-warning">'
-                '<div class="op-alert-title">⚠️ Access Control Warning: Controller Protection Level 1 (Open / Unrestricted)</div>'
-                'PLC memory blocks, data blocks (DBs), and I/O image registers are accessible without password restriction. '
-                'Any device on this network conduit can issue read/write requests.'
-                '</div>'
-            )
+    protection_code = iec62443.protection_code(h)
+    if protection_code == 1:
+        alerts.append(
+            '<div class="op-alert op-alert-warning">'
+            '<div class="op-alert-title">Controller Protection Level 1 reported</div>'
+            'Verify configured access rights with plant engineering. Write access was not tested.'
+            '</div>'
+        )
     if alerts:
         out.append("".join(alerts))
 
@@ -908,7 +914,7 @@ def _render_host(h):
             sp.append(f'&middot; Device state: <b>{_e(h["cip_device_state"])}</b> ')
         if h.get("protection_level") is not None:
             prot = str(h["protection_level"])
-            prot_badge = "sev-critical" if ("Level 1" in prot or prot == "1") else ("sev-medium" if ("Level 2" in prot or prot == "2") else "sev-low")
+            prot_badge = "sev-critical" if protection_code == 1 else "sev-info"
             sp.append(f'&middot; Protection: {_badge(prot, prot_badge)} ')
         if h.get("component_name"):
             sp.append(f'&middot; System / Project: <b>{_e(h["component_name"])}</b> ')
@@ -940,7 +946,7 @@ def _render_host(h):
     services = h.get("services") or h.get("ot_ports") or []
     if services:
         out.append('<table class="data"><tr><th>Port</th><th>State</th><th>Protocol</th><th>Category</th>'
-                   '<th>Authentication</th></tr>' + "".join(
+                   '<th>Authentication assumption (unverified)</th></tr>' + "".join(
             f'<tr><td>{_e(s.get("port"))}/{_e(s.get("transport", "tcp"))}</td><td>{_e(s.get("state"))}</td>'
             f'<td>{_e(s.get("protocol") or s.get("service") or "-")}</td><td>{_e(s.get("category") or "-")}</td>'
             f'<td>{_e(s.get("authentication") or "-")}</td></tr>' for s in services) + "</table>")
@@ -984,8 +990,20 @@ def _render_host(h):
     # --- evidence: what the device actually told us ---
     probes = h.get("probes") or []
     evidence = h.get("evidence") or []
-    if probes or evidence or cov.get("checks"):
+    observations = h.get("identity_evidence") or {}
+    if observations or probes or evidence or cov.get("checks"):
         ev = ["<details><summary>Evidence &amp; checks performed</summary>"]
+        if observations:
+            ev.append('<h3>Identity provenance</h3><table class="data"><tr>'
+                      '<th>Attribute</th><th>Inventory value</th><th>Evidence value</th>'
+                      '<th>Source</th><th>Kind</th><th>Count</th>'
+                      '<th>First seen (UTC)</th><th>Last seen (UTC)</th></tr>')
+            for field, rows in sorted(observations.items()):
+                for row in rows:
+                    cells = (field, h.get(field) or "-", row["value"], source_label(row), row["kind"],
+                             row["count"], row.get("first_seen") or "-", row.get("last_seen") or "-")
+                    ev.append("<tr>" + "".join(f"<td>{_e(cell)}</td>" for cell in cells) + "</tr>")
+            ev.append("</table>")
         if evidence:
             ev.append("<h3>Identification evidence</h3><ul>" + "".join(f"<li>{_e(x)}</li>" for x in evidence) + "</ul>")
         if h.get("detection_method"):
@@ -1023,27 +1041,68 @@ def _section_hosts(data):
     return "".join(out)
 
 
+def _review_table(result):
+    review = result["review"]
+    approval = review["approval"]
+    out = [f'<h3>Approved baseline &middot; {_e(review["baseline"])}</h3>',
+           f'<p>Approved by {_e(approval["operator"])} at {_e(approval["at"])} '
+           f'&mdash; {_e(approval["note"])}</p>',
+           f'<p>{_e(review["pending"])} pending &middot; {_e(review["acknowledged"])} acknowledged. '
+           'Maintenance labels describe observation time. All severities remain in effect.</p>']
+    for window in review["windows"]:
+        out.append(f'<p>Window #{_e(window["id"])} &middot; {_e(window["start"])} to {_e(window["end"])} '
+                   f'&middot; {_e(window["ip"] or "all hosts")} / {_e(window["kind"] or "all events")} '
+                   f'&mdash; {_e(window["note"])}</p>')
+    if result["events"]:
+        out.append('<table class="data"><tr><th>Host / event ID</th><th>Change</th>'
+                   '<th>Maintenance</th><th>Decision</th></tr>')
+        for event in result["events"]:
+            ack = event["acknowledgement"]
+            decision = f"Acknowledged by {ack['operator']} at {ack['at']} - {ack['note']}" if ack else "Pending"
+            ids = ", ".join(f"#{key}" for key in event["window_ids"])
+            out.append(f'<tr><td>{_e(event["ip"])}<br><code>{_e(event["event_id"])}</code></td>'
+                       f'<td>{_e(event["severity"])} &middot; {_e(event["summary"])}</td>'
+                       f'<td>{_e(event["maintenance"])} {_e(ids)}</td><td>{_e(decision)}</td></tr>')
+        out.append("</table>")
+    return "".join(out)
+
+
 def _section_changes(diff, previous_timestamp):
     out = ['<h2 id="section-changes">7. Changes Since the Previous Scan</h2>']
     if diff is None:
         return out[0] + '<p class="muted">No previous scan was available to compare against.</p>'
 
+    if diff.get("reviewed_drift"):
+        out[0] = '<h2 id="section-changes">7. Change review</h2>'
+        out.append(_review_table(diff["reviewed_drift"]))
     out.append(f'<p class="muted">Compared with the scan from {_e(previous_timestamp or "an earlier run")}.</p>')
-    if not (diff["new_hosts"] or diff["removed_hosts"] or diff["host_changes"]):
+    for reason in diff.get("limitations", []):
+        out.append(f"<p><b>Limited comparison:</b> {_e(reason)}</p>")
+    if diff.get("assurance"):
+        out.append(f'<p>{_e(assurance.summary(diff["assurance"]))}</p>')
+        out.append("<details><summary>Policy comparison</summary><pre>"
+                   + _e(json.dumps(diff["assurance"], indent=2)) + "</pre></details>")
+    unseen = diff.get("unobserved_hosts", [])
+    if unseen:
+        out.append(f'<p><b>Hosts not observed:</b> {_e(", ".join(unseen))}</p>')
+    if not (diff.get("assurance") or unseen or diff["new_hosts"] or diff["removed_hosts"] or diff["host_changes"]):
+        if diff.get("limitations"):
+            return "".join(out) + "<p>No differences observed in available evidence.</p>"
         return "".join(out) + "<p>No changes detected.</p>"
 
     if diff["new_hosts"]:
         out.append(f'<p><b>New hosts ({len(diff["new_hosts"])}):</b> {_e(", ".join(diff["new_hosts"]))}</p>')
     if diff["removed_hosts"]:
-        out.append(f'<p><b>No longer responding ({len(diff["removed_hosts"])}):</b> {_e(", ".join(diff["removed_hosts"]))}</p>')
+        out.append(f'<p><b>Hosts no longer seen ({len(diff["removed_hosts"])}):</b> {_e(", ".join(diff["removed_hosts"]))}</p>')
 
     for ip, ch in sorted(diff["host_changes"].items()):
-        items = []   # every entry is escaped HTML
+        items = [_e(note) for _, note in evidence_notes(ch)]
         if ch.get("new_ports"):
-            items.append(_e("Ports opened: " + ", ".join(f"{p}/{t}" for p, t in ch["new_ports"])))
+            label = "Newly observed ports: " if diff.get("limitations") else "Ports opened: "
+            items.append(_e(label + ", ".join(f"{p}/{t}" for p, t in ch["new_ports"])))
         if ch.get("closed_ports"):
             items.append(_e("Ports closed: " + ", ".join(f"{p}/{t}" for p, t in ch["closed_ports"])))
-        for field in ("vendor", "model", "firmware"):
+        for field in ("vendor", "model", "firmware", "serial_number"):
             if ch.get(f"{field}_change"):
                 old, new = ch[f"{field}_change"]
                 items.append(_e(f"{field.title()} changed: {old} -> {new}"))
@@ -1060,12 +1119,17 @@ def _section_changes(diff, previous_timestamp):
 
 
 def _section_appendix():
+    bands = ", ".join(f"{k} = {v}" for k, v in BANDS.items())
     weights = ", ".join(f"{k} = {v}" for k, v in SEVERITY_WEIGHTS.items())
     mult = ", ".join(f"{k} x{v}" for k, v in ASSET_MULTIPLIERS.items())
     return (
         '<h2 id="section-appendix">Appendix: Definitions</h2>'
         '<table class="data kv">'
-        f'<tr><td>Risk score (0-100)</td><td>Sum of finding weights ({_e(weights)}), multiplied by an asset-criticality '
+        f'<tr><td>Host triage ({SCORE_MODEL})</td><td>Maximum eligible band ({_e(bands)}). '
+        'Observed exposures and applicable curated matches qualify. An open port alone cannot establish access rights. Unverified matches need separate review. '
+        'These project-defined ranks exclude segmentation. Site consequences, likelihood and safety require '
+        'operator assessment. See FIRST CVSS v4.0 User Guide and NIST SP 800-82 Rev. 3.</td></tr>'
+        f'<tr><td>Legacy score (0-100)</td><td>Sum of finding weights ({_e(weights)}), multiplied by an asset-criticality '
         f'factor ({_e(mult)}; other types x1.0), capped at 100. It ranks hosts for triage; it is not a '
         f'probability of compromise.</td></tr>'
         '<tr><td>Severity</td><td>Critical / High / Medium / Low / Info - the seriousness of the issue if it applies. '
@@ -1076,7 +1140,7 @@ def _section_appendix():
         '<b>No OT services</b>: OT checks do not apply.</td></tr>'
         '<tr><td>Purdue Model (ISA-95)</td><td><b>Level 1</b>: Basic control (PLCs, SIS, Remote I/O). '
         '<b>Level 2</b>: Area supervisory (HMIs, SCADA). <b>Level 3</b>: Operations infrastructure (Historians, Engineering).</td></tr>'
-        '<tr><td>IEC 62443 Alignment</td><td>Industrial automation cybersecurity requirements (3-3 System &amp; 4-2 Component requirements).</td></tr>'
+        '<tr><td>IEC 62443 Alignment</td><td>Review topics only. Formal assessment requires the applicable system scope, site records and controls.</td></tr>'
         '</table>'
         '<h3>Limitations</h3><p class="small">Results reflect the network as reachable from the scanning host at the '
         'time of the scan; a different vantage point may expose different services. Vulnerability matching uses a '
@@ -1100,7 +1164,7 @@ def render_html(data, scan_ctx=None, diff=None, previous_timestamp=None, snapsho
         _section_summary(data, ctx),
         _section_methodology(scan_ctx),
         _section_inventory(data),
-        _section_iec62443(data),
+        _section_iec62443(data, ctx),
         _section_segmentation(ctx),
         _section_remediation(data),
         _section_coverage(data, ctx),
@@ -1127,3 +1191,36 @@ def export_html(data, path, scan_ctx=None, diff=None, previous_timestamp=None, s
     with open(path, "w", encoding="utf-8") as f:
         f.write(content)
     print(f"[+] HTML report written to {path}")
+
+
+def render_asset_timeline(result):
+    """Self-contained local report. Preserve historical decisions after corrections."""
+    def details(value):
+        return "<pre>" + _e(json.dumps(value, ensure_ascii=False, indent=2)) + "</pre>"
+
+    title = f'{_e(result["site"])} / {_e(result["id"])}'
+    out = [f'<!doctype html><html lang="en"><meta charset="utf-8"><title>{title}</title>',
+           """<style>body{font:16px/1.55 system-ui;max-width:64rem;margin:3rem auto;padding:1rem;
+           color:#182e38;background:#f5f8fa}article{background:white;padding:1rem;margin:1rem 0;
+           border-left:4px solid #007975}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+           summary{cursor:pointer}h2{color:#075f61}@media print{details>pre{display:block}}</style>""",
+           f'<h1>{title}</h1><p>{_e(result["status"])} &middot; {result["observations"]} linked observations</p>',
+           '<h2>Current associations in import order</h2>',
+           '<p>Source times can precede earlier imports. Reasons describe the original match.</p>']
+    for row in result["timeline"]:
+        out.append(f'<article><strong>#{row["observation"]} &middot; {_e(row["ip"])}</strong> &middot; '
+                   f'{_e(row["source"])} &middot; {_e(row["stamp"] or "time unknown")}'
+                   f'<p>Original reason: {_e(row["reason"])}</p>')
+        if row.get("score") is not None:
+            out.append(f'<p>Score {_e(row["score"])} &middot; {_e(row.get("score_model") or "unversioned")}</p>')
+        for event in row["events"]:
+            change = f'{event.get("before")} -> {event.get("after")}' if "before" in event else ""
+            out.append(f'<p>{_e(event["kind"])} {_e(event.get("field", ""))} {_e(change)}</p>')
+        out.append('<details><summary>Observation and source digest</summary>' + details(row) +
+                   '</details></article>')
+    out.append('<h2>Decision and observation journal</h2>')
+    for entry in result["journal"]:
+        out.append(f'<article>{_e(entry["recorded"])} &middot; {_e(entry["operator"])} &middot; '
+                   f'<strong>{_e(entry["kind"])}</strong> &middot; #{entry["observation"] or "-"}'
+                   + details(entry["detail"]) + '</article>')
+    return "".join(out) + "</html>"

@@ -81,7 +81,8 @@ def is_protection_level_1(protection) -> bool:
     if protection is None:
         return False
     p_str = str(protection).strip()
-    return "LEVEL 1" in p_str.upper() or "NO PROTECTION" in p_str.upper() or p_str == "1"
+    return p_str.casefold() in {"1", "level 1", "no protection", "level 1 (no protection)",
+                                PROTECTION_TEXT[1].casefold()}
 
 
 # --------------------------------------------------------------------------

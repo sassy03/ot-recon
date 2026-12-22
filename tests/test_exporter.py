@@ -234,3 +234,15 @@ def test_export_json_omits_scan_key_when_not_given(tmp_path):
     out = tmp_path / "r.json"
     export_json([], out)
     assert "scan" not in json.loads(out.read_text())
+
+
+def test_triage_csv_reports_model_and_pending_separately(tmp_path):
+    from ot_recon.core import risk, exporter
+    host = {"ip": "192.0.2.1", "ot_ports": [{"port": 22, "state": "open", "protocol": "SSH"}]}
+    risk.assess_risk([host])
+    path = tmp_path / "scores.csv"
+    exporter.export_csv([host], path)
+    with path.open() as f:
+        row, = csv.DictReader(f)
+    assert row["score_model"] == risk.SCORE_MODEL and row["risk_score"] == "25"
+    assert row["legacy_score"] == "3" and row["review_count"] == "0"

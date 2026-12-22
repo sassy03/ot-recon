@@ -3,29 +3,17 @@
 import argparse
 import json
 import sys
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
-from ot_recon import __version__
-from ot_recon.core.scanner import (
-    discover_hosts, scan_live_hosts, clear_artifacts, get_nmap_version,
-)
-from ot_recon.core.parser import parse_results
-from ot_recon.core.enricher import enrich
+from ot_recon import __version__, sdk
 from ot_recon.core.reporter import (
     generate_report, generate_diff_report, print_coverage_summary,
-    print_segmentation_summary,
+    print_segmentation_summary, print_alignment,
 )
-from ot_recon.core.classifier import classify
-from ot_recon.core.risk import assess_risk
-from ot_recon.core.fingerprinter import fingerprint
-from ot_recon.core.exporter import export_json, export_csv
-from ot_recon.core.report_html import export_html
 from ot_recon.core.paths import OUTPUT_DIR, AUDIT_DIR, PROJECT_ROOT
-from ot_recon.core.netutils import get_local_ips
 from ot_recon.core.config import load_config
-from ot_recon.core import history, runner, profiles, guardrails, coverage, plan, applicability
-from ot_recon.core import pcap, passive, drift, zones, alerting, demo
+from ot_recon.core import applicability, assets, drift, engine, history, jobs, remediation, reviews, runner
 
 
 def banner():
@@ -51,6 +39,20 @@ def banner():
     console.print(Panel(t, border_style="cyan", box=box.ROUNDED, expand=False))
 
 
+def add_review_parser(subparsers, **kwargs):
+    parser = subparsers.add_parser("review", help="Manage approved baselines and decisions", **kwargs)
+    parser.add_argument("action", choices=reviews.ACTIONS)
+    parser.add_argument("--name", help="Baseline name without approved: prefix")
+    parser.add_argument("--snapshot", help="Explicit snapshot for approve, ack or reopen")
+    parser.add_argument("--note", help="Required for changes. Include reason or ticket")
+    parser.add_argument("--start", help="Window start with UTC offset (inclusive)")
+    parser.add_argument("--end", help="Window end with UTC offset (exclusive)")
+    parser.add_argument("--ip", help="Optional window restriction to one address")
+    parser.add_argument("--kind", help="Optional window restriction to one drift kind")
+    parser.add_argument("--window-id", type=int, help="Window ID to cancel")
+    parser.add_argument("--event", help="Event ID for ack or reopen")
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="ot-recon",
@@ -59,6 +61,11 @@ def build_parser():
     )
     parser.add_argument("--version", action="version", version=f"ot-recon v{__version__}")
 
+    return register_commands(parser)
+
+
+def register_commands(parser):
+    """One argument contract for argparse, Gooey and the local web API."""
     subparsers = parser.add_subparsers(dest="command")
 
     # --- scan ---
@@ -99,7 +106,7 @@ def build_parser():
     )
     scan_p.add_argument(
         "--compare", type=str, default=None, metavar="SNAPSHOT",
-        help="Report only what changed against this snapshot (a path, a file name in "
+        help="Compare with approved:NAME or a snapshot (a path, a file name in "
              "output/history/, or a bare timestamp). Also feeds the HTML delta view."
     )
     scan_p.add_argument(
@@ -118,9 +125,13 @@ def build_parser():
     )
     scan_p.add_argument(
         "--cve-live", action="store_true", default=None,
-        help="Supplement local CVE correlation with a live NVD lookup (needs internet; "
+        help="Supplement local CVE correlation with cache-first NVD lookup (needs internet; "
              "requires 'pip install -e \".[cve-live]\"'). Set NVD_API_KEY env var for higher "
              "rate limits. Default: from config (cve.live_lookup)."
+    )
+    scan_p.add_argument(
+        "--cve-refresh", action="store_true",
+        help="Enable NVD and bypass previously cached results for this run."
     )
     scan_p.add_argument(
         "--cve-timeout", type=int, default=None,
@@ -166,7 +177,7 @@ def build_parser():
     # --- passive ---
     passive_p = subparsers.add_parser(
         "passive",
-        help="Discover OT assets from a capture file (sends no packets)",
+        help="Read a capture without device probes (optional NVD uses internet)",
     )
     passive_p.add_argument(
         "--pcap", type=str, required=True,
@@ -199,9 +210,13 @@ def build_parser():
     )
     passive_p.add_argument(
         "--cve-live", action="store_true", default=None,
-        help="Supplement local CVE correlation with a live NVD lookup (needs internet; "
+        help="Supplement local CVE correlation with cache-first NVD lookup (needs internet; "
              "requires 'pip install -e \".[cve-live]\"'). Set NVD_API_KEY env var for higher "
              "rate limits. Default: from config (cve.live_lookup)."
+    )
+    passive_p.add_argument(
+        "--cve-refresh", action="store_true",
+        help="Enable NVD and bypass previously cached results for this run."
     )
     passive_p.add_argument(
         "--cve-timeout", type=int, default=None,
@@ -209,7 +224,7 @@ def build_parser():
     )
     passive_p.add_argument(
         "--compare", type=str, default=None, metavar="SNAPSHOT",
-        help="Report only what changed against this snapshot (a path, a file name in "
+        help="Compare with approved:NAME or a snapshot (a path, a file name in "
              "output/history/, or a bare timestamp). Also feeds the HTML delta view."
     )
     passive_p.add_argument(
@@ -227,6 +242,36 @@ def build_parser():
         help="Timeout for the webhook POST (default: 5s)."
     )
 
+    bundle = subparsers.add_parser("evidence", help="Package or verify local evidence")
+    bundle.add_argument("action", choices=("pack", "verify"))
+    bundle.add_argument("--snapshot", help="Snapshot path or archive name to pack")
+    bundle.add_argument("--out", help="New ZIP file")
+    bundle.add_argument("--capture", help="Optional original capture matching the snapshot digest")
+    bundle.add_argument("--bundle", help="ZIP file to verify")
+    bundle.add_argument("--sha256", help="Expected whole-file digest from a trusted record")
+
+    asset = subparsers.add_parser("assets", help="Manage the offline asset registry")
+    asset.add_argument("action", choices=assets.ACTIONS)
+    asset.add_argument("--site", default="default", help="Isolated site namespace")
+    asset.add_argument("--id", help="Asset identifier, e.g. ASSET-000001")
+    asset.add_argument("--snapshot", help="Saved snapshot to reconcile")
+    asset.add_argument("--observation", type=int, help="Observation number to decide")
+    asset.add_argument("--out", help="New local file for timeline or export")
+    asset.add_argument("--format", choices=sdk.FORMATS, default="inventory")
+    asset.add_argument("--mapping", help="Optional JSON CMDB profile")
+    asset.add_argument("--keep", type=int, help="Keep N recent site snapshots uncompressed")
+    asset.add_argument("--run", type=int, help="Archived site run number")
+    asset.add_argument("--name", help="Site-specific baseline name")
+    asset.add_argument("--bundle", help="Offline evidence ZIP to import")
+    asset.add_argument("--sha256", help="Trusted archive digest for import")
+    asset.add_argument("--level", choices=remediation.LEVELS, help="Operational criticality")
+    asset.add_argument("--finding", help="Finding ID from assets risks")
+    asset.add_argument("--state", choices=remediation.STATES)
+    asset.add_argument("--owner", help="Remediation owner")
+    asset.add_argument("--until", help="Expiry with UTC offset for acceptance")
+    asset.add_argument("--note", help="Reason or ticket for operator decisions")
+    add_review_parser(subparsers)
+
     # --- drift ---
     drift_p = subparsers.add_parser(
         "drift",
@@ -234,7 +279,7 @@ def build_parser():
     )
     drift_p.add_argument(
         "--baseline", type=str, default=None,
-        help="Older snapshot to compare from (path, file name, or timestamp; default: second-most-recent)"
+        help="Older snapshot or approved:NAME (path, file name, or timestamp; default: second-most-recent)"
     )
     drift_p.add_argument(
         "--latest", type=str, default=None,
@@ -277,6 +322,9 @@ def build_parser():
         help="Max number of snapshots to list, most recent first (default: 20)"
     )
 
+    history_p.add_argument("--migrate", help="Copy a snapshot to the current schema without changing the source")
+    history_p.add_argument("--out", help="New JSON file for --migrate (must not exist)")
+
     # --- report ---
     report_p = subparsers.add_parser(
         "report", help="Render a detailed HTML report from a saved scan snapshot (no rescan)"
@@ -293,6 +341,8 @@ def build_parser():
         "--no-diff", action="store_true",
         help="Don't include the 'changes since the previous scan' section."
     )
+
+    report_p.add_argument("--baseline", help="Snapshot or approved:NAME for the changes section")
 
     # --- demo ---
     demo_p = subparsers.add_parser(
@@ -415,667 +465,103 @@ def _local_iso():
 _utcnow_iso = _local_iso
 
 
-def _unique_path(path: Path) -> Path:
-    """Ensure path does not overwrite an existing file by appending _1, _2, etc."""
-    if not path.exists():
-        return path
-    parent = path.parent
-    stem = path.stem
-    suffix = path.suffix
-    counter = 1
-    while True:
-        candidate = parent / f"{stem}_{counter}{suffix}"
-        if not candidate.exists():
-            return candidate
-        counter += 1
-
-
-def _resolve_output_base(base: Path, extensions: tuple[str, ...]) -> Path:
-    """If any file with `base.<ext>` already exists, find base_1, base_2, etc.
-    so all output formats for this scan share the exact same stem without overwriting."""
-    parent = base.parent
-    stem = base.stem if base.suffix in extensions else (base.name if not base.suffix else base.stem)
-    base_candidate = parent / stem
-
-    if not any((base_candidate.with_suffix(ext)).exists() for ext in extensions):
-        return base_candidate
-
-    counter = 1
-    while True:
-        candidate = parent / f"{stem}_{counter}"
-        if not any((candidate.with_suffix(ext)).exists() for ext in extensions):
-            return candidate
-        counter += 1
+_unique_path = engine.unique_path
+_resolve_output_base = engine.resolve_output_base
 
 
 def _open_audit(config, prefix="scan"):
-    """Start the per-scan audit log. Returns its path, or None if disabled.
-
-    If auditing is enabled but the log can't be created, the scan is
-    REFUSED rather than run unaudited - for a safety feature, failing
-    open would be worse than stopping."""
-
-    if not config.get("audit", {}).get("enabled", True):
-        return None
-
-    ts = datetime.now().astimezone().strftime("%Y%m%d_%H%M%S")
-    path = AUDIT_DIR / f"{prefix}_{ts}.jsonl"
+    """Start the per-scan audit log. Returns its path, or None if disabled."""
 
     try:
-        runner.configure(path)
-    except OSError as e:
-        print(f"[-] Cannot write the audit log ({path}): {e}")
-        print("    Refusing to scan unaudited. Fix the path, or set audit.enabled: false in config.")
+        return engine.open_audit(config, prefix=prefix, audit_dir=AUDIT_DIR)
+    except engine.EngineError as e:
+        print(f"[-] {e}")
         raise SystemExit(2)
 
-    return path
+
+def _render_scan_console(data, scan_ctx):
+    generate_report(data)
+    print_coverage_summary(data, scan_ctx)
+    print_segmentation_summary(data, scan_ctx)
+    print_alignment(data, scan_ctx)
 
 
-def _refuse(config, args, reason):
-    """Report a refused scan: message, audit entry, non-zero exit."""
-    print(f"[-] Scan refused: {reason}")
-
-    if not args.dry_run:
-        _open_audit(config)
-        runner.log_event("refused", target=args.target, reason=reason,
-                         user=runner.current_user(), argv=sys.argv[1:])
-        runner.reset()
-
-    raise SystemExit(2)
-
-
-def _diff_against_previous(data):
-    """(diff, previous_timestamp) vs the most recent saved snapshot, or
-    (None, None) if there isn't a usable one."""
+def _console_job(command, args, **options):
+    """Translate engine outcomes to the existing CLI and desktop conventions."""
+    job = jobs.Job(command) if command == "diff" else jobs.ConsoleJob(command)
     try:
-        snapshots = history.list_snapshots()
-        if not snapshots:
-            return None, None
-        prev = history.load_snapshot(snapshots[-1])
-        return history.diff_snapshots(prev["hosts"], data), prev.get("timestamp")
-    except Exception:
-        return None, None
+        result = getattr(engine, f"{command}_job")(args, job, **options)
+    except engine.ExitCode as exc:
+        raise SystemExit(exc.code) from exc
+    except engine.EngineError as exc:
+        machine = command in ("assets", "review", "evidence") or (command == "drift" and args.format in ("csv", "json"))
+        print(f"[-] {exc}", file=sys.stderr if machine else sys.stdout)
+        if isinstance(exc, engine.SnapshotUnavailable):
+            return None
+        raise SystemExit(exc.code) from exc
+    job.emit("result", **result.to_dict())
+    return result
 
 
 def run_scan(args):
-    config = load_config(args.config)
-
-    # --- scan profile (CLI > explicit config value > profile) ---
-    try:
-        settings = profiles.resolve(config, cli_profile=args.profile, cli_workers=args.workers)
-    except ValueError as e:
-        print(f"[-] {e}")
-        raise SystemExit(2)
-
-    out_format = args.format or config["output"]["format"]
-    outfile = args.outfile or config["output"]["outfile"]
-
-    cve_config = dict(config["cve"])
-    if args.cve_live is not None:
-        cve_config["live_lookup"] = args.cve_live
-    if getattr(args, "cve_timeout", None) is not None:
-        cve_config["request_timeout"] = args.cve_timeout
-
-    exclude_self = config["scan"]["exclude_self"] and not args.include_self
-
-    # --- guardrails: validated BEFORE any packet is sent ---
-    scope_cfg = config["scope"]
-    exclude = guardrails.split_list(scope_cfg.get("exclude")) + guardrails.split_list(args.exclude)
-
-    try:
-        scope_info = guardrails.check_target(
-            args.target,
-            allowed=scope_cfg.get("allowed"),
-            cli_scope=args.scope,
-            max_addresses=scope_cfg.get("max_addresses", guardrails.DEFAULT_MAX_ADDRESSES),
-            force=args.force,
-        )
-        guardrails.parse_exclusions(exclude)
-    except guardrails.ScopeError as e:
-        _refuse(config, args, str(e))
-
-    tcp_pacing = profiles.pacing_args(settings, "tcp")
-    udp_pacing = profiles.pacing_args(settings, "udp")
-
-    deep_mode = bool(args.deep_inspection) if getattr(args, "deep_inspection", None) is not None else bool(config.get("scan", {}).get("deep_inspection", False))
-
-    # --- dry run: show the plan, touch nothing ---
-    if args.dry_run:
-        from ot_recon.core.netutils import get_local_ips
-        local_ips = get_local_ips() if exclude_self else set()
-        steps = plan.build_plan(
-            args.target, settings, config, exclude, args.udp, local_ips,
-            cve_config.get("live_lookup"),
-            config["scan"]["tcp_ports"], config["scan"]["udp_ports"],
-            deep_inspection=deep_mode,
-        )
-        print(plan.format_plan(steps, settings, scope_info, exclude, local_ips))
-        return
-
-    audit_path = _open_audit(config)
-
-    try:
-        started = _local_iso()
-        runner.log_event(
-            "scan_start", tool_version=__version__, user=runner.current_user(),
-            target=args.target, profile=settings["name"], settings=settings,
-            scope=scope_info, excluded=exclude, argv=sys.argv[1:],
-            udp=bool(args.udp), cve_live=bool(cve_config.get("live_lookup")),
-            deep_inspection=deep_mode,
-        )
-
-        for note in scope_info["overridden"]:
-            print(f"[!] Guardrail overridden with --force: {note}")
-        print(f"[+] Scan profile: {settings['name']} - {settings.get('description', '')}")
-        if deep_mode:
-            print("[+] Deep OT Protocol Inspection enabled (CIP Backplane, S7comm SZL, Modbus MEI)")
-
-        # Start from a clean slate so this run can only ever see its own output.
-        clear_artifacts()
-        nmap_version = get_nmap_version()
-
-        hosts = discover_hosts(
-            args.target, args.verbose, exclude_self=exclude_self,
-            pacing=tcp_pacing, exclude=exclude,
-        )
-        scan_live_hosts(
-            hosts, args.verbose, udp=args.udp,
-            tcp_ports=config["scan"]["tcp_ports"],
-            udp_ports=config["scan"]["udp_ports"],
-            pacing=tcp_pacing, udp_pacing=udp_pacing,
-        )
-
-        data = parse_results()
-        # Only hosts discovered THIS run may enter the pipeline - the
-        # fingerprinter actively probes everything it is handed.
-        discovered = set(hosts)
-        data = [h for h in data if h["ip"] in discovered]
-
-        data = enrich(data)
-        data = fingerprint(
-            data, args.verbose, workers=settings["workers"],
-            script_timeout=settings["nmap_script_timeout"],
-            pacing=tcp_pacing, version_intensity=settings.get("version_intensity"),
-            deep_inspection=deep_mode,
-        )
-        data = classify(data)
-        data = assess_risk(data, cve_config=cve_config, verbose=args.verbose)
-        # Static, traffic-free applicability verdicts for every curated CVE
-        # rule that mentions this host's vendor. Attached to the host so it
-        # lands in JSON/HTML/history without changing the risk engine.
-        data = applicability.annotate(data)
-
-        scan_ctx = {
-            "tool_version": __version__,
-            "nmap_version": nmap_version,
-            "operator": runner.current_user(),
-            "target": args.target,
-            "started": started,
-            "finished": _local_iso(),
-            "deep_inspection": deep_mode,
-            "profile": {
-                "name": settings["name"],
-                "description": settings.get("description", ""),
-                "settings": {k: settings.get(k) for k in (
-                    "tcp_timing", "udp_timing", "scan_delay", "max_retries",
-                    "version_intensity", "workers", "nmap_script_timeout")},
-            },
-            "tcp_ports": config["scan"]["tcp_ports"],
-            "udp_ports": config["scan"]["udp_ports"],
-            "udp_scanned": bool(args.udp),
-            "cve_live": bool(cve_config.get("live_lookup")),
-            "exclude_self": bool(exclude_self),
-            "excluded": exclude,
-            "scope": scope_info,
-            "hosts_discovered": len(hosts),
-            "commands_run": runner.command_count(),
-            "audit_log": str(audit_path) if audit_path else None,
-        }
-        coverage.annotate(data, scan_ctx)
-
-        # Active scans only prove what this workstation could reach; a capture
-        # is what shows real device-to-device conversations. Cross-zone flows
-        # are therefore limited to paths the scan itself traversed.
-        policy = zones.load_policy(config)
-        if policy:
-            zones.annotate(data, scan_ctx, policy, flows=_reachability_flows(data, policy))
-
-        # Console table is always shown, regardless of --format, so the
-        # operator always gets immediate feedback even when exporting.
-        generate_report(data)
-        print_coverage_summary(data, scan_ctx)
-
-        _export(data, scan_ctx, out_format, args, outfile,
-                keep_snapshots=config["output"].get("keep_snapshots"))
-
-        runner.log_event(
-            "scan_end", hosts_discovered=len(hosts), hosts_reported=len(data),
-            commands_run=runner.command_count(),
-        )
-        if audit_path:
-            print(f"[+] Audit log: {audit_path}")
-    finally:
-        runner.reset()
+    _console_job("scan", args, on_report=_render_scan_console)
 
 
-def _reachability_flows(data, policy):
-    """Cross-zone paths an active scan actually proved.
-
-    The scan is itself traffic: this workstation reached every port it reports
-    open. When the scanner sits in a declared zone, each open port on a host in
-    a different zone is a real boundary crossing that the conduit model either
-    permits or does not. When the scanner is outside every zone nothing was
-    observed worth judging, so no flows are invented.
-    """
-
-    sources = [
-        ip for ip in get_local_ips()
-        if zones.zone_of(ip, policy) is not None
-    ]
-
-    if not sources:
-        return []
-
-    flows = []
-
-    for host in data:
-        for port in host.get("ports") or []:
-            if port.get("state") != "open":
-                continue
-
-            for src in sorted(sources):
-                transport = port.get("transport") or "tcp"
-                flows.append({
-                    "src": src,
-                    "dst": host.get("ip"),
-                    "port": port.get("port"),
-                    "transport": transport,
-                    "packets": 1,
-                    "evidence": (
-                        f"scanning host {src} reached "
-                        f"{host.get('ip')}:{port.get('port')}/{transport}"
-                    ),
-                })
-
-    return flows
+def run_evidence(args):
+    _console_job("evidence", args)
 
 
-def _diff_against(path, data):
-    """(diff, baseline timestamp) against one saved snapshot."""
-
-    snapshot = history.load_snapshot(path)
-
-    return history.diff_snapshots(snapshot.get("hosts", []), data), snapshot.get("timestamp")
+def run_assets(args):
+    _console_job("assets", args)
 
 
-def _deliver_drift_alert(result, args, baseline_ts=None, host_count=None):
-    """Post the drift verdict to --webhook, if one was given. Never changes exit codes."""
-
-    url = getattr(args, "webhook", None)
-    if not url:
-        return
-
-    sent, detail = alerting.deliver_drift(
-        url, result, baseline_ts=baseline_ts, host_count=host_count,
-        timeout=getattr(args, "webhook_timeout", 5),
-    )
-
-    # Keep stdout byte-clean for json/csv consumers; the confirmation is context.
-    stream = (
-        sys.stderr if getattr(args, "format", "text") in ("json", "csv") else sys.stdout
-    )
-
-    if sent:
-        print(f"[+] Drift webhook delivered ({detail})", file=stream)
-    elif detail == "no drift events":
-        print("[i] No drift events this run: webhook not sent.", file=stream)
-    else:
-        print(f"[-] Drift webhook failed: {detail}", file=sys.stderr)
-
-
-def _report_drift(baseline_path, data, args):
-    """Print what changed against an explicit baseline, and honour --fail-on-drift."""
-
-    try:
-        diff, baseline_ts = _diff_against(baseline_path, data)
-    except (OSError, ValueError) as e:
-        print(f"[-] Could not compare against {baseline_path}: {e}")
-        return
-
-    result = drift.analyse(diff, data)
-
-    print(f"[+] Drift since {baseline_ts or baseline_path.name}:")
-
-    for line in drift.format_lines(result):
-        print(line)
-
-    _deliver_drift_alert(result, args, baseline_ts=baseline_ts, host_count=len(data))
-
-    if drift.at_least(result, getattr(args, "fail_on_drift", "none")):
-        raise SystemExit(3)
+def run_review(args):
+    _console_job("review", args)
 
 
 def run_drift(args):
-    """Show only what changed between two snapshots, worst change first."""
-
-    snapshots = history.list_snapshots()
-
-    try:
-        if args.baseline:
-            baseline_path = history.find_snapshot(args.baseline)
-        elif len(snapshots) >= 2:
-            baseline_path = snapshots[-2]
-        else:
-            print(
-                "[-] Need at least 2 saved snapshots to compare "
-                f"(found {len(snapshots)}). Run 'ot-recon scan' twice, or pass --baseline."
-            )
-            raise SystemExit(1)
-
-        latest_path = history.find_snapshot(args.latest) if args.latest else snapshots[-1]
-    except FileNotFoundError as e:
-        print(f"[-] {e}")
-        raise SystemExit(2)
-
-    try:
-        old_snapshot = history.load_snapshot(baseline_path)
-        new_snapshot = history.load_snapshot(latest_path)
-    except (OSError, ValueError) as e:
-        print(f"[-] Could not read snapshot: {e}")
-        raise SystemExit(2)
-
-    old_hosts = old_snapshot.get("hosts", [])
-    new_hosts = new_snapshot.get("hosts", [])
-
-    diff = history.diff_snapshots(old_hosts, new_hosts)
-    result = drift.analyse(diff, new_hosts)
-
-    # Human context goes to stderr for machine-readable formats so a pipe or a
-    # CI annotation never has to strip it back out.
-    context_stream = sys.stderr if args.format in ("json", "csv") else sys.stdout
-
-    print(
-        f"[+] Baseline: {old_snapshot.get('timestamp', baseline_path.name)} "
-        f"({len(old_hosts)} host(s))",
-        file=context_stream,
-    )
-    print(
-        f"[+] Latest:   {new_snapshot.get('timestamp', latest_path.name)} "
-        f"({len(new_hosts)} host(s))",
-        file=context_stream,
-    )
-
-    if args.format == "json":
-        print(json.dumps(result, indent=2, default=str))
-    elif args.format == "csv":
-        print(alerting.events_csv(result["events"]), end="")
-    else:
-        for line in drift.format_lines(result):
-            print(line)
-
-    _deliver_drift_alert(
-        result, args, baseline_ts=old_snapshot.get("timestamp"), host_count=len(new_hosts),
-    )
-
-    if drift.at_least(result, args.fail_on):
+    result = _console_job("drift", args)
+    if drift.at_least(result.data["drift"], args.fail_on):
         raise SystemExit(3)
 
 
 def _export(data, scan_ctx, out_format, args, outfile=None, keep_snapshots=None):
-    """Write JSON/CSV/HTML and the history snapshot, for any pipeline source."""
+    """Compatibility wrapper for callers of the original CLI export helper."""
 
-    report_ts = datetime.now().astimezone().strftime("%Y%m%d_%H%M%S")
-    report_name = getattr(args, "report_name", None)
-
-    if report_name:
-        r_path = Path(report_name)
-        base = r_path if r_path.parent != Path(".") else OUTPUT_DIR / r_path.name
-    elif outfile:
-        base = Path(outfile)
-    else:
-        base = OUTPUT_DIR / f"report_{report_ts}"
-
-    active_exts = []
-    if out_format in ("json", "all"):
-        active_exts.append(".json")
-    if out_format in ("csv", "all"):
-        active_exts.append(".csv")
-    if out_format in ("html", "all"):
-        active_exts.append(".html")
-
-    if active_exts:
-        base = _resolve_output_base(base, tuple(active_exts))
-
-    base.parent.mkdir(parents=True, exist_ok=True)
-
-    if out_format in ("json", "all"):
-        export_json(data, base.with_suffix(".json"), scan=scan_ctx)
-
-    if out_format in ("csv", "all"):
-        export_csv(data, base.with_suffix(".csv"))
-
-    baseline_path = None
-    compare = getattr(args, "compare", None)
-
-    if compare:
-        try:
-            baseline_path = history.find_snapshot(compare)
-        except FileNotFoundError as e:
-            print(f"[-] {e}")
-
-    if out_format in ("html", "all"):
-        if baseline_path:
-            diff, prev_ts = _diff_against(baseline_path, data)
-        else:
-            diff, prev_ts = _diff_against_previous(data)
-        export_html(data, base.with_suffix(".html"), scan_ctx=scan_ctx,
-                    diff=diff, previous_timestamp=prev_ts)
-
-    if not getattr(args, "no_history", False):
-        history.save_snapshot(data, meta=scan_ctx, keep=keep_snapshots)
-
-    if baseline_path:
-        _report_drift(baseline_path, data, args)
+    try:
+        return engine.export_outputs(data, scan_ctx, out_format, args, outfile,
+                                     keep_snapshots, output_dir=OUTPUT_DIR)
+    except engine.EngineError as exc:
+        print(f"[-] {exc}")
+        raise SystemExit(exc.code) from exc
+    except engine.ExitCode as exc:
+        raise SystemExit(exc.code) from exc
 
 
 def run_passive(args):
-    """Analyse a capture file. Sends nothing; the active scan is untouched."""
-
-    config = load_config(args.config)
-    cve_config = dict(config.get("cve", {}))
-    if getattr(args, "cve_live", None) is not None:
-        cve_config["live_lookup"] = args.cve_live
-    if getattr(args, "cve_timeout", None) is not None:
-        cve_config["request_timeout"] = args.cve_timeout
-    scope = config.get("scope", {}).get("allowed") or None
-
-    capture = Path(args.pcap)
-
-    if not capture.is_file():
-        print(f"[-] Capture file not found: {capture}")
-        raise SystemExit(2)
-
-    started = _local_iso()
-    print(f"[+] Passive discovery: {capture}")
-    print("[+] No packets are sent - this reads traffic that was already captured")
-
-    counted = 0
-
-    def _counting_packets():
-        nonlocal counted
-        for packet in packets:
-            counted += 1
-            yield packet
-
-    try:
-        packets = pcap.read_packets(capture)
-        capture = passive.capture(_counting_packets(), scope=scope)
-        data = capture["hosts"]
-    except pcap.PcapError as e:
-        print(f"[-] {e}")
-        raise SystemExit(2)
-
-    if not data:
-        print(f"[-] {counted} packet(s) read, no hosts found.")
-        print("    Passive mode needs a copy of segment traffic (mirror/SPAN port "
-              "or a tap); a capture taken on the analysis host only shows itself.")
-        raise SystemExit(1)
-
-    print(f"[+] {counted} packet(s) analysed, {len(data)} host(s) observed")
-
-    data = enrich(data)
-    data = classify(data)
-    data = assess_risk(data, cve_config=cve_config, verbose=getattr(args, "verbose", False))
-    data = applicability.annotate(data)
-
-    summary = passive.capture_summary(counted, data)
-    tcp_ports = sorted({p["port"] for h in data for p in h["ports"] if p.get("transport") == "tcp"})
-    udp_ports = sorted({p["port"] for h in data for p in h["ports"] if p.get("transport") == "udp"})
-
-    scan_ctx = {
-        "tool_version": __version__,
-        "nmap_version": None,
-        "operator": runner.current_user(),
-        "target": str(capture),
-        "mode": "passive",
-        "started": started,
-        "finished": _local_iso(),
-        "deep_inspection": False,
-        "profile": {
-            "name": "passive",
-            "description": "Read-only analysis of captured traffic",
-            "settings": {},
-        },
-        "tcp_ports": tcp_ports,
-        "udp_ports": udp_ports,
-        "udp_scanned": True,
-        "cve_live": bool(cve_config.get("live_lookup")),
-        "exclude_self": False,
-        "excluded": [],
-        "scope": {"allowed": scope} if scope else None,
-        "hosts_discovered": len(data),
-        "commands_run": 0,
-        "audit_log": None,
-        "passive": summary,
-    }
-
-    coverage.annotate(data, scan_ctx)
-
-    policy = zones.load_policy(config)
-    if policy:
-        zones.annotate(data, scan_ctx, policy, flows=capture.get("flows"))
-
-    generate_report(data)
-    print_coverage_summary(data, scan_ctx)
-    print_segmentation_summary(data, scan_ctx)
-
-    out_format = args.format or config["output"]["format"]
-    outfile = args.outfile or config["output"]["outfile"]
-
-    _export(data, scan_ctx, out_format, args, outfile,
-            keep_snapshots=config["output"].get("keep_snapshots"))
+    _console_job("passive", args, on_report=_render_scan_console)
 
 
 def run_demo(args):
-    """Render the demonstration HTML report from synthetic data. Sends nothing."""
-
-    path, hosts, _scan_ctx = demo.generate_demo_report(getattr(args, "out", None))
-    print(f"[+] Demonstration report written to {path} ({len(hosts)} synthetic asset(s))")
+    _console_job("demo", args)
 
 
 def run_report(args):
-    snapshots = history.list_snapshots()
-
-    if args.snapshot:
-        path = Path(args.snapshot)
-    elif snapshots:
-        path = snapshots[-1]
-    else:
-        print("[-] No saved snapshots yet. Run 'ot-recon scan <target>' first.")
-        return
-
-    try:
-        snap = history.load_snapshot(path)
-    except FileNotFoundError:
-        print(f"[-] Snapshot file not found: {path}")
-        return
-    except ValueError as e:
-        print(f"[-] Snapshot is not valid JSON ({path}): {e}")
-        return
-
-    hosts = snap.get("hosts", [])
-    scan_ctx = snap.get("scan")
-
-    diff = prev_ts = None
-    if not args.no_diff:
-        try:
-            idx = [s.resolve() for s in snapshots].index(path.resolve())
-        except ValueError:
-            idx = -1
-        if idx > 0:
-            try:
-                prev = history.load_snapshot(snapshots[idx - 1])
-                diff = history.diff_snapshots(prev["hosts"], hosts)
-                prev_ts = prev.get("timestamp")
-            except Exception:
-                diff = None
-
-    out = _unique_path(Path(args.out) if args.out else OUTPUT_DIR / "report.html")
-    out.parent.mkdir(parents=True, exist_ok=True)
-
-    export_html(hosts, out, scan_ctx=scan_ctx, diff=diff,
-                previous_timestamp=prev_ts, snapshot_timestamp=snap.get("timestamp"))
+    _console_job("report", args)
 
 
 def run_diff(args):
-    if args.from_snapshot and args.to_snapshot:
-        old_path, new_path = Path(args.from_snapshot), Path(args.to_snapshot)
-    else:
-        snapshots = history.list_snapshots()
-
-        if len(snapshots) < 2:
-            print(
-                "[-] Need at least 2 saved snapshots to diff "
-                f"(found {len(snapshots)} in output/history/). Run 'ot-recon scan' at least twice first."
-            )
-            return
-
-        old_path, new_path = snapshots[-2], snapshots[-1]
-
-    try:
-        old_snap = history.load_snapshot(old_path)
-        new_snap = history.load_snapshot(new_path)
-    except FileNotFoundError as e:
-        print(f"[-] Snapshot file not found: {e}")
-        return
-
-    diff = history.diff_snapshots(old_snap["hosts"], new_snap["hosts"])
-    generate_diff_report(diff, old_snap.get("timestamp"), new_snap.get("timestamp"))
+    result = _console_job("diff", args)
+    if result is not None:
+        data = result.data
+        generate_diff_report(data, data["baseline_timestamp"], data["latest_timestamp"])
 
 
 def run_history(args):
-    snapshots = history.list_snapshots()
-
-    if not snapshots:
-        print("[-] No saved snapshots yet. Run 'ot-recon scan <target>' first.")
-        return
-
-    print(f"[+] {len(snapshots)} snapshot(s) found (showing up to {args.limit}, most recent first):\n")
-
-    for path in list(reversed(snapshots))[:args.limit]:
-        snap = history.load_snapshot(path)
-        ts = snap.get("timestamp", path.stem)
-        count = snap.get("host_count", len(snap.get("hosts", [])))
-        high_sev_hosts = sum(
-            1 for h in snap.get("hosts", [])
-            if h.get("risk_severity") in ("Critical", "High")
-        )
-        print(f"  {ts}  |  {count} host(s)  |  {high_sev_hosts} Critical/High  |  {path}")
+    _console_job("history", args)
 
 
 def _poc_dir(config):
-    from pathlib import Path
-
     raw = (config.get("poc") or {}).get("directory") or "pocs"
     path = Path(raw)
     return path if path.is_absolute() else PROJECT_ROOT / path
@@ -1083,8 +569,6 @@ def _poc_dir(config):
 
 def _load_json_arg(value):
     """Accept either a path to a JSON file or an inline JSON value."""
-    import json
-    from pathlib import Path
 
     text = str(value).strip()
 
@@ -1103,7 +587,7 @@ def _select_host(loaded, ip=None):
     host dict. Raises ValueError when the choice is ambiguous or missing."""
 
     if isinstance(loaded, dict) and isinstance(loaded.get("hosts"), list):
-        hosts = loaded["hosts"]
+        hosts = history.migrate_snapshot(loaded)["hosts"]
     elif isinstance(loaded, list):
         hosts = loaded
     elif isinstance(loaded, dict):
@@ -1127,109 +611,16 @@ def _select_host(loaded, ip=None):
 
 
 def run_tags(args):
-    """Read controller tags/blocks with read-only requests."""
-    import ipaddress
-
+    """CLI wrapper for engine.tags_job: same console output and exit codes."""
     from ot_recon.core import tags
 
-    config = load_config(getattr(args, "config", None))
-
-    try:
-        addr = ipaddress.IPv4Address(str(args.target).strip())
-    except ValueError:
-        print("[-] tags needs one IPv4 address (no subnet or hostname).")
-        raise SystemExit(2)
-
-    scope_cfg = config.get("scope") or {}
-    try:
-        guardrails.check_target(
-            str(addr),
-            allowed=scope_cfg.get("allowed") or None,
-            cli_scope=getattr(args, "scope", None),
-            max_addresses=1,
-            force=getattr(args, "force", False),
-        )
-        excludes = guardrails.parse_exclusions(scope_cfg.get("exclude"))
-        if any(addr in net for net in excludes):
-            print(f"[-] {addr} is in the configured exclude list.")
-            raise SystemExit(2)
-    except guardrails.ScopeError as e:
-        print(f"[-] {e}")
-        raise SystemExit(2)
-
-    db_reads = []
-    for spec in getattr(args, "db", None) or []:
-        try:
-            db_reads.append(tags.parse_db_spec(spec))
-        except ValueError as e:
-            print(f"[-] {e}")
-            raise SystemExit(2)
-
-    _open_audit(config, prefix="tags")
-    runner.log_event("tags_start", target=str(addr), vendor=args.vendor,
-                     values=bool(args.values), db=list(getattr(args, "db", None) or []))
-    try:
-        vendor = args.vendor
-        if vendor == "auto":
-            vendor, _ = tags.detect_vendor(str(addr), timeout=args.timeout)
-            if not vendor:
-                print(f"[-] No readable Siemens S7 or Rockwell EtherNet/IP identity from {addr}.")
-                raise SystemExit(1)
-
-        if vendor == "rockwell":
-            port = args.port or 44818
-            result = tags.read_rockwell(
-                str(addr), port=port, slot=args.slot, program=args.program,
-                values=args.values, timeout=args.timeout,
-                max_value_tags=args.max_value_tags,
-            )
-        else:
-            port = args.port or 102
-            result = tags.read_siemens(
-                str(addr), port=port, timeout=args.timeout,
-                db_reads=db_reads, include_blocks=not args.no_blocks,
-            )
-
-        runner.log_event("tags_result", target=str(addr), vendor=result.get("vendor"),
-                         summary=result.get("summary"), warnings=result.get("warnings"))
-    except tags.TagsError as e:
-        runner.log_event("tags_error", target=str(addr), error=str(e))
-        print(f"[-] {e}")
-        raise SystemExit(2)
-    finally:
-        runner.reset()
-
-    out_fmt = args.format
-    if args.out and out_fmt == "table":
-        out_fmt = "json"
-
-    if out_fmt == "table":
-        print(tags.format_result(result))
-        return
-
-    ts = datetime.now().astimezone().strftime("%Y%m%d_%H%M%S")
-    base = Path(args.out) if args.out else OUTPUT_DIR / f"tags_{str(addr).replace('.', '_')}_{ts}"
-    base.parent.mkdir(parents=True, exist_ok=True)
-    written = []
-    if out_fmt in ("json", "all"):
-        path = base.with_suffix(".json")
-        path.write_text(json.dumps(result, indent=2, ensure_ascii=False, default=str),
-                        encoding="utf-8")
-        written.append(str(path))
-    if out_fmt in ("csv", "all"):
-        path = base.with_suffix(".csv")
-        path.write_text(tags.result_to_csv(result), encoding="utf-8")
-        written.append(str(path))
-    for path in written:
-        print(f"[+] Wrote {path}")
-    if out_fmt == "all":
-        print(tags.format_result(result))
+    result = _console_job("tags", args)
+    if result.output_format in ("table", "all"):
+        print(tags.format_result(result.data))
 
 
 def run_poc_command(args):
     """Dispatch `ot-recon poc ...` (list / scaffold / assess / validate)."""
-
-    import json
 
     from ot_recon.core import poc
 
@@ -1338,13 +729,19 @@ def main():
     args = parser.parse_args()
 
     # Machine-readable drift output stays byte-clean for pipes and CI.
-    if not (args.command == "drift" and args.format in ("json", "csv")):
+    if args.command not in ("assets", "review", "evidence") and not (args.command == "drift" and args.format in ("json", "csv")):
         banner()
 
     if args.command == "scan":
         run_scan(args)
     elif args.command == "passive":
         run_passive(args)
+    elif args.command == "evidence":
+        run_evidence(args)
+    elif args.command == "assets":
+        run_assets(args)
+    elif args.command == "review":
+        run_review(args)
     elif args.command == "drift":
         run_drift(args)
     elif args.command == "diff":

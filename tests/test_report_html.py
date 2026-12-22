@@ -344,7 +344,7 @@ def test_html_renders_purdue_hierarchy_and_badges():
     assert "purdue-l3" in out
 
 
-def test_html_renders_iec62443_compliance_matrix():
+def test_html_renders_iec62443_evidence():
     host = _host(
         ip="10.0.0.1",
         ot_ports=[{"port": 502, "state": "open", "protocol": "Modbus"}],
@@ -353,14 +353,14 @@ def test_html_renders_iec62443_compliance_matrix():
         risks=[_finding(severity="High")],
     )
     out = render_html([host], scan_ctx=_ctx())
-    assert "IEC 62443 Security Posture &amp; Compliance" in out
+    assert "IEC 62443 Evidence and Control Alignment" in out
     assert "FR 1" in out
-    assert "Identification &amp; Authentication Control" in out
+    assert "Identification and Authentication Control" in out
     assert "FR 2" in out
     assert "Use Control" in out
     assert "FR 3" in out
     assert "System Integrity" in out
-    assert "iec-status-noncompliant" in out
+    assert "Adverse evidence observed" in out
 
 
 def test_html_renders_visual_chassis_rack():
@@ -394,7 +394,7 @@ def test_html_renders_operational_risk_alerts():
     out = render_html([host], scan_ctx=_ctx())
     assert "op-alert op-alert-danger" in out
     assert "Mode Selector in REMOTE RUN" in out
-    assert "password protection (level 2 or 3)" in out
+    assert "Effective programming permissions were not tested" in out
     assert "Controller Protection Level 1" in out
 
 
@@ -432,10 +432,10 @@ def test_html_iec62443_fr3_ignores_non_cve_high_findings():
     )
     matrix = report_html._compute_iec62443_matrix([host])
     fr3 = next(r for r in matrix if r["id"] == "FR 3")
-    assert fr3["status"] == "Compliant"
+    assert fr3["status"] == "Insufficient evidence"
 
 
-def test_html_iec62443_fr2_flags_protection_level_1_and_renders_sla():
+def test_html_iec62443_fr2_flags_protection_without_a_security_level():
     host = _host(
         ip="10.0.0.9",
         protection_level="Level 1 (No Protection / Open)",
@@ -443,9 +443,9 @@ def test_html_iec62443_fr2_flags_protection_level_1_and_renders_sla():
     out = render_html([host], scan_ctx=_ctx())
     matrix = report_html._compute_iec62443_matrix([host])
     fr2 = next(r for r in matrix if r["id"] == "FR 2")
-    assert fr2["status"] == "Exposed"
-    assert "Estimated Achieved Security Level" in out
-    assert "SL-A 0" in out
+    assert fr2["status"] == "Adverse evidence observed"
+    assert "Estimated Achieved Security Level" not in out
+    assert "SL-A" not in out
 
 
 def test_html_renders_kev_badge_and_applicability_preconditions():
@@ -488,3 +488,23 @@ def test_inventory_table_has_zone_column_only_when_zones_exist():
     inventory = with_zones.split("3. Asset Inventory")[1].split("</table>")[0]
     assert "<th>Zone</th>" in inventory
     assert "<td>process</td>" in inventory
+
+
+def test_pending_critical_is_not_the_host_score_driver():
+    from ot_recon.core.risk import score_explanation
+    findings = [_finding(finding="Tentative", detection="port_only", severity="Critical"),
+                _finding(finding="Observed service", rule_id=XSS)]
+    host = _host(risks=findings, risk_score=75, risk_severity="Critical",
+                 score_explanation=score_explanation(findings))
+    out = render_html([host], scan_ctx=_ctx())
+    ranked = out.split("Highest host triage scores")[1].split("</table>")[0]
+    assert "Observed service" in ranked and "Tentative" not in ranked
+    assert "1 pending, highest Critical" in out and "Score driver" in out
+    assert XSS not in out and "host-triage-v1" in out
+
+
+def test_historical_score_preserved_and_labelled():
+    host = _host(risk_score=48)
+    out = render_html([host], scan_ctx=_ctx())
+    assert "Historical score" in out and "48/100" in out
+    assert "score_explanation" not in host

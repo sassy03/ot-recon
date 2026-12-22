@@ -1,0 +1,5 @@
+{
+  "timestamp": "20260101_080000",
+  "hosts": [{"ip": "10.0.0.1", "firmware": "1.0", "ot_ports": [], "risks": []}],
+  "site_extension": {"line": "A"}
+}

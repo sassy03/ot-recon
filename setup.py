@@ -14,6 +14,7 @@ setup(
     name="ot-recon",
     version=_version,
     packages=find_packages(),
+    package_data={"ot_recon": ["*.schema.json"], "ot_recon.webapp": ["static/*.html", "static/*.js", "static/*.css"]},
     install_requires=["pyyaml", "rich"],
     extras_require={
         "dev": ["pytest", "pytest-cov"],
@@ -27,11 +28,14 @@ setup(
         "cve-live": ["requests"],
         # Optional Rockwell tag listing/values via `ot-recon tags`.
         "tags": ["pycomm3>=1.2.14"],
+        # Optional localhost web UI (`ot-recon-web`).
+        "web": ["flask>=3.0"],
     },
     entry_points={
         'console_scripts': [
             'ot-recon=ot_recon.main:main',
             'ot-recon-gui=ot_recon.gui:gui_main',
+            'ot-recon-web=ot_recon.webapp.server:main',
         ]
     }
 )

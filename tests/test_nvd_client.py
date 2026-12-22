@@ -141,7 +141,8 @@ def test_query_nvd_filters_out_unrelated_cves_via_cpe_cross_validation():
         },
     ]
 
-    with patch.object(nvd_client, "requests") as mock_requests, \
+    mock_requests = MagicMock()
+    with patch.dict("sys.modules", requests=mock_requests), \
          patch.object(nvd_client, "_pace"):
         mock_requests.get.return_value = _fake_nvd_response(vulnerabilities)
         results = nvd_client.query_nvd("Siemens", "SIMATIC S7-1500")
@@ -168,7 +169,8 @@ def test_query_nvd_falls_back_to_description_match_when_no_cpe_data():
         }
     }]
 
-    with patch.object(nvd_client, "requests") as mock_requests, \
+    mock_requests = MagicMock()
+    with patch.dict("sys.modules", requests=mock_requests), \
          patch.object(nvd_client, "_pace"):
         mock_requests.get.return_value = _fake_nvd_response(vulnerabilities)
         results = nvd_client.query_nvd("B&R", "X20")
@@ -178,7 +180,7 @@ def test_query_nvd_falls_back_to_description_match_when_no_cpe_data():
 
 
 def test_query_nvd_raises_without_requests_installed():
-    with patch.object(nvd_client, "requests", None):
+    with patch.dict("sys.modules", requests=None):
         with pytest.raises(RuntimeError):
             nvd_client.query_nvd("Siemens", "S7-1500")
 
@@ -187,7 +189,8 @@ def test_query_nvd_propagates_http_errors_for_caller_to_handle():
     """query_nvd itself doesn't swallow errors - cve.py's _correlate_live
     is responsible for catching these and falling back gracefully."""
 
-    with patch.object(nvd_client, "requests") as mock_requests, \
+    mock_requests = MagicMock()
+    with patch.dict("sys.modules", requests=mock_requests), \
          patch.object(nvd_client, "_pace"):
         mock_requests.get.side_effect = ConnectionError("no route to host")
         with pytest.raises(ConnectionError):
@@ -195,7 +198,8 @@ def test_query_nvd_propagates_http_errors_for_caller_to_handle():
 
 
 def test_query_nvd_sends_api_key_header_when_provided():
-    with patch.object(nvd_client, "requests") as mock_requests, \
+    mock_requests = MagicMock()
+    with patch.dict("sys.modules", requests=mock_requests), \
          patch.object(nvd_client, "_pace"):
         mock_requests.get.return_value = _fake_nvd_response([])
         nvd_client.query_nvd("Siemens", "S7-1500", api_key="my-test-key")

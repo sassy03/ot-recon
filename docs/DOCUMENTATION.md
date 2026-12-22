@@ -14,11 +14,13 @@ Traditional IT security scanners (e.g., Nessus, Qualys, OpenVAS, aggressive Nmap
 * **Lack of OT Context**: IT vulnerability scanners assess systems purely based on open ports and generic CVE numbers without understanding physical consequences, keyswitch positions, backplane architectures, or ISA-95/Purdue operational layers.
 
 ### The OT-Recon Philosophy
-OT-Recon solves this paradigm by enforcing **deterministic, passive-where-possible, read-only active inspection**:
-1. **Safety-First Non-Disruptive Operations**: All queries adhere strictly to vendor protocol specifications (RFC 1006 / ISO-on-TCP, CIP Specification Volume 1, Modbus Application Protocol v1.1b). No write requests, no force-coil commands, and no exploit payloads are ever generated.
-2. **Deterministic Deep Protocol Telemetry**: Interacts directly with controllers at the native protocol layer to extract hardware order numbers (MLFB), physical rack backplanes, firmware revisions, and hardware keyswitch states.
-3. **Operational Risk Grounding**: Evaluates risks not merely by software vulnerabilities, but by operational postures (e.g., CPU keyswitches in a remote-programmable position, unauthenticated controller access levels).
-4. **Transparent Limitation Reporting**: Embraces an honest assessment model. The report explicitly documents what was *not* assessed, ensuring operators never mistake "no findings" for "secure".
+OT-Recon supports passive capture analysis and optional active inspection.
+The native inspection clients use read operations. Read requests still
+consume device resources. Review scope and operational constraints before use.
+
+Reports distinguish observed attributes from inferences. Protocol labels,
+selector positions and protection codes cannot establish effective access
+rights. Check coverage and supporting evidence alongside the host triage band.
 
 ---
 
@@ -80,7 +82,7 @@ OT-Recon executes a deterministic 9-stage assessment pipeline:
                               │
                               ▼
 ┌────────────────────────────────────────────────────────────┐
-│ 7. Quantitative Risk Engine & CVE Correlation              │
+│ 7. Host triage and CVE correlation                        │
 │    • Curated Local ICS Advisory Database Matching          │
 │    • Optional Live NVD API v2 Lookups (7-Day Cache)        │
 │    • Physical Operational Risk Evaluation                  │
@@ -99,7 +101,7 @@ OT-Recon executes a deterministic 9-stage assessment pipeline:
 │ 9. Audit-Grade Reporting & Visualization                   │
 │    • Self-Contained Air-Gap HTML Assessment Report         │
 │    • Visual Modular Chassis Rack Layout Rendering          │
-│    • IEC 62443 Security Compliance Matrix                  │
+│    • IEC 62443 evidence alignment                         │
 │    • Prioritized Engineering Remediation Plan (P1 - P5)    │
 │    • Interactive Rich Terminal Table & JSON Export         │
 └────────────────────────────────────────────────────────────┘
@@ -107,62 +109,95 @@ OT-Recon executes a deterministic 9-stage assessment pipeline:
 
 ---
 
-## 3. Native Deep Protocol Inspection Engine (`--deep`)
+## 3. Protocol evidence and limitations
 
-When the `--deep` flag is enabled (via CLI or GUI), OT-Recon engages custom, native Python protocol clients built with raw packet constructs. These modules interact safely with industrial controllers without relying on intrusive third-party exploit suites.
+The review covers the three native clients in `ot_recon/core/protocols/`,
+host selection in `fingerprinter.py`, captured traffic in `passive.py` and
+the evidence used by coverage and reports. Device-supplied values can be
+incorrect or stale. The review used synthetic fixtures without live devices.
 
-### 3.1 Siemens S7comm & S7comm-Plus (Port 102 / TCP)
-Siemens S7-300, S7-400, S7-1200, and S7-1500 controllers communicate over ISO-on-TCP (RFC 1006 / TPKT) and COTP (ISO 8073 Class 0).
+### 3.1 Siemens S7comm
 
-* **Protocol Handshake**:
-  1. Establishes TCP connection to port 102.
-  2. Sends COTP Connection Request (`CR`) with destination TSAP `0x0102` (CPU rack 0, slot 2) or `0x0100`.
-  3. Receives COTP Connection Confirm (`CC`).
-  4. Issues S7comm Job Header: `Setup Communication` negotiating Maximum PDU length (typically 240, 480, or 960 bytes).
-* **SZL Diagnostics (System Status List / Teilsysteme)**:
-  - **SZL ID `0x0011` / Index `0x0001` (Module Identification)**: Extracts exact Siemens order code (MLFB), e.g., `6ES7 315-2EH14-0AB0`, hardware release version, and exact firmware revision (e.g., `v3.3.12`).
-  - **SZL ID `0x001C` (Component Identification)**: Extracts the plant engineer's configured system name, project identifier, and module installation location.
-  - **SZL ID `0x0424` / Index `0x0000` (Operating Mode)**: Queried for every S7 CPU. The low nibble of the mode byte gives the reported CPU state: `8` RUN, `1-4` STOP, `5/7` STARTUP, `10` HOLD, `13` DEFECT. This is a scan-time snapshot, not a continuous poll.
-  - **SZL ID `0x0232` / Index `0x0004` (Protection)**: Queried for every S7 CPU. The `sch_rel` code maps to protection level: `1` Level 1 (No Protection / Open), `2` Level 2 (Write Protected), `3` Level 3 (Read/Write Protected). Other codes stay raw because their meaning is not verified. An unanswered query is not treated as an open CPU.
-  - **SZL ID `0x0132` / Index `0x0004` (Mode Selector, S7-300/400 only)**: Queried only for S7-300 and S7-400. S7-1200/1500 CPUs have no front-panel mode selector. Selector values are `RUN`, `RUN-P`, `STOP`, and `MRES`:
-    - `RUN`: Mode selector locked in RUN; local changes are limited.
-    - `RUN-P`: Remote programming is possible when protection allows it. A station on the network can change the program and switch RUN/STOP.
-    - `STOP`: Controller halted; process outputs disabled.
-    - `MRES`: Memory reset position.
+The client distinguishes installed firmware, bootloader, module order
+number and basic hardware order number. A missing installed revision stays
+unknown. A bootloader version cannot substitute for it. Component records
+can contain both system and module names. The selected component name prefers
+the system name. Memory-card serials and controller serials are separate.
 
-### 3.2 Rockwell Automation EtherNet/IP & CIP (Port 44818 / TCP, Port 2222 / UDP)
-Allen-Bradley ControlLogix, CompactLogix, and MicroLogix PLCs utilize the Common Industrial Protocol (CIP) encapsulated within EtherNet/IP.
+Operating-mode evidence describes a reported transition. Selector position,
+requested mode, present CPU state and effective access are distinct.
+A protection code alone cannot establish effective permissions or process
+output state. A missing reply does not establish an open controller.
+This review found no native S7comm-Plus identity decoder.
 
-* **CIP Identity Registration**:
-  1. Issues EtherNet/IP `ListIdentity` command (`0x0063`) to broadcast/unicast address.
-  2. Extracts Vendor ID (`1` = Rockwell Automation), Device Type (`0x0E` = Programmable Logic Controller), Product Code, Major/Minor Firmware Revision, Serial Number, and Device Name (e.g., `1756-L83ES/B GuardLogix 5580`).
-* **Keyswitch and Device State**: Rockwell vendor ID `1` identity replies also carry the keyswitch in the Identity status bytes (`RUN`, `REMOTE RUN`, `PROG`, `REMOTE PROG`) and a CIP device state byte (`Operational`, `Standby`, faults, and so on). The two fields are stored separately from Siemens selector data.
-* **Multi-Slot Chassis & Backplane Enumeration**:
-  1. Establishes an explicit messaging session via `RegisterSession` (`0x0065`).
-  2. Traverses backplane slots (Slots 0 through 16) by sending CIP `GetAttributeList` / `GetAttributeAll` queries to Class `0x01` (Identity Object), Instance `0x01`, routed across the local chassis backplane (`Path: [0x01, Slot]`).
-  3. Maps every plugged module into a physical rack:
-     - **CPU Controllers**: e.g., `1756-L83E`, `1756-L73`.
-     - **Safety Partners**: e.g., `1756-L8SP`.
-     - **Communications Adapters**: e.g., `1756-EN2T`, `1756-EN2TR`, `1756-CNBR`.
-     - **Digital & Analog I/O Cards**: e.g., `1756-IB16`, `1756-OB16E`, `1756-IF8`.
+### 3.2 EtherNet/IP and CIP
 
-### 3.3 Schneider Electric & Modbus TCP (Port 502 / TCP)
-Modbus TCP communicates in cleartext using standard Function Codes.
+The native identity parser reads numeric identifiers and reported labels,
+revision, serial, status and device state. The primary host record keeps
+a subset. A vendor-specific selector interpretation may be available.
+The state byte has a different meaning from that interpretation.
+The host represents the responding endpoint, which can differ from a
+controller behind it. Chassis findings retain their slot. No reply from
+a slot cannot prove absence.
 
-* **Modbus Encapsulated Interface (MEI) - Function Code 43 / Sub-function 14**:
-  1. Issues Read Device Identification request with `ReadDeviceID code 0x01` (Basic Device Identification).
-  2. Conforms strictly to Modbus Application Protocol Specification v1.1b.
-  3. Extracts vendor-authenticated object values:
-     - `Object ID 0x00`: **VendorName** (e.g., `Schneider Electric`, `WAGO`, `Advantech`).
-     - `Object ID 0x01`: **ProductCode** (e.g., `BMX P34 2020`, `750-881`).
-     - `Object ID 0x02`: **MajorMinorRevision** (e.g., `02.80`).
-     - `Object ID 0x04`: **UserApplicationName** (Configured project title).
+Passive identity selection requires one complete supported identity item,
+matching envelope and item sizes, a successful response and a counted
+product name followed by state. Unsupported multi-item replies and truncated
+items cannot supply host identity. A service observation may still remain.
+
+### 3.3 Modbus
+
+The existing client requests basic identification across vendors. Basic
+fields are vendor name, product code and revision. Product name and user
+application name are separate optional objects. These strings are
+self-reported. See [Modbus Application Protocol V1.1b3, section 6.21](https://www.modbus.org/docs/Modbus_Application_Protocol_V1_1b3.pdf#page=43).
+
+The active path prefers product code for the selected model. The passive
+path prefers model, then product name, then code. Comparing these different
+representations can produce apparent identity changes. Check the source
+before concluding that hardware changed.
+
+The passive parser validates the first declared message and every counted
+object before accepting fields. Duplicate object identifiers invalidate
+the observation. Bytes from the next message cannot complete a short object.
+There is no TCP stream reassembly. A split response can leave identification
+unavailable even when traffic was seen.
+
+Coverage distinguishes a recorded native result from a captured Modbus
+identity observation. Missing evidence cannot distinguish disabled inspection,
+an unsupported response, a timeout or incomplete capture. Native duration
+uses measured elapsed time. Earlier reports may contain a fixed 0.05 seconds.
+
+### 3.4 Other evidence
+
+Passive S7, DNP3, IEC 60870-5-104 and BACnet/IP classifications use limited
+traffic signatures. PROFINET is associated through EtherType and source MAC
+when an address mapping is available. These signals cannot establish device
+role, firmware or authenticated identity. OPC UA service recognition alone
+does not establish configured security policies.
+
+### 3.5 Proposed metadata changes for review
+
+These proposals apply to records already available to OT-Recon. They
+require no additional device requests. They are outside the current schema.
+
+| Priority | Improvement | Acceptance criteria |
+| --- | --- | --- |
+| 1 | Preserve separate Modbus product code, product name and model fields with their original labels. | Paired active and passive fixtures show each field. Different labels alone cannot trigger a replacement decision. |
+| 2 | Keep the CIP vendor, device type and product codes alongside translated labels, with endpoint and slot clearly distinguished. | Unknown numeric values survive export. A module cannot overwrite the parent identity. |
+| 3 | Retain separate S7 system and module names, module type and order-number record source. | Repeated observations retain provenance. Plant and location strings stay out of shared exports by default. |
+| 4 | Distinguish incomplete, unsupported, conflicting and absent observations in protocol diagnostics. | Bounded per-protocol counts are available without storing packet bodies. Partial messages never upgrade identity confidence. |
+
+Keep additions separate from asset matching, vulnerability correlation and
+risk scoring until representative multi-vendor fixtures establish stability.
+Validate against operator-approved inventories before changing the canonical
+model field. Retain compatibility with older snapshots that lack these fields.
 
 ---
 
 ## 4. Safety Guardrails & Defensive Controls
 
-To guarantee that OT-Recon can be deployed on sensitive live production networks without incident, six concentric rings of safety guardrails are permanently enforced in the core engine:
+Operational controls reduce exposure during authorized assessments. Site-specific review remains necessary before active work.
 
 | Guardrail Ring | Implementation | Operational Mechanism | Override Policy |
 | :--- | :--- | :--- | :--- |
@@ -215,52 +250,68 @@ OT-Recon maps every discovered asset into the **ISA-95 / Purdue Enterprise Refer
 
 ---
 
-## 6. IEC 62443 Security Posture & Compliance Matrix
+## 6. IEC 62443 Evidence and Control Alignment
 
-OT-Recon evaluates scan telemetry against the international standard for industrial automation cybersecurity, **IEC 62443-3-3** (System Security Requirements) and **IEC 62443-4-2** (Technical Security Requirements for IACS Components):
+OT-Recon organizes observations around the seven foundational requirements
+described in the [IEC overview](https://webstore.iec.ch/en/publication/34421).
+Use this as a review worksheet. Determining conformity or an achieved security
+level requires a separate assessment. The report does not assign security
+levels, infer certification, or assert satisfaction of individual clauses.
+Refer to [IEC 62443-3-3](https://webstore.iec.ch/en/publication/7033) for system
+requirements and [IEC 62443-3-2](https://webstore.iec.ch/en/publication/30727)
+for system risk assessment and zone design.
 
-### Foundational Requirements (FR) Evaluated:
+### Interpreting the evidence
 
-#### FR 1: Identification & Authentication Control (IAC)
-- **Standard Reference**: `IEC 62443-3-3 SR 1.1 / 1.2`
-- **Assessment Condition**: Detects cleartext OT protocols (Modbus TCP, standard S7comm, standard EtherNet/IP) active without cryptographic identity.
-- **Primary Risk**: Anyone connected to the VLAN can craft unauthenticated commands to open valves or stop pumps.
-- **Recommended Control**: Deploy OT micro-segmentation; migrate to secure protocol extensions (**CIP Security**, **S7comm Plus with TLS**, **Modbus Security**) where supported.
+| Topic | Evidence used | What remains to check |
+| --- | --- | --- |
+| FR 1 Identification and authentication control | Explicitly open services provide partial context only. | Verify deployed authentication and session policy. |
+| FR 2 Use control | A reported Level 1 protection setting warrants review. Other recognized settings provide partial context. Ambiguous or conflicting records remain unknown. | Verify roles and effective permissions. Selector position alone cannot establish access. |
+| FR 3 System integrity | High or critical version matches with recorded firmware and uncontested identity can be adverse evidence. Weaker matches remain partial. Explicitly inapplicable advisories are excluded. | Verify applicability, compensating controls and installed fixes. |
+| FR 4 Data confidentiality | An open HTTP, Telnet or FTP service or corresponding conventional port is a possible cleartext indicator. | Verify actual encryption and data sensitivity. |
+| FR 5 Restricted data flow | Host findings, scan-level violations, declared paths, unzoned assets and policy evidence are evaluated together. | Review enforcement against the approved policy. Mixed service categories alone cannot establish a boundary crossing. |
+| FR 6 Timely response to events | Manual verification required. | Inspect logging, alert delivery and incident response records. |
+| FR 7 Resource availability | Manual verification required. | Inspect capacity, recovery, backup and redundancy records. |
 
-#### FR 2: Use Control & Mode Authorization (UC)
-- **Standard Reference**: `IEC 62443-3-3 SR 2.1 / 2.3`
-- **Assessment Condition**: Keyswitch in a remote-programmable position (Siemens `RUN-P` or Rockwell `REMOTE RUN`/`REMOTE PROG`) or controller configured with `Protection Level 1` (open memory).
-- **Primary Risk**: Network-borne ladder logic overwrites, diagnostic force-coils, and CPU halt commands can occur without physical cabinet access.
-- **Recommended Control**: Enforce physical keyswitch rotation to **`RUN (Hard Lock)`** during active plant production. Enforce memory block read/write protection passwords.
+**Adverse evidence observed** takes priority over other observations for the
+same topic. **Partially assessed** covers indirect or mixed evidence.
+**Supporting evidence observed** can describe traffic matching a declared
+conduit. It cannot establish overall enforcement. Scanner reachability alone
+is partial. **Insufficient evidence** covers missing or indeterminate records,
+including empty inventories. **Manual verification required** identifies
+topics that need site records. Assign any applicability exclusions separately,
+with an engineering rationale. The tool never infers an exclusion from silence.
 
-#### FR 3: System Integrity & Vulnerability Management (SI)
-- **Standard Reference**: `IEC 62443-4-2 EDR 3.1 / 3.2`
-- **Assessment Condition**: Discovered hardware/firmware correlates with cataloged Critical/High CVEs in the local database or NVD.
-- **Primary Risk**: Memory corruption, buffer overflows, or remote denial of service impacting plant operations.
-- **Recommended Control**: Establish a validated firmware patch schedule for upcoming plant turnarounds; implement virtual patching via industrial intrusion prevention signatures.
+Review capture warnings and coverage limitations alongside each topic. A site
+policy violation remains visible even when the pre-segmentation host score is
+zero or the destination has no inventory entry. Approval exceptions do not
+suppress evidence. No additional device requests are made for this analysis.
 
-#### FR 4: Data Confidentiality & Cleartext Control (DC)
-- **Standard Reference**: `IEC 62443-3-3 SR 4.1`
-- **Assessment Condition**: Plaintext management protocols exposed (HTTP port 80, Telnet port 23, FTP port 21).
-- **Primary Risk**: Unencrypted transmission of setpoints, recipes, and administrative credentials.
-- **Recommended Control**: Disable HTTP/Telnet/FTP; enforce TLS-encrypted HTTPS and SSHv2 with strict cipher suites.
+### Output and compatibility
 
-#### FR 5: Restricted Data Flow & Conduit Separation (RDF)
-- **Standard Reference**: `IEC 62443-3-2 Zone & Conduit Architecture`
-- **Assessment Condition**: Discovered controllers bridging IT management services (HTTP, SSH) directly with real-time field control services (S7comm, CIP, Modbus) on the same interface.
-- **Primary Risk**: Lack of conduit segmentation allows lateral movement from enterprise malware directly into process loops.
-- **Recommended Control**: Isolate control loops into dedicated VLANs; terminate supervisory connections on an intermediate Industrial DMZ.
+Console output shows up to two observations per topic. HTML links recorded
+hosts and expands longer evidence lists. The local web workspace includes
+searchable evidence and manual verification steps. Inventory JSON and scan,
+passive, report and demo job results include the top-level `iec62443` object.
+Version 1 contains `requirements` and `limitations`. Each requirement includes
+`id`, `name`, `status`, `evidence`, `affected_hosts`, `affected_count` and
+`recommendation`. Host counts refer to distinct addresses with relevant
+observations. Scan-wide evidence may have a null IP.
 
-#### Zone & Conduit Verification (observed traffic, opt-in)
+The report derives this view on demand. It leaves snapshot schemas, flat CSV,
+the inventory SDK, approval digests and drift thresholds unchanged. Use
+`ot-recon report --snapshot FILE --out review.html` to regenerate an older
+report from its snapshot. Existing HTML files are static.
 
-The FR 5 line above is inferred from service exposure. Once the site's own
-segmentation model is declared in the config, OT-Recon additionally checks the
-traffic it actually observed against it:
+### Zone and conduit evidence
+
+Configure a site policy to compare observed paths against declared conduits.
 
 ```yaml
 zones:
   process: ["192.168.10.0/24"]
   safety:  ["192.168.20.0/28"]
+  dmz:     ["192.168.50.0/24"]
 conduits:
   - {from: dmz, to: process, ports: [102, 502]}
 ```
@@ -270,36 +321,118 @@ conduits:
 - Every cross-zone flow is graded: **High** when the zone pair is declared but
   the port is not, **Critical** when no conduit exists between those zones at all.
 - Capture-based runs (`passive --pcap`) judge real device-to-device conversations.
-  An active scan only proves the paths the scanning host crossed, so it never
-  claims the conduit model passed - when no cross-zone path is observed it says
-  the model is unverified and points at the capture path.
+  Active results describe scanner reachability. Missing observations cannot establish isolation.
 
 ---
 
-## 7. Quantitative Risk Engine & CVE Correlation
+## 7. Host triage and CVE correlation
 
-OT-Recon avoids subjective risk scores by calculating a quantitative, mathematically grounded risk score ($0 - 100$):
+### Score methodology
 
-$$\text{Risk Score} = \min\left(100, \;\sum (\text{Severity Weights}) \times \text{Asset Multiplier}\right)$$
+`host-triage-v1` ranks evidence for operator review. For a host, take the
+maximum band of its eligible findings, using zero for an empty set.
+The output field remains `risk_score`. These are ordinal labels only.
 
-### Finding Severity Weights:
-- **Critical Finding**: 40 points (e.g., RCE vulnerability, remote-programmable keyswitch with known exploit path)
-- **High Finding**: 20 points (e.g., Unauthenticated Modbus TCP control, VNC exposed without encryption)
-- **Medium Finding**: 10 points (e.g., Cleartext HTTP administrative interface, SNMP default community)
-- **Low Finding**: 3 points (e.g., SSH management open, banner info disclosure)
-- **Info Finding**: 0 points (e.g., Asset type identified)
+| Rule severity | Critical | High | Medium | Low | Info |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Band | 100 | 75 | 50 | 25 | 0 |
 
-### Asset Criticality Multipliers:
-- **Safety PLC (SIS)**: $1.3\times$ (Failure directly impacts life, health, or environmental safety)
-- **Standard PLC / RTU**: $1.2\times$ (Failure halts production or damages mechanical assets)
-- **Human-Machine Interface (HMI)**: $1.1\times$ (Operator visibility and supervisory control)
-- **SCADA / Operations Server**: $1.0\times$
-- **General Network / Unclassified Host**: $1.0\times$
+OT-Recon defines the numbers, eligibility rules and aggregation. They have
+no statistical calibration. A 100 carries no probability interpretation,
+and 50 does not imply twice the loss or likelihood of 25. A zero can
+reflect missing observations. Always inspect coverage.
 
-### CVE Correlation Architecture:
-1. **Local Curated Database (`data/cve_db.yaml`)**: An air-gap-safe offline database containing curated advisories from CISA, Siemens CERT, and Rockwell Product Security.
-2. **Live NVD API v2 Client (`--cve-live`)**: When enabled, queries the National Vulnerability Database using exact CPE 2.3 identifiers and product vendor strings.
-3. **Smart Local Caching (`output/cve_cache.json`)**: Live queries are cached locally with a 7-day Time-To-Live (TTL), minimizing API quota usage and accelerating repeat scans.
+**Why these choices**
+
+- FIRST distinguishes intrinsic vulnerability severity from environmental
+  and threat context. OT-Recon keeps rule severity separate from evidence
+  quality and makes no CVSS calculation for hosts.
+  [FIRST CVSS v4.0 User Guide](https://www.first.org/cvss/v4.0/user-guide)
+- OT consequences depend on performance, reliability and safety requirements.
+  Device type alone cannot establish those consequences. Validate the process
+  function, failure modes, compensating controls and recovery options with
+  operations before scheduling work.
+  [NIST SP 800-82 Rev. 3](https://csrc.nist.gov/pubs/sp/800/82/r3/final)
+- Neither reference specifies this formula. Taking a maximum avoids counting
+  overlapping observations as independent events. It creates ties and cannot
+  represent cumulative exposure. Break ties with site criticality, validated
+  threat evidence, reachable paths and operational impact. Rule impact and
+  likelihood labels are qualitative judgments. They do not enter the equation.
+
+**Evidence decisions**
+
+| Decision | Treatment |
+| --- | --- |
+| Eligible | Observed service or device state, or a curated product/version match with confirmed preconditions and uncontested identity. Exposure means the service was observed. Control effectiveness and exploitability require independent review. |
+| Review | Port-only inferences, incomplete or inconsistent preconditions, NVD keyword candidates even with a version range, chassis advisories without separate module assessment, and relevant conflicts. Review severity stays visible separately. |
+| Excluded | Contradicted applicability and segmentation findings. Conduit violations remain in policy review. |
+
+For example, five Medium observations, one High observation and an unverified
+Critical NVD candidate produce **75** with **Critical pending**. Repeating
+the Medium findings or changing the inferred device type leaves both values
+unchanged. If the High observation disappears, the score drops to 50.
+Check evidence coverage before treating that change as remediation.
+
+**Outputs and migration**
+
+- `risk_severity` retains the highest reported host finding severity, including
+  tentative findings. `score_explanation.model` identifies the calculation.
+  `contributions` records the decision, band and reason for each assessed
+  finding. `drivers` contains zero-based indices into the original host findings,
+  including ties. `review_count` and `review_peak` describe pending verification.
+  For uncertain local advisories marked Info, review uses the advisory impact.
+- Assessment CSV adds `score_model`, `review_count`, `review_peak` and
+  `legacy_score`. Existing snapshots retain their recorded totals. Compare
+  scores within a model only. Revisit any external numeric alert thresholds.
+- `score_explanation.legacy.score` preserves the old calculation on today's
+  findings. Sum 40/20/10/3/0 for Critical through Info, multiply by 1.3 for
+  Safety PLC, 1.2 for PLC or PLC/CPU, 1.1 for HMI or 1 otherwise, round
+  to the nearest integer with ties to even, then cap at 100. The fixed SDK
+  v1 inventory and its CMDB projection continue to expose this legacy value
+  under `risk_score`. Use assessment JSON for versioned triage.
+- Scores precede segmentation checks. Neither model measures IEC 62443
+  alignment. Registry criticality and dispositions stay separate from
+  historical observations and drift gates.
+
+### CVE correlation architecture
+
+Local rules in `data/cve_db.yaml` run first. A local match takes precedence
+when the same CVE appears in NVD. Live and cached candidates undergo the
+same firmware checks. A successful lookup can add zero findings.
+
+- **Local only** is the default. Setting `NVD_API_KEY` does not enable networking.
+- **Cache first** uses `--cve-live` or `cve.live_lookup: true`. A fresh entry
+  in `output/cve_cache.json` avoids HTTP entirely, even for zero candidates.
+  The default TTL is seven days. A zero TTL bypasses reads.
+- **Refresh** uses `--cve-refresh` on its own. It bypasses prior cache entries.
+  Repeated products can reuse successfully cached responses within the run.
+  A failed refresh leaves prior entries intact and reports the failure.
+
+Install the `cve-live` extra in the interpreter running OT-Recon.
+A nonblank process environment variable `NVD_API_KEY` overrides `cve.api_key`.
+The [NVD client](https://nvd.nist.gov/developers/start-here) uses the
+`apiKey` header. The configured indicator records key presence only.
+Restart the launching process after changing Windows environment variables.
+HTTP 403 indicates access denial and 429 indicates rate limiting.
+
+Both active and passive enrichment can send vendor and model strings to NVD.
+The client uses keyword search, checks the first page (up to 20 records)
+against available CPE data and falls back to description matching when CPE
+data is absent. This is incomplete coverage. Candidates require review.
+
+**Reading the outputs**
+
+Job logs count host and module outcomes. JSON records `cve_status.local`,
+`cve_status.live` and optional `cve_status.modules`. Live states include
+`queried`, `cache_hit`, `disabled`, `skipped` and `failed`. On success,
+`results` counts candidates after client filtering. `added`, `duplicates`
+and `outside_range` explain their disposition. A cache write error leaves
+live findings usable. CSV includes `cve_status` and `cve_retrieval` when
+assessment status is available.
+
+Use finding `retrieval` (`local`, `live`, `cached`) for provenance.
+For compatibility, `source` remains `local_db` or `nvd_live`. Historical
+NVD findings without retrieval metadata have uncertain freshness.
 
 ---
 
@@ -330,12 +463,101 @@ Reports generated by OT-Recon (`--format html` or `ot-recon report`) are designe
 Industrial environments are static by nature; unauthorized changes are primary indicators of compromise or rogue devices.
 
 OT-Recon automatically stores every completed scan snapshot in `output/history/<timestamp>.json`. If two runs finish in the same second, later files get a `_0001` style suffix, so they never overwrite each other. Each snapshot records a `schema_version`; older snapshots without the field load as version 0. Set `output.keep_snapshots` to a number to keep only the newest N snapshots (for example `30`), or leave it `null` to keep all.
-- **`ot-recon history`**: Lists all recorded historical snapshots with discovered asset counts and risk scores.
-- **`ot-recon diff <older_snapshot> <newer_snapshot>`**: Calculates precise delta changes:
-  - **New Hosts Discovered**: Rogue controllers or unauthorized laptops connected to the plant floor.
-  - **Decommissioned / Missing Hosts**: Devices that have lost connectivity or gone offline.
-  - **Port & Service Deltas**: Newly opened management ports (e.g., someone enabled Telnet or HTTP).
-  - **Vulnerability Changes**: Newly detected or remediated CVEs.
+- **`ot-recon history`**: Lists all recorded historical snapshots with host counts and counts of High or Critical hosts.
+- **`ot-recon diff --from older.json --to newer.json`** compares inventories by IP address. An IP may be reassigned. Confirm asset continuity before attributing a change to a particular controller.
+
+### Identity provenance
+
+Each new host inventory can carry two optional maps. Existing scalar fields and
+free-text evidence keep their original meaning. Active sources keep their
+existing precedence and passive analysis retains the first populated value.
+The records describe decoded attributes and do not contain raw packet bytes.
+
+* `identity_evidence` maps an attribute to a list of records. Each record contains
+  `value`, `source`, `kind` (`observed` or `inferred`), `count`, `first_seen` and
+  `last_seen`. Repetitions of the same value, kind and source share one record.
+  UTC timestamps track the minimum and maximum known observation times. Active
+  timestamps indicate when the tool processed the result. Passive timestamps
+  use decoded capture time, with null for untimed records. Counts include
+  retransmissions and do not measure independent confirmation.
+* `identity_conflicts` maps each disputed attribute to distinct observed values.
+  For example, `{"firmware":["1.0","1.1"]}` means both values appeared for the
+  same IP in one run. Check the corresponding evidence records for their sources.
+
+Tracked attributes are `vendor`, `model`, `firmware`, `serial_number`,
+`device_type`, `component_name`, `mlfb` and ARP `mac`, when available.
+Active sources use probe names or `port_signature`. Passive sources identify
+ARP or the protocol and source port/transport. The same product name may
+populate both model and component name. Chassis slots remain separate from
+the host identity. Empty values and common unknown placeholders are ignored.
+Comparison collapses whitespace and ignores case for vendor, device type and
+MAC. It preserves version formatting, serial case and leading zeroes. Vendor
+aliases are not merged. Inferences such as a vendor derived from a port
+signature cannot by themselves create a conflict.
+
+Conflicts add coverage gaps. Risk and CVE calculations continue to use the
+selected inventory values, so review contested attributes before acting on
+those results. Shared addresses, gateway translation, replacement during a
+capture and differing product labels can all cause disagreement.
+
+The console lists sources and marks conflicts. HTML shows a warning and an
+escaped evidence table. Web job results, JSON and snapshots retain the maps.
+Inventory CSV appends two JSON columns for runs carrying the new fields.
+Legacy snapshots require no migration and do not acquire fabricated observations.
+Consumers using fixed column counts should use the CSV header.
+
+### How to interpret a comparison
+
+The CLI, web jobs, saved reports and inline `--compare` runs use
+`history.compare_snapshots(old, new)`. This function qualifies the raw host-list
+diff with acquisition metadata and the latest host's saved coverage. HTML and
+drift alerts use the same comparison before retention can remove the baseline.
+
+| Evidence | Drift event | Severity |
+| --- | --- | --- |
+| Host absent under limited comparability, including any passive capture | `device_unobserved` | Info |
+| Host missing from comparable active runs | `device_missing` | Medium |
+| Previously open OT port outside coverage, filtered, or lacking sufficient evidence | `port_unassessed` | Info |
+| Previously open OT port absent from comparable, fully assessed active results within the port plan | `port_not_observed_open` | Info |
+| Vendor, model or firmware becomes unavailable or first becomes known | `identity_unavailable` or `identity_observed` | Info |
+| Conflict first observed or its value set changes | `identity_conflict` | Medium |
+| Conflict no longer observed | `identity_conflict_unobserved` | Info |
+| Two known, uncontested firmware values differ | `firmware_change` | High |
+| A finding disappears with insufficient evidence | `resolution_unverified` | Info |
+| A finding disappears under comparable active assessment with full host coverage | `resolved_finding` | Info |
+
+For each disputed field, `identity_conflict_changes` records `before` and
+`after` value lists. Reordering packets or changing counts alone produces no
+conflict event. A disputed attribute on either side suppresses its ordinary
+scalar change event. A disappearing conflict can reflect loss of visibility.
+Disappearing findings remain unverified if either inventory has conflicting
+identity evidence. These rules also apply to records carrying conflicts
+without scan metadata. The host-list-only diff API retains its legacy behavior.
+
+The comparison checks scope, exclusions, target, TCP/UDP plan, profile, deep
+inspection and live CVE settings. It treats differences conservatively across
+the whole run. Passive captures describe a traffic window. Silence cannot
+establish device downtime or service closure. Even active results omit explicit
+closed records, and UDP `open|filtered` is stored as filtered. A resolved finding
+means the assessment stopped reporting it. Host coverage cannot establish that
+a particular patch was applied or that the underlying rule database was unchanged.
+Newly observed devices, open services, findings and known identity changes retain
+their existing severity rules even when visibility differs.
+
+The raw diff keeps `new_hosts`, `removed_hosts` and `host_changes`. Qualified
+differences can add `unobserved_hosts` and per-host `unassessed_ports`,
+`no_longer_open`, `unverified_findings`, `identity_unavailable` or
+`identity_observed`. Drift JSON and webhook payloads can include a
+`limitations` array. CSV retains `severity,kind,ip,summary` and sends comparison
+notes to stderr. Informational events can trigger webhooks but stay below
+the low threshold. Comparison notes alone produce no events.
+
+Version 0 and 1 snapshots upgrade automatically in memory. Older active
+snapshots can be recognized by their saved TCP port plan. If only one side has
+metadata, the comparison is limited. If neither side has metadata, the original
+host-list rules apply, including historic `closed_port` and `resolved_finding`
+events. Callers using `history.diff_snapshots(old_hosts, new_hosts)` directly
+retain those same rules.
 
 ---
 
@@ -369,7 +591,8 @@ ot-recon scan [OPTIONS] TARGET
 | `--fail-on-drift <level>` | Exit 3 when drift reaches `low`, `medium`, `high`, or `critical`. | `none` |
 | `--webhook <url>` | POST the drift verdict as JSON when there is drift. | None |
 | `--webhook-timeout <s>` | Webhook request timeout in seconds. | `5.0` |
-| `--cve-live` | Enables live NVD API lookups. Needs the `cve-live` extra and internet. | From config (False) |
+| `--cve-live` | Enables cache-first NVD lookups. Needs the `cve-live` extra and internet. | From config (False) |
+| `--cve-refresh` | Enable NVD and bypass prior cache entries. | False |
 | `--cve-timeout <s>` | Per-request timeout for live NVD lookups. | From config (30) |
 | `--exclude <ips>` | Comma-separated IPs/CIDRs never to scan. | From config |
 | `--scope <cidr>` | Refuse to run unless the target is inside these networks. | From config |
@@ -379,19 +602,67 @@ ot-recon scan [OPTIONS] TARGET
 ---
 
 ### 10.2 `ot-recon passive`
-Analyses a capture file and sends no packets. Options follow `scan`: `--pcap <file>` (required), `--config`, `--format`, `--outfile`, `--report-name`, `--no-history`, `--verbose`, `--compare`, `--fail-on-drift`, `--webhook`, `--webhook-timeout`, `--cve-live`, `--cve-timeout`.
+Analyses a capture without device probes. Optional NVD enrichment and webhooks can send external requests. Options follow `scan`: `--pcap <file>` (required), `--config`, `--format`, `--outfile`, `--report-name`, `--no-history`, `--verbose`, `--compare`, `--fail-on-drift`, `--webhook`, `--webhook-timeout`, `--cve-live`, `--cve-refresh`, `--cve-timeout`.
 
 ```bash
 ot-recon passive --pcap plant.pcap --format all
 ```
 
+#### Capture quality and timestamps
+
+The CLI and web job share a streaming reader for local, seekable classic PCAP
+and PCAPNG files. It reads one record at a time and seeks past packet padding,
+unused options and unrecognized metadata. Captured frames over 16 MiB and
+sections exceeding 4,096 interfaces raise `PcapError`. These limits bound reader
+buffers and interface state. The final inventory, distinct flows, evidence and
+exported reports still scale with the data they contain.
+
+The console prints a file-wide summary. HTML includes it under **Coverage &
+Limitations**. JSON, web job results and history store the following fields in
+`scan.passive.quality`. Older snapshots can omit this object. Existing inventory
+CSV columns are unchanged. Drift includes baseline and latest warnings as
+comparison limitations without creating events solely from those warnings.
+
+| Fields | Interpretation |
+| --- | --- |
+| `format`, `sections`, `interfaces` | Classic PCAP counts as one section and one interface. PCAPNG interface counts accumulate across sections. |
+| `records`, `decoded`, `skipped_records` | Packet records encountered, yielded, and skipped before scope filtering. Existing `packets_analysed` equals `decoded`. |
+| `first_seen`, `last_seen`, `first_ts_ns`, `last_ts_ns` | Earliest and latest usable record times in UTC and integer Unix nanoseconds. Null when unknown. |
+| `short_records`, `snaplen_truncated` | Incomplete classic file tail versus a complete record holding fewer bytes than the wire length. A shortened frame can still decode. |
+| `invalid_lengths`, `unknown_interface`, `undecodable` | Invalid packet sizes, missing interface descriptions, or frames the link/network decoder could not return. |
+| `untimed`, `invalid_timestamps`, `out_of_order` | Simple Packet Blocks, unusable timestamps, and backward time steps relative to the preceding timed record on the same interface. |
+| `unsupported_packets`, `skipped_blocks` | Obsolete Packet Blocks and other skipped blocks such as metadata, respectively. |
+| `warnings` | Human-readable quality issues. Counters can overlap. Use `skipped_records` for the skipped total. |
+
+A short final classic record preserves earlier results. Packet-level errors
+with a known next boundary can be skipped. The reader rejects unsupported
+link types, malformed interface clock options, invalid section byte order,
+truncated PCAPNG blocks and inconsistent block lengths. A clean summary cannot
+establish that a mirror port saw all traffic. The counters describe the file
+and decoder, without estimating packets lost before recording.
+
+Classic PCAP supports both byte orders and microsecond or nanosecond clocks.
+Each PCAPNG section resets its interface table. Enhanced Packet Blocks use the
+referenced interface's `if_tsresol` (decimal or binary, default microseconds)
+and signed `if_tsoffset` in seconds. Conversion uses integer arithmetic and
+rounds sub-nanosecond fractions down. Out-of-order packets update host and
+identity time ranges using minima and maxima. Simple Packet Blocks use
+interface zero and contribute no timestamp.
+
+Python consumers can call `pcap.read_packets(path, quality=stats)` with a fresh
+`pcap.CaptureQuality()` and read `stats.summary()` after iteration. Consume the
+iterator inside the error handler and close it on early exit. The legacy
+packet field `ts` remains float epoch seconds with a zero fallback. Use
+`ts_ns` to distinguish the Unix epoch from missing time (`None`) and retain
+precision. Use the ISO strings in JavaScript to avoid integer precision loss.
+
 ---
 
 ### 10.3 `ot-recon report`
-Re-renders the most recent scan snapshot into an audit-grade HTML report without re-scanning the network.
+Re-renders the most recent scan snapshot into a standalone HTML report without re-scanning the network.
 
 ```bash
-ot-recon report [--snapshot <path>] [--out <path>] [--no-diff]
+ot-recon report [--snapshot <path>] [--out <path>] [--baseline <snapshot-or-approved-name> | --no-diff]
 ```
 
 ---
@@ -401,7 +672,29 @@ Displays historical scan inventory stored in the local archive.
 
 ```bash
 ot-recon history [--limit <n>]
+ot-recon history --migrate 20261120_090000 --out output/upgraded.json
 ```
+
+Use a path, archive filename or timestamp for the source. Both migration flags
+are required together. In the web History form, select **Save upgraded copy**
+and fill in both paths. The destination must be new. Keep copies outside
+`output/history/` so they cannot affect latest-snapshot selection or retention.
+
+| Source | Behavior on read |
+| --- | --- |
+| Unversioned or 0 | Add a host count from the inventory, then apply the version 1 upgrade. |
+| 1 | Recalculate the host count and retain the original snapshot ID. A missing ID becomes JSON `null`. |
+| 2 | Check that the count matches the inventory and the ID is a nonblank string or explicit `null`. |
+
+New history snapshots use version 2 and receive a fresh run ID. Migration
+preserves host data, scan metadata and extension fields. It never fabricates
+coverage, evidence or timestamps. It leaves source files and review records
+unchanged. Approved baselines are checked against their stored digest before
+the in-memory upgrade, preserving existing acknowledgement identities.
+
+Listing reports unreadable entries and continues. Direct use of a malformed
+envelope or unsupported future version fails. Migration validates the envelope
+and host object types, without validating every protocol-specific field.
 
 ---
 
@@ -420,6 +713,332 @@ Shows prioritised changes between two snapshots.
 ```bash
 ot-recon drift [--baseline <snapshot>] [--latest <snapshot>] [--format text|json|csv] [--fail-on <level>] [--webhook <url>] [--webhook-timeout <s>]
 ```
+
+---
+
+### Historical policy assurance
+
+With a zone model, `scan.assurance` stores the effective networks, declared
+conduits, a content-derived revision, boundary crossing count, violation IDs
+and administrative exceptions. The original `segmentation.flows_checked`
+still counts all supplied flows. New reports use `assurance.crossings`.
+
+For each declaration, `traffic` means a passive observation matched it.
+`reachability` describes active assessment evidence. A match on one permitted
+port cannot verify an entire range or establish firewall compliance.
+`insufficient_evidence` means there was no matching observation.
+Comparisons show changed zones, added and removed declarations, evidence
+basis changes and violation IDs newly seen or no longer observed. A missing
+policy record yields insufficient history. Policy changes limit conclusions
+about resolved findings.
+
+Use the commented `segmentation_exceptions` example in `data/config.yaml`.
+Copy an exact violation ID and record the approving party, ticket and quoted
+ISO times with offsets. Start is inclusive, end exclusive. The decision is
+evaluated at assessment finish time and frozen in the snapshot, including
+whether it matched a current violation. Expiration concerns administrative
+approval at assessment time, independent of capture time and maintenance
+windows. These annotations are operator-supplied metadata. They do not
+authorize traffic, change severity or bypass drift gates.
+
+### Evidence integrity
+
+```bash
+ot-recon evidence pack --snapshot 20261120_090000 --out output/evidence.zip
+ot-recon evidence verify --bundle output/evidence.zip
+ot-recon evidence verify --bundle output/evidence.zip --sha256 YOUR_RECORDED_DIGEST
+```
+
+Both actions are available in the GUI and web forms. Pack preserves original
+snapshot bytes, including older formats. The new ZIP contains `snapshot.json`
+and `manifest.json` with member sizes and SHA-256 digests. The optional
+`--capture FILE` adds `capture.bin` only when the snapshot's recorded digest
+and byte length match. Existing destinations are refused. Verification reads
+the stored members without extracting paths and rejects extra members,
+duplicates, corruption and manifest mismatches.
+
+Store the returned archive SHA-256 externally. Without that trusted value,
+verification checks internal consistency only. Packages are unsigned and
+unencrypted. A replacement archive can carry a replacement manifest.
+The bundle excludes the local asset and review databases. The original
+snapshot may already contain sensitive metadata. Keep it and any raw capture
+under the site's evidence-handling controls.
+
+Each new job records `scan.assessment` with hashes of selected effective
+settings, the configured zone policy, six local assessment modules and the
+bundled CVE, KEV and port files. Missing files have null fingerprints.
+These describe local inputs at export time. Live API responses, caches,
+dependencies and operator secrets are outside this fingerprint. A changed
+fingerprint limits resolution claims when both inventories carry metadata.
+For passive jobs use closed capture files. OT-Recon streams a second pass
+for `scan.capture_digest` and checks file identity, size and modification time.
+
+Built-in host findings receive a `rule_id` and an address-scoped `finding_id`
+based on rule, slot and subject. Detailed comparisons use these IDs when
+present and unique on both sides. Mixed legacy comparisons fall back to the
+description and CVE with additional evidence for collisions.
+
+### Inventory SDK
+
+```python
+from ot_recon import sdk
+
+contract = sdk.schema()
+inventory = sdk.inventory("line1", version=1)
+columns, records = sdk.project(inventory, {"version": 1, "columns": {"CI": "asset_id", "Model": "model"}})
+```
+
+`inventory` opens the registry read-only and returns the latest linked record
+per asset in ID order. It includes retired assets, evidence, identity conflicts
+and findings observed on the latest linked run. It excludes pending records,
+unlinked assets, operator notes and journal history. Missing sites return an
+empty inventory. See the [v1 schema](../ot_recon/inventory-v1.schema.json).
+Consumers should check the version before reading rows.
+
+```bash
+ot-recon assets export --site line1 --format inventory --out line1.json
+ot-recon assets export --site line1 --format cmdb --mapping profile.json --out line1.csv
+ot-recon assets export --site line1 --format stix --out references.json
+```
+
+The same options appear under **Export inventory**. Destinations must be new.
+CMDB export defaults to all public scalar columns in `sdk.COLUMNS`. A JSON
+mapping can select, rename and reorder them without executing code.
+
+```json
+{"version": 1, "columns": {"Site": "site", "CI": "asset_id", "Model": "model", "Serial": "serial_number"}}
+```
+
+Formula-like text receives a leading apostrophe in this CSV. Use JSON to
+preserve raw values. The STIX export emits a bundle of distinct, syntactically
+valid CVE references from those findings using [STIX 2.1 Vulnerability
+objects](https://docs.oasis-open.org/cti/stix/v2.1/os/stix-v2.1-os.html).
+It excludes addresses, asset identifiers, relationships and free text, and
+makes no claim of confirmed applicability. UUIDs and creation times are new
+for each export. Review content locally before sharing.
+
+### Offline fleet
+
+```bash
+ot-recon assets import --site line1 --bundle site.zip --sha256 TRUSTED_ARCHIVE_DIGEST --keep 10
+ot-recon assets fleet
+ot-recon assets runs --site line1
+ot-recon assets approve --site line1 --run 1 --name golden --note "WO-418 verified"
+ot-recon assets compare --site line1 --run 2 --name golden
+ot-recon assets baselines --site line1
+ot-recon assets revoke --site line1 --name golden --note "WO-419 replaced"
+```
+
+Use the actual run numbers and the archive SHA-256 received independently.
+Import verifies the package before reconciling the snapshot. It does not
+extract the raw capture. The operator selects the destination site. Repeated
+imports of the same snapshot are idempotent. **All sites** in the web workspace
+prepares the consolidated report. Active counts mean linked, unretired records.
+They cannot establish device availability.
+
+`assets reconcile` and `assets import` retain full migrated snapshot copies
+inside `assets.sqlite3`. Replay a previously registered source to populate a
+missing archive entry. Optional `--keep N` compresses older copies within that
+site, retaining up to N recent uncompressed snapshots. Zero compresses all.
+Compression preserves evidence and may leave free pages in SQLite. Registry
+retention is independent of `output.keep_snapshots`. Back up the registry and
+the `sites/` directory together while OT-Recon is stopped.
+
+Site approvals use the existing frozen snapshot and review journal logic
+with a separate database per case-sensitive site. The site name is hashed
+for the directory name. Site approval names can repeat across sites. Use
+`assets compare` for these baselines. Existing `review` and `approved:NAME`
+references continue to use the original global database. Filesystem access
+to the output root grants access to all sites.
+
+### Investigation workspace
+
+In the local web UI choose **Asset inventory**, select the site, then start the
+job. Filter the table by address, status or ID. **Timeline** prepares an asset
+history query. Choose two observation selectors to compare recorded identity
+evidence and scores. Expand each source record to inspect the capture details.
+**Identity review** lists unresolved observations. Associate requires an
+explicit asset ID and a note. Separate creates a new asset after submission.
+
+**Risks** opens the register. Use **Decide** to populate the current observation
+and finding fields. Review scope and owner before submitting. Baseline
+comparisons show maintenance labels alongside drift events. Search applies to
+all loaded rows and the table initially displays 50. The JSON preview can be
+truncated. **Save result JSON** exports the full result, including hidden rows
+and administrative notes. Store downloads securely. The interface uses
+bundled static assets and supports light and dark themes.
+
+### Remediation register
+
+Each reconciliation retains assessment evidence in the site registry. Replay
+existing snapshots to backfill older registrations. Use the observation and
+finding identifiers returned by `risks`. The asset form exposes these actions.
+
+```bash
+ot-recon assets risks --site line1 --id ASSET-000001
+ot-recon assets criticality --site line1 --id ASSET-000001 --level critical --note "Safety interlock"
+ot-recon assets disposition --site line1 --id ASSET-000001 --observation 7 --finding FINDING_ID --state planned --owner engineering --note "WO-418"
+```
+
+Supported decisions are `reviewed`, `planned`, `controlled`, `accepted`, `pending`,
+`verified` and `reopened`. Record the compensating control or verification
+evidence in the note. Acceptance requires a future `--until` ISO time with
+offset and becomes expired at that instant. Refresh the register if another
+observation arrived. Asset timelines retain the operator, owner and reasons.
+
+Verification requires a later active assessment with comparable inputs,
+sufficient coverage, consistent identity and an evidence-qualified resolution.
+Passive silence and earlier backfilled assessments cannot verify a fix.
+Segmentation findings require independent policy review. A verified finding
+seen again reopens. IDs are address-scoped, so a move can introduce a new
+entry. Treat pending asset links as outside the register until reviewed.
+
+See [score methodology](#score-methodology) for evidence decisions,
+legacy totals and model compatibility. Review operational criticality
+and coverage alongside the recorded score.
+
+### Asset registry
+
+The optional `assets` workflow reads saved snapshots. Normal acquisition,
+snapshot migration and approval never populate the registry implicitly.
+Select the same case-sensitive `--site` for each action (default `default`).
+Sites isolate matching and queries within one database. They share filesystem
+permissions. The site is chosen by the operator, independent of snapshot metadata.
+
+```bash
+ot-recon assets reconcile --site line1 --snapshot 20261120_090000
+ot-recon assets reconcile --site line1 --snapshot 20261121_090000
+ot-recon assets list --site line1
+ot-recon assets show --site line1 --id ASSET-000001
+ot-recon assets conflicts --site line1
+ot-recon assets timeline --site line1 --id ASSET-000001 --out output/line1.html
+```
+
+Import oldest first. Lifecycle transitions follow import order, even for
+backfilled captures. The latest association can therefore refer to an older
+observation. Replaying an identical migrated snapshot returns existing links.
+Reusing a run ID with different content fails. For legacy inventories without
+IDs the canonical migrated content digest identifies the run.
+
+| Observation | Registry action |
+| --- | --- |
+| Uncontested, previously unseen address and identifiers | Create a new local asset, even if only the address is known. |
+| Unique historical candidate with matching latest IP, vendor and serial | Continue the association unless other identity evidence disagrees. |
+| Changed identifier or address, shared identifiers, contradictory observations or insufficient identity | Leave pending with a reason and available candidate IDs. |
+| Asset missing from import | Leave status unchanged. |
+
+A scalar from an older inventory can support continuity. Inferred-only field
+evidence cannot corroborate a match. Candidate IDs and reasons describe the
+original import. Operator decisions change links, leaving the observations
+intact. One asset may have only one linked observation per snapshot. Treat
+multi-address equipment as separate records pending independent verification.
+
+Use IDs from the JSON results. Each command below illustrates a decision.
+
+```bash
+ot-recon assets confirm --site line1 --id ASSET-000001 --observation 7 --note "WO-418 verified address move"
+ot-recon assets unlink --site line1 --id ASSET-000001 --observation 7 --note "WO-419 corrected record"
+ot-recon assets separate --site line1 --observation 7 --note "WO-419 replacement confirmed"
+ot-recon assets retire --site line1 --id ASSET-000001 --note "WO-419 decommissioned"
+```
+
+Unlink returns an observation to the pending queue. An asset with no links is
+retained as unlinked. Reappearance requires a run imported after retirement.
+Confirming an older pending row preserves retirement. Unlinking the last
+post-retirement observation restores retired status. Review the timeline journal for operator, UTC decision time and
+reason. HTML export is optional and refuses existing destinations. It includes
+identity evidence, original filenames, digests and decision notes.
+
+Protect and back up `output/assets.sqlite3` under the configured output root.
+It retains identity records independently of history pruning. Keep source
+snapshots separately for full assessment replay. The registry and journal are
+local administrative data subject to filesystem access. Registry decisions
+do not rewrite baselines, transfer acknowledgements or change drift gates.
+
+Detailed snapshot comparisons also flag changes between two known uncontested
+serials as high identity drift. Colliding finding descriptions within a host
+use rule ID, evidence and related ports to distinguish entries. The original
+two-list comparison API retains its legacy defaults.
+
+### Approved baselines and change review
+
+Use `ot-recon review` to record local decisions. It writes JSON to stdout.
+Use a bare name such as `line1-v1` with `--name`, and `approved:line1-v1`
+when selecting the approved copy for a comparison. Names are case-sensitive,
+1 to 64 ASCII characters, starting with a letter or digit. Remaining characters
+may also include dots, underscores and hyphens.
+
+| Action | Required options | Effect |
+| --- | --- | --- |
+| `list` | None | List approvals and revocation status. |
+| `show` | `--name` | Show approval, current windows, acknowledgements and decision history. |
+| `approve` | `--name --snapshot --note` | Freeze a copy of an explicit snapshot. A name can only be issued once. |
+| `revoke` | `--name --note` | Retire the approval. Choose a fresh name for a replacement. History remains readable. |
+| `window` | `--name --start --end --note` | Record maintenance. Optional `--ip` and `--kind` narrow its scope to one address and an exact event kind. |
+| `cancel` | `--name --window-id --note` | Remove the window from future evaluations. Use the numeric ID from `show`. |
+| `ack` | `--name --snapshot --event --note` | Acknowledge one event returned by drift for this exact snapshot. |
+| `reopen` | Same as `ack` | Return the event to pending and preserve the earlier decision. |
+
+Select the approved copy with `drift --baseline`, `diff --from`, `report --baseline`,
+or `scan` and `passive` with `--compare`. The comparison uses the latest saved
+inventory by default for drift, diff and report. Pin it explicitly with
+`--latest`, `--to` or `--snapshot` respectively for reproducibility. Missing,
+revoked or damaged approved baselines cause an error. Ordinary paths and
+timestamp references do not opt into review. Report rendering reads current
+decisions when the approved reference is supplied.
+
+#### Maintenance and observation time
+
+Use ISO 8601 with an explicit offset, for example `2026-12-01T09:00:00-05:00`
+or `2026-12-01T14:00:00Z`. Windows include the start and exclude the end.
+The end must be later than the start. Boundaries support up to nine fractional digits.
+The latest active scan supplies start and finish times. Passive comparisons
+use the observed attribute interval for firmware, serial, vendor and model
+changes when available. Incomplete or reversed attribute intervals yield
+`unknown` for applicable windows. Otherwise reviews use the host interval,
+falling back to capture bounds. Passive identity rows carry zero-based
+`section` and `interface` indices. Classic PCAP uses zero for both.
+Legacy timestamps without a UTC offset cannot establish a window match.
+
+| Event label | Meaning |
+| --- | --- |
+| `inside` | One applicable window contains the entire observation interval. |
+| `overlap` | The interval intersects one or more windows without full containment in any single one. |
+| `outside` | Applicable windows exist, all disjoint from the observation. |
+| `unknown` | Applicable windows exist but reliable times are missing or reversed. |
+| `no_window` | No active window matches the baseline, address and event kind. |
+
+A label describes when evidence was collected. It cannot establish when the
+actual change occurred or whether the work order authorized it. Acknowledging
+an event records operator review. Neither action changes severity, findings,
+webhook eligibility or threshold exit code 3.
+
+#### Decision records and outputs
+
+Approved drift JSON includes `review` with approval metadata, windows and
+pending/acknowledged counts. Each event includes `event_id`, `observation`,
+`maintenance`, `window_ids` and `acknowledgement`. Reviewed CSV appends
+`baseline,event_id,maintenance,window_ids,acknowledged` to the four legacy
+columns. Webhooks include counts and event status but omit operator names
+and review notes. Local HTML and JSON may contain these notes. Inline JSON
+reports and job results expose `scan.change_review`. Preserve the latest
+snapshot or inline JSON export for later decisions. The approved copy alone
+does not preserve the newer inventory.
+
+The event ID binds the baseline name and content, latest run and evidence,
+and the specific event. A later run requires fresh acknowledgement. New history
+files include `snapshot_id`. Inline comparisons share a `review_run_id` across
+exports and history. Legacy snapshots without IDs use timestamp and content,
+so identical legacy copies can share a decision. Changes to window rules
+recompute labels, while the journal preserves the window context at decision time.
+
+The SQLite database lives under `OT_RECON_OUTPUT_ROOT` (default
+`output/reviews.sqlite3`). It stores approved copies independently of history
+retention. The application appends decisions with UTC time, local process
+account and a required reason. The web UI records the account running the
+server. This is a local audit trail under filesystem access controls. It
+does not authenticate individual browser users or enforce separate approvers.
+Protect and back up the database along with the relevant snapshots.
 
 ---
 
@@ -541,9 +1160,9 @@ Every run writes `output/audit/tags_*.jsonl`. JSON and CSV exports go under
 
 ## 11. Desktop GUI Guide
 
-The GUI is a Gooey form on top of the same commands as the CLI. It has no separate scanning logic.
+The CLI and Gooey share argument definitions. The desktop form adds native widgets and runs the CLI handlers. The local web service parses supported commands with the CLI parser and calls the same engine jobs.
 
-1. **Actions sidebar**: pick one command: `scan`, `passive`, `drift`, `diff`, `history`, `report`, `demo`, `tags`, or `poc`.
+1. **Actions sidebar**: pick one command: `scan`, `passive`, `drift`, `diff`, `history`, `evidence`, `assets`, `review`, `report`, `demo`, `tags`, or `poc`.
 2. **Command form**: each action shows the same options and defaults as the CLI. File paths use native file pickers. `poc` has its own sub-actions: `list`, `scaffold`, `assess`, and `validate`.
 3. **Start**: the form runs the matching CLI handler and shows its console output in the built-in log panel. Progress comes from the fingerprinter's `Fingerprinted N/M` lines.
 4. **Exports and history**: results go to the same `output/` files as the CLI (`report`, `history`, HTML/JSON/CSV), so reports from both front ends are identical.
@@ -645,7 +1264,7 @@ conduits: []
 
 ## 13. Demonstration & Verification Suite
 
-To verify report aesthetics, chassis rendering, and compliance matrix logic without requiring a physical PLC testbench, OT-Recon includes a demonstration generator:
+To verify report aesthetics, chassis rendering, and evidence alignment logic without requiring a physical PLC testbench, OT-Recon includes a demonstration generator:
 
 ```bash
 ot-recon demo
@@ -660,6 +1279,29 @@ This generates `output/demonstration_ot_recon_report.html`, synthesizing a compl
 5. **Plant SCADA / Historian Gateway** (`10.10.40.100`) running OPC UA.
 
 ---
+
+### Regression checks
+
+The synthetic `tests/fixtures/replay/lifecycle.json` case spans 2024 through
+2026. Each input has a fixed expected reconciliation reason. The fixture
+also fixes the expected lifecycle transitions and final site inventory.
+Replay runs with no compression, full compression and one uncompressed run.
+Reverse-order replays must preserve the journal and exported identities.
+
+```bash
+python -m pytest -q tests/test_replay.py tests/test_fleet.py tests/test_remediation.py
+node tests/web_form.cjs
+python -m pytest -q
+```
+
+The order-invariance test permutes the same five observations. Stream tests
+bound read sizes without depending on machine speed. The Node harness checks
+DOM text handling, filters and form arguments without a browser or network.
+CI on Python 3.13 additionally runs `python -m tests.validate_exports` with
+`jsonschema` and `stix2` installed. These validation packages are optional
+and never imported by the application. Keep golden fixtures synthetic.
+Check expected changes against the original assessment and documented
+compatibility rules before updating them.
 
 ## 14. Troubleshooting & Operational FAQ
 

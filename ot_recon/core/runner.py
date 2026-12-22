@@ -21,6 +21,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ot_recon.core import jobs
+
 _lock = threading.Lock()
 _state = {"audit_path": None, "command_count": 0}
 
@@ -79,10 +81,85 @@ def current_user():
         return "unknown"
 
 
+def _stop_process(proc):
+    """Terminate a child process now, killing it if it does not exit."""
+    try:
+        proc.terminate()
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def _run_cancellable(cmd, timeout=None, **kwargs):
+    """Like subprocess.run, but kills the child when the active job is cancelled.
+
+    Used only while a Job is active (the web UI). The CLI has no active job
+    and keeps plain subprocess.run, so its behaviour is unchanged.
+    """
+
+    input_data = kwargs.pop("input", None)
+    check = kwargs.pop("check", False)
+    capture_output = kwargs.pop("capture_output", False)
+    if capture_output:
+        kwargs.setdefault("stdout", subprocess.PIPE)
+        kwargs.setdefault("stderr", subprocess.PIPE)
+    if input_data is not None:
+        kwargs.setdefault("stdin", subprocess.PIPE)
+
+    proc = subprocess.Popen(cmd, **kwargs)
+    started = time.time()
+    first_input = input_data
+
+    try:
+        while True:
+            try:
+                out, err = proc.communicate(input=first_input, timeout=0.1)
+                break
+            except subprocess.TimeoutExpired:
+                first_input = None
+                if jobs.cancel_requested():
+                    _stop_process(proc)
+                    try:
+                        proc.communicate(timeout=2)
+                    except Exception:
+                        pass
+                    raise jobs.JobCancelled("job cancelled")
+                if timeout is not None and time.time() - started > timeout:
+                    _stop_process(proc)
+                    try:
+                        out, err = proc.communicate(timeout=2)
+                    except Exception:
+                        out = err = None
+                    raise subprocess.TimeoutExpired(cmd, timeout, output=out, stderr=err)
+    except BaseException:
+        if proc.poll() is None:
+            _stop_process(proc)
+        raise
+
+    result = subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+    if check and proc.returncode:
+        raise subprocess.CalledProcessError(proc.returncode, cmd, output=out, stderr=err)
+    return result
+
+
 def run(cmd, purpose="", **kwargs):
     """subprocess.run(cmd, **kwargs) plus an audit record. Exceptions
     (timeouts, missing binaries) are logged and re-raised unchanged so
-    callers keep their existing error handling."""
+    callers keep their existing error handling.
+
+    While a web job is active the child is polled and stopped immediately
+    when that job is cancelled (JobCancelled).
+    """
 
     argv = [str(a) for a in cmd]
     started = time.time()
@@ -91,7 +168,15 @@ def run(cmd, purpose="", **kwargs):
         _state["command_count"] += 1
 
     try:
-        result = subprocess.run(cmd, **kwargs)
+        if jobs.active_job() is not None:
+            timeout = kwargs.pop("timeout", None)
+            result = _run_cancellable(cmd, timeout=timeout, **kwargs)
+        else:
+            result = subprocess.run(cmd, **kwargs)
+    except jobs.JobCancelled:
+        log_event("command", purpose=purpose, argv=argv, status="cancelled",
+                  duration_s=round(time.time() - started, 3))
+        raise
     except subprocess.TimeoutExpired:
         log_event("command", purpose=purpose, argv=argv, status="timeout",
                   duration_s=round(time.time() - started, 3))

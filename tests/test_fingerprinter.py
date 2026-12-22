@@ -41,6 +41,8 @@ def test_siemens_s7_extracts_vendor_model_firmware_evidence():
 
     assert result["vendor"] == "Siemens"
     assert result["model"] == "SIMATIC S7-1500"
+    assert result["identity_evidence"]["serial_number"][0]["source"] == "s7-info"
+    assert result["identity_evidence"]["vendor"][0]["kind"] == "inferred"
     assert result["firmware"] == "V2.9.3"
     assert any("S7 Module Type: CPU 1515-2 PN" in e for e in result["evidence"])
     assert any("Basic Hardware: 6ES7 515-2AM01-0AB0" in e for e in result["evidence"])
@@ -259,6 +261,15 @@ def test_probe_timeout_is_recorded_not_lost():
     assert host["vendor"] is None            # and nothing was invented
 
 
+def test_probe_cancellation_is_not_swallowed():
+    from ot_recon.core import jobs, runner
+
+    host = _host([(102, "S7")])
+    with patch.object(runner, "run", side_effect=jobs.JobCancelled("job cancelled")):
+        with pytest.raises(jobs.JobCancelled):
+            fingerprinter._run_probe(host, "s7-info", ["nmap"], 5, False, ports="102")
+
+
 def test_probe_exception_is_recorded():
     host = _host([(102, "S7")])
     with patch("subprocess.run", side_effect=FileNotFoundError("nmap not installed")):
@@ -407,6 +418,8 @@ def test_fingerprint_native_cip_with_backplane():
     assert res["model"] == "1756-EN2T"
     assert len(res["chassis_modules"]) == 2
     assert res["controller_cpu"]["model"] == "1756-L72"
+    assert res["identity_conflicts"] == {}
+    assert [r["value"] for r in res["identity_evidence"]["model"]] == ["1756-EN2T"]
     assert res["rockwell_keyswitch"] == "REMOTE RUN"
     assert res["cip_device_state"] == "Operational"
     assert any("Chassis Slot 0: 1756-L72" in e for e in res["evidence"])
@@ -420,7 +433,9 @@ def test_fingerprint_native_modbus_mei():
         "product_code": "BMX P34 2020",
         "firmware": "02.30",
     }
-    with patch("ot_recon.core.protocols.modbus.query_modbus_device_id", return_value=fake_mb):
+    with (patch("ot_recon.core.protocols.modbus.query_modbus_device_id", return_value=fake_mb),
+          patch.object(fingerprinter, "time") as clock):
+        clock.monotonic.side_effect = [5.0, 5.1234]
         res = fingerprinter._fingerprint_host(host, deep_inspection=True)
 
     assert res["vendor"] == "Schneider Electric"
@@ -428,7 +443,8 @@ def test_fingerprint_native_modbus_mei():
     assert res["model"] == "BMX P34 2020"
     assert res["firmware"] == "02.30"
     assert any("Modbus Vendor: Schneider Electric" in e for e in res["evidence"])
-    assert any(p["probe"] == "native-modbus-mei" for p in res["probes"])
+    probe, = [p for p in res["probes"] if p["probe"] == "native-modbus-mei"]
+    assert probe["duration_s"] == 0.123
 
 
 def test_fingerprint_deep_inspection_disabled_by_default():
@@ -441,3 +457,19 @@ def test_fingerprint_deep_inspection_disabled_by_default():
     mock_s7.assert_not_called()
     mock_cip.assert_not_called()
 
+
+def test_multiple_sources_preserve_selection_and_disagreement():
+    host = _host([(44818, "EtherNet/IP"), (502, "Modbus")])
+    cip = {"vendor": "Example", "model": "Adapter", "firmware": "1.00"}
+    mb = {"vendor": "EXAMPLE", "product_code": "Module", "firmware": "1.0"}
+    with patch.object(fingerprinter.cip, "query_cip_identity", return_value=cip), \
+         patch.object(fingerprinter.cip, "should_walk_backplane", return_value=False), \
+         patch.object(fingerprinter.modbus, "query_modbus_device_id", return_value=mb):
+        fingerprinter._fingerprint_host(host, deep_inspection=True)
+    assert host["model"] == "Adapter"
+    assert host["identity_conflicts"] == {"model": ["Adapter", "Module"], "firmware": ["1.0", "1.00"]}
+    assert [r["source"] for r in host["identity_evidence"]["vendor"]] == [
+        "native-cip-identity", "native-modbus-mei"]
+    host["ot_ports"] = []
+    fingerprinter._fingerprint_host(host)
+    assert not host["identity_evidence"] and not host["identity_conflicts"]

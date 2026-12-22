@@ -1,0 +1,159 @@
+// Run the real form script with a minimal DOM built from the shipped markup.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const read = name => fs.readFileSync(__dirname + "/../ot_recon/webapp/static/" + name, "utf8");
+const fields = Object.fromEntries([...read("index.html").matchAll(/id="([^"]+)"/g)]
+  .map(([, id]) => [id, {value: "", addEventListener() {}}]));
+fields.command.value = "history";
+fields["history-action"].value = "list";
+const context = {document: {getElementById: id => fields[id]}, URLSearchParams, location: {search: ""}};
+vm.runInNewContext(read("app.js"), context);
+assert.deepEqual([...context.buildArgs()], ["--limit", "20"]);
+fields["history-action"].value = "migrate";
+context.syncForm();
+assert.equal(fields["limit-row"].hidden, true);
+assert.equal(fields.migrate.required, true);
+assert.equal(fields["migration-out"].required, true);
+fields.migrate.value = "old file.json";
+fields["migration-out"].value = "copy.json";
+assert.deepEqual([...context.buildArgs()], ["--migrate", "old file.json", "--out", "copy.json"]);
+fields["history-action"].value = "list";
+context.syncForm();
+assert.equal(fields.migrate.required, false);
+assert.equal(fields["migration-out"].required, false);
+assert.deepEqual([...context.buildArgs()], ["--limit", "20"]);
+
+fields.command.value = "assets";
+fields["asset-action"].value = "confirm";
+fields.site.value = "line1";
+fields["asset-id"].value = "ASSET-000001";
+fields.observation.value = "3";
+fields.note.value = "work order";
+context.syncForm();
+assert.equal(fields.note.required, true);
+assert.deepEqual([...context.buildArgs()], ["confirm", "--site=line1", "--id=ASSET-000001",
+  "--observation=3", "--note=work order"]);
+fields["asset-action"].value = "list";
+context.syncForm();
+assert.equal(fields.note.required, false);
+assert.deepEqual([...context.buildArgs()], ["list", "--site=line1"]);
+
+fields["asset-action"].value = "timeline";
+context.syncForm();
+assert.equal(fields["out-row"].hidden, false);
+assert.deepEqual([...context.buildArgs()], ["timeline", "--site=line1", "--id=ASSET-000001"]);
+fields.out.value = "local report.html";
+assert.equal(context.buildArgs().at(-1), "--out=local report.html");
+
+fields.command.value = "evidence";
+fields["evidence-action"].value = "pack";
+fields.snapshot.value = "run.json";
+fields.out.value = "test.zip";
+context.syncForm();
+assert.equal(fields.snapshot.required, true);
+assert.deepEqual([...context.buildArgs()], ["pack", "--snapshot=run.json", "--out=test.zip"]);
+fields["evidence-action"].value = "verify";
+fields.bundle.value = "test.zip";
+context.syncForm();
+assert.equal(fields.snapshot.required, false);
+assert.equal(fields.out.required, false);
+assert.deepEqual([...context.buildArgs()], ["verify", "--bundle=test.zip"]);
+
+fields.command.value = "assets";
+fields["asset-action"].value = "disposition";
+fields.state.value = "accepted";
+fields.until.value = "2030-01-01T00:00:00Z";
+context.syncForm();
+assert.equal(fields.until.required, true);
+assert.equal(context.buildArgs().at(-1), "--until=2030-01-01T00:00:00Z");
+fields.state.value = "reopened";
+context.syncForm();
+assert.equal(fields.until.required, false);
+assert(!context.buildArgs().some(a => a.startsWith("--until")));
+
+
+// Exercise the result renderer without launching a browser or sending a request.
+class Element {
+  constructor(tag) { this.tag = tag; this.children = []; this.value = ""; }
+  get childElementCount() { return this.children.length; }
+  append(...items) { this.children.push(...items); }
+  replaceChildren() { this.children = []; }
+  child(tag) { const item = new Element(tag); this.append(item); return item; }
+  createTHead() { return this.child("thead"); }
+  createTBody() { return this.child("tbody"); }
+  insertRow() { return this.child("tr"); }
+  insertCell() { return this.child("td"); }
+  *walk() {
+    yield this;
+    for (const item of this.children) if (item instanceof Element) yield* item.walk();
+  }
+}
+context.document.createElement = tag => new Element(tag);
+fields.workspace = new Element("div");
+fields["job-form"].scrollIntoView = () => {};
+fields["result-heading"].focus = fields.start.focus = () => {};
+vm.runInNewContext(read("workspace.js"), context);
+const find = tag => [...fields.workspace.walk()].filter(e => e.tag === tag);
+const inventory = Array.from({length: 55}, (_, i) => ({id: "asset-" + i, latest_ip: "IP-" + i}));
+context.renderWorkspace("assets", {site: "line1", assets: inventory});
+assert.equal(find("tbody")[0].children.length, 50);
+const filter = find("input")[0];
+filter.value = "IP-54";
+filter.oninput();
+assert.equal(find("tbody")[0].children.length, 1);
+find("button").find(b => b.textContent === "Timeline").onclick();
+assert.deepEqual([...context.buildArgs()], ["timeline", "--site=line1", "--id=asset-54"]);
+const timeline = [1, 2].map(n => ({observation:n, source:"<script>", evidence:{model:"<img>"},
+  events:[{kind:"observed"}]}));
+context.renderWorkspace("assets", {site:"line1", timeline, journal:[]});
+assert.equal(find("select").length, 2);
+assert.equal(find("script").length, 0);
+assert(find("pre")[0].textContent.includes("<img>"));
+context.renderWorkspace("assets", {site:"line1", id:"asset-54", observation:7,
+  findings:[{finding:"f", detail:{finding:"label"}, state:"observed"}]});
+find("button").find(b => b.textContent === "Decide").onclick();
+assert(context.buildArgs().includes("--finding=f"));
+assert(context.buildArgs().includes("--observation=7"));
+
+context.renderWorkspace("assets", {sites:[{site:"a", runs:2, active:1, retired:0, pending:0}]});
+find("button").find(b => b.textContent === "Archive").onclick();
+assert.deepEqual([...context.buildArgs()], ["runs", "--site=a"]);
+fields["asset-action"].value = "import";
+context.syncForm();
+assert(fields.sha256.required && fields.bundle.required);
+fields.command.value = "evidence";
+fields["evidence-action"].value = "verify";
+context.syncForm();
+assert(fields.bundle.required && !fields.sha256.required);
+
+fields.command.value = "assets";
+fields["asset-action"].value = "export";
+fields["asset-format"].value = "cmdb";
+fields.mapping.value = "profile.json";
+context.syncForm();
+assert(fields.out.required);
+assert(context.buildArgs().includes("--mapping=profile.json"));
+fields["asset-format"].value = "stix";
+context.syncForm();
+assert(context.buildArgs().includes("--format=stix"));
+assert(!context.buildArgs().includes("--mapping=profile.json"));
+
+context.renderWorkspace("report", {iec62443: {limitations: ["Coverage incomplete"], requirements: [
+  {id: "FR 5", name: "Restricted Data Flow", status: "Adverse evidence observed",
+   evidence: [{source:"<script>"}], recommendation: "Review policy"}
+]}});
+assert.equal(find("tbody")[0].children.length, 1);
+assert.equal(find("script").length, 0);
+assert(find("pre")[0].textContent.includes("<script>"));
+
+for (const command of ["scan", "passive"]) {
+  fields.command.value = command;
+  context.syncForm();
+  assert.equal(fields["nvd-row"].hidden, false);
+  for (const mode of ["live", "refresh", ""]) {
+    fields.nvd.value = mode;
+    assert.deepEqual([...context.buildArgs()].filter(x => x.startsWith("--cve-")),
+      mode ? ["--cve-" + mode] : []);
+  }
+}

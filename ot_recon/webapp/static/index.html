@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OT-Recon</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main>
+  <header><div><span class="eyebrow">LOCAL WORKSPACE</span><h1>OT-Recon</h1></div>
+    <button type="button" id="theme">Switch theme</button></header>
+  <p class="hint">Localhost only. The same guardrails and parser as the CLI apply.</p>
+
+  <nav aria-label="Investigation shortcuts">
+    <button type="button" id="fleet">All sites</button>
+    <button type="button" id="inventory">Asset inventory</button>
+    <button type="button" id="queue">Identity review</button>
+    <button type="button" id="archive">Snapshots</button>
+    <button type="button" id="approvals">Baselines</button>
+    <button type="button" id="verify">Verify package</button>
+  </nav>
+  <form id="job-form">
+    <label>Command
+      <select id="command">
+        <option value="scan">scan</option>
+        <option value="tags">tags</option>
+        <option value="passive">passive</option>
+        <option value="history">history</option>
+        <option value="diff">diff</option>
+        <option value="drift">drift</option>
+        <option value="evidence">evidence</option>
+        <option value="assets">assets</option>
+        <option value="review">review</option>
+        <option value="report">report</option>
+        <option value="demo">demo</option>
+      </select>
+    </label>
+    <label id="target-row">Target
+      <input id="target" placeholder="192.168.1.0/24 or 10.0.0.5">
+    </label>
+    <label id="pcap-row" hidden>Capture file
+      <input id="pcap" placeholder="path/to/capture.pcap">
+    </label>
+    <label id="format-row">Format
+      <select id="format"></select>
+    </label>
+    <label id="profile-row">Profile
+      <select id="profile">
+        <option value="safe">safe</option>
+        <option value="standard">standard</option>
+        <option value="fast">fast</option>
+      </select>
+    </label>
+    <label id="nvd-row">NVD enrichment (online queries send vendor and model)
+      <select id="nvd">
+        <option value="">Use configuration (default off)</option>
+        <option value="live">Enable, use fresh cache first</option>
+        <option value="refresh">Refresh from NVD</option>
+      </select>
+    </label>
+    <label id="deep-row"><input type="checkbox" id="deep"> Deep inspection</label>
+    <label id="vendor-row" hidden>Vendor
+      <select id="vendor">
+        <option value="auto">auto</option>
+        <option value="siemens">siemens</option>
+        <option value="rockwell">rockwell</option>
+      </select>
+    </label>
+    <label id="values-row" hidden><input type="checkbox" id="values"> Read tag values</label>
+    <label id="evidence-action-row" hidden>Evidence action
+      <select id="evidence-action">
+        <option value="pack">Package snapshot</option>
+        <option value="verify">Verify bundle</option>
+      </select>
+    </label>
+    <label id="capture-row" hidden>Include original capture (optional)<input id="capture"></label>
+    <label id="bundle-row" hidden>Evidence ZIP<input id="bundle"></label>
+    <label id="sha256-row" hidden>Trusted SHA-256 (optional)<input id="sha256"></label>
+    <label id="asset-action-row" hidden>Asset action
+      <select id="asset-action">
+        <option value="export">Export inventory</option>
+        <option value="fleet">All sites</option>
+        <option value="runs">Site archives</option>
+        <option value="import">Import verified package</option>
+        <option value="baselines">Site baselines</option>
+        <option value="approve">Approve archived site run</option>
+        <option value="compare">Compare with site baseline</option>
+        <option value="revoke">Revoke site baseline</option>
+        <option value="list" selected>List assets</option>
+        <option value="show">Show latest identity</option>
+        <option value="timeline">View lifecycle</option>
+        <option value="conflicts">List pending observations</option>
+        <option value="reconcile">Reconcile saved snapshot</option>
+        <option value="confirm">Confirm association</option>
+        <option value="separate">Create separate asset</option>
+        <option value="unlink">Undo association</option>
+        <option value="risks">Risk register</option>
+        <option value="criticality">Set criticality</option>
+        <option value="disposition">Record risk decision</option>
+        <option value="retire">Retire asset</option>
+      </select>
+    </label>
+    <label id="asset-format-row" hidden>Export format
+      <select id="asset-format"><option>inventory</option><option>cmdb</option><option>stix</option></select>
+    </label>
+    <label id="mapping-row" hidden>Optional CMDB mapping<input id="mapping"></label>
+    <label id="run-row" hidden>Site run<input id="run" type="number" min="1"></label>
+    <label id="keep-row" hidden>Keep uncompressed (optional)<input id="keep" type="number" min="0"></label>
+    <label id="level-row" hidden>Operational criticality
+      <select id="level"><option>low</option><option>medium</option><option>high</option><option>critical</option></select>
+    </label>
+    <label id="finding-row" hidden>Finding ID<input id="finding"></label>
+    <label id="state-row" hidden>Disposition
+      <select id="state">
+        <option>reviewed</option><option>planned</option><option>controlled</option>
+        <option>accepted</option><option>pending</option><option>verified</option><option>reopened</option>
+      </select>
+    </label>
+    <label id="owner-row" hidden>Owner<input id="owner"></label>
+    <label id="until-row" hidden>Expiry (ISO time with offset)<input id="until"></label>
+    <label id="site-row" hidden>Site<input id="site" value="default"></label>
+    <label id="asset-id-row" hidden>Asset ID<input id="asset-id" placeholder="ASSET-000001"></label>
+    <label id="observation-row" hidden>Observation<input id="observation" type="number" min="1"></label>
+    <label id="action-row" hidden>Review action
+      <select id="action">
+        <option value="list">List baselines</option>
+        <option value="show">Show audit history</option>
+        <option value="approve">Approve a snapshot</option>
+        <option value="revoke">Revoke baseline</option>
+        <option value="window">Add maintenance window</option>
+        <option value="cancel">Cancel window</option>
+        <option value="ack">Acknowledge event</option>
+        <option value="reopen">Reopen event</option>
+      </select>
+    </label>
+    <label id="name-row" hidden>Baseline name
+      <input id="name" placeholder="line1">
+    </label>
+    <label id="window-start-row" hidden>Start (inclusive)
+      <input id="window-start" placeholder="2026-06-01T10:00:00Z">
+    </label>
+    <label id="window-end-row" hidden>End (exclusive)
+      <input id="window-end" placeholder="2026-06-01T11:00:00Z">
+    </label>
+    <label id="ip-row" hidden>Host IP (optional)
+      <input id="ip" placeholder="All hosts">
+    </label>
+    <label id="kind-row" hidden>Event kind (optional)
+      <input id="kind" placeholder="All kinds">
+    </label>
+    <label id="window-id-row" hidden>Window ID
+      <input id="window-id" inputmode="numeric">
+    </label>
+    <label id="event-row" hidden>Event ID
+      <input id="event" placeholder="From drift results">
+    </label>
+    <label id="note-row" hidden>Decision note
+      <input id="note" placeholder="Reason or work order">
+    </label>
+    <label id="baseline-row" hidden>Baseline snapshot
+      <input id="baseline" placeholder="File, timestamp or approved:line1">
+    </label>
+    <label id="latest-row" hidden>Latest snapshot
+      <input id="latest" placeholder="optional: default newest">
+    </label>
+    <label id="from-row" hidden>From snapshot
+      <input id="from" placeholder="optional: older snapshot">
+    </label>
+    <label id="to-row" hidden>To snapshot
+      <input id="to" placeholder="optional: newer snapshot">
+    </label>
+    <label id="history-action-row" hidden>History action
+      <select id="history-action">
+        <option value="list">List snapshots</option>
+        <option value="migrate">Save upgraded copy</option>
+      </select>
+    </label>
+    <label id="migrate-row" hidden>Source snapshot
+      <input id="migrate" placeholder="File, name or timestamp">
+    </label>
+    <label id="migration-out-row" hidden>New JSON file
+      <input id="migration-out" placeholder="New file outside history">
+    </label>
+    <label id="limit-row" hidden>Limit
+      <input id="limit" type="number" min="1" value="20">
+    </label>
+    <label id="snapshot-row" hidden>Snapshot
+      <input id="snapshot" placeholder="optional: default newest">
+    </label>
+    <label id="out-row" hidden>Output file
+      <input id="out" placeholder="optional: default under output/">
+    </label>
+    <label id="nodiff-row" hidden><input type="checkbox" id="nodiff"> Skip changes section</label>
+    <button type="submit" id="start">Start</button>
+    <button type="button" id="cancel" class="secondary" disabled>Cancel</button>
+  </form>
+
+  <section id="status-box" hidden>
+    <p>Job <code id="job-id"></code>: <strong id="job-status">starting</strong></p>
+    <progress id="progress" max="1" value="0"></progress>
+    <details id="logs" open><summary>Job log</summary><pre id="log"></pre></details>
+  </section>
+
+  <section id="result-box" hidden>
+    <header><h2 tabindex="-1" id="result-heading">Result</h2>
+      <button type="button" id="download" hidden>Save result JSON</button></header>
+    <div id="workspace"></div>
+    <div id="review-events"></div>
+    <details id="raw"><summary>JSON preview</summary><pre id="result"></pre></details>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+<script src="/static/workspace.js"></script>
+</body>
+</html>

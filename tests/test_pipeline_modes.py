@@ -7,7 +7,9 @@ import json
 import sys
 
 from ot_recon import main as main_module
+from ot_recon.core import engine as engine_module
 from ot_recon.core import history as history_module
+from ot_recon.core import fingerprinter
 from tests.test_passive import (
     _enip_list_identity, _udp_frame, _write_pcap,
 )
@@ -15,19 +17,19 @@ from tests.test_passive import (
 
 def test_active_scan_writes_matching_json_html_and_history(tmp_path, monkeypatch):
     output = tmp_path / "output"
-    monkeypatch.setattr(main_module, "OUTPUT_DIR", output)
+    monkeypatch.setattr(engine_module, "OUTPUT_DIR", output)
     monkeypatch.setattr(history_module, "HISTORY_DIR", output / "history")
-    monkeypatch.setattr(main_module, "_open_audit", lambda *a, **k: None)
-    monkeypatch.setattr(main_module, "clear_artifacts", lambda: None)
-    monkeypatch.setattr(main_module, "get_nmap_version", lambda: "7.94")
-    monkeypatch.setattr(main_module, "discover_hosts", lambda *a, **k: ["10.0.0.1"])
-    monkeypatch.setattr(main_module, "scan_live_hosts", lambda *a, **k: None)
-    monkeypatch.setattr(main_module, "parse_results", lambda: [
+    monkeypatch.setattr(engine_module, "clear_artifacts", lambda: None)
+    monkeypatch.setattr(engine_module, "get_nmap_version", lambda: "7.94")
+    monkeypatch.setattr(engine_module, "discover_hosts", lambda *a, **k: ["10.0.0.1"])
+    monkeypatch.setattr(engine_module, "scan_live_hosts", lambda *a, **k: None)
+    monkeypatch.setattr(engine_module, "parse_results", lambda: [
         {"ip": "10.0.0.1", "ports": [
             {"port": 102, "state": "open", "service": "iso-tsap"},
         ]},
     ])
-    monkeypatch.setattr(main_module, "fingerprint", lambda data, *a, **k: data)
+    monkeypatch.setattr(fingerprinter, "_run_probe", lambda *a, **k: "SIMATIC\nModule: Test PLC\nVersion: 1.2")
+    monkeypatch.setattr(fingerprinter.s7, "query_s7_info", lambda *a, **k: {})
     monkeypatch.setattr(sys, "argv", [
         "ot-recon", "scan", "10.0.0.1", "--format", "all",
     ])
@@ -47,6 +49,9 @@ def test_active_scan_writes_matching_json_html_and_history(tmp_path, monkeypatch
 
     host = payload["hosts"][0]
     assert host["ip"] == "10.0.0.1"
+    assert host["identity_evidence"]["firmware"][0]["source"] == "s7-info"
+    assert snapshot["hosts"][0]["identity_evidence"] == host["identity_evidence"]
+    assert "Identity provenance" in html
     assert host["risk_severity"] in ("Critical", "High")
     assert host["risks"]
     assert "10.0.0.1" in html and "Asset Inventory" in html
@@ -60,9 +65,12 @@ def test_passive_capture_writes_matching_json_html_and_history(tmp_path, monkeyp
     output = tmp_path / "output"
     capture = _write_pcap(
         tmp_path / "plant.pcap",
-        [_udp_frame("192.168.10.5", "192.168.10.1", 44818, 52000, _enip_list_identity())],
+        [_udp_frame("192.168.10.5", "192.168.10.1", 44818, 52000, _enip_list_identity(name))
+         for name in (b"1756-L61", b"1756-L62")],
     )
-    monkeypatch.setattr(main_module, "OUTPUT_DIR", output)
+    with capture.open("ab") as stream:
+        stream.write(b"partial")
+    monkeypatch.setattr(engine_module, "OUTPUT_DIR", output)
     monkeypatch.setattr(history_module, "HISTORY_DIR", output / "history")
     monkeypatch.setattr(sys, "argv", [
         "ot-recon", "passive", "--pcap", str(capture), "--format", "all",
@@ -83,9 +91,21 @@ def test_passive_capture_writes_matching_json_html_and_history(tmp_path, monkeyp
 
     host = payload["hosts"][0]
     assert host["ip"] == "192.168.10.5"
+    assert host["identity_conflicts"]["model"] == ["1756-L61", "1756-L62"]
+    assert snapshot["hosts"][0]["identity_conflicts"] == host["identity_conflicts"]
+    assert any("Conflicting model" in gap for gap in host["coverage"]["gaps"])
+    assert "Identity conflict for model" in html
     assert host["risks"]
     assert payload["scan"]["mode"] == "passive"
     assert snapshot["scan"]["mode"] == "passive"
+    assert snapshot["scan"]["target"] == str(capture)
+    quality = snapshot["scan"]["passive"]["quality"]
+    assert quality == payload["scan"]["passive"]["quality"]
+    assert quality["decoded"] == 2 and quality["short_records"] == 1
+    assert "Capture quality" in html and "Incomplete final records" in html
+    assert "Offline capture analysis" in html and "ping sweep" not in html
+    diff = history_module.compare_snapshots(snapshot, snapshot)
+    assert any("Incomplete final records" in reason for reason in diff["limitations"])
     assert snapshot["schema_version"] == history_module.SCHEMA_VERSION
     assert snapshot["hosts"][0]["ip"] == host["ip"]
     assert snapshot["hosts"][0]["risk_severity"] == host["risk_severity"]

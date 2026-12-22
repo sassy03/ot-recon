@@ -3,6 +3,7 @@ import pytest
 from unittest.mock import patch
 
 from ot_recon import main as main_module
+from ot_recon.core import engine as engine_module
 
 
 def _run_main(argv, tmp_path):
@@ -14,20 +15,21 @@ def _run_main(argv, tmp_path):
     mocks = {}
 
     with patch.object(sys, "argv", ["ot-recon"] + argv), \
-         patch.object(main_module, "discover_hosts", return_value=["10.0.0.1"]) as m_discover, \
-         patch.object(main_module, "scan_live_hosts") as m_scan, \
-         patch.object(main_module, "parse_results", return_value=[{"ip": "10.0.0.1", "ports": []}]) as m_parse, \
-         patch.object(main_module, "enrich", side_effect=lambda d: d) as m_enrich, \
-         patch.object(main_module, "fingerprint", side_effect=lambda d, *a, **kw: d) as m_fp, \
-         patch.object(main_module, "classify", side_effect=lambda d: d) as m_classify, \
-         patch.object(main_module, "assess_risk", side_effect=lambda d, *a, **kw: d) as m_risk, \
+         patch.object(engine_module, "discover_hosts", return_value=["10.0.0.1"]) as m_discover, \
+         patch.object(engine_module, "scan_live_hosts") as m_scan, \
+         patch.object(engine_module, "parse_results", return_value=[{"ip": "10.0.0.1", "ports": []}]) as m_parse, \
+         patch.object(engine_module, "enrich", side_effect=lambda d: d) as m_enrich, \
+         patch.object(engine_module, "fingerprint", side_effect=lambda d, *a, **kw: d) as m_fp, \
+         patch.object(engine_module, "classify", side_effect=lambda d: d) as m_classify, \
+         patch.object(engine_module, "assess_risk", side_effect=lambda d, *a, **kw: d) as m_risk, \
          patch.object(main_module, "generate_report") as m_report, \
-         patch.object(main_module, "export_json") as m_json, \
-         patch.object(main_module, "export_csv") as m_csv, \
+         patch.object(engine_module, "export_json") as m_json, \
+         patch.object(engine_module, "export_csv") as m_csv, \
          patch.object(main_module.history, "save_snapshot") as m_snapshot, \
-         patch.object(main_module, "export_html") as m_html, \
-         patch.object(main_module, "clear_artifacts") as m_clear, \
-         patch.object(main_module, "get_nmap_version", return_value="7.94"), \
+         patch.object(engine_module, "export_html") as m_html, \
+         patch.object(engine_module, "clear_artifacts") as m_clear, \
+         patch.object(engine_module, "get_nmap_version", return_value="7.94"), \
+         patch.object(engine_module, "OUTPUT_DIR", tmp_path), \
          patch.object(main_module, "OUTPUT_DIR", tmp_path):
 
         main_module.main()
@@ -46,7 +48,7 @@ def test_scan_with_no_target_errors_via_argparse(capsys):
     SystemExit(2), rather than a custom message."""
 
     with patch.object(sys, "argv", ["ot-recon", "scan"]), \
-         patch.object(main_module, "discover_hosts") as m_discover:
+         patch.object(engine_module, "discover_hosts") as m_discover:
         with pytest.raises(SystemExit):
             main_module.main()
 
@@ -314,7 +316,7 @@ def _assert_refused_without_touching_network(argv, tmp_path, capsys, fragment):
 
 def test_public_target_is_refused_before_any_scanning(tmp_path, capsys):
     from unittest.mock import patch as _patch
-    with _patch.object(main_module, "discover_hosts") as disc:
+    with _patch.object(engine_module, "discover_hosts") as disc:
         with pytest.raises(SystemExit) as exc:
             with _patch.object(sys, "argv", ["ot-recon", "scan", "8.8.8.0/24"]):
                 main_module.main()
@@ -437,7 +439,8 @@ def test_unwritable_audit_log_refuses_to_scan_rather_than_running_unaudited(tmp_
     blocker.write_text("x")
 
     from unittest.mock import patch as _patch
-    with _patch.object(main_module, "AUDIT_DIR", blocker / "audit"):
+    with _patch.object(main_module, "AUDIT_DIR", blocker / "audit"), \
+         _patch.object(engine_module, "AUDIT_DIR", blocker / "audit"):
         with pytest.raises(SystemExit) as exc:
             _run_main(["scan", "10.0.0.0/24"], tmp_path)
 
@@ -455,9 +458,9 @@ def test_audit_logging_is_switched_off_even_if_the_pipeline_crashes(tmp_path):
     from unittest.mock import patch as _patch
     from ot_recon.core import runner as _runner
     with _patch.object(sys, "argv", ["ot-recon", "scan", "10.0.0.0/24"]), \
-         _patch.object(main_module, "discover_hosts", side_effect=RuntimeError("boom")), \
-         _patch.object(main_module, "clear_artifacts"), \
-         _patch.object(main_module, "get_nmap_version", return_value=None):
+         _patch.object(engine_module, "discover_hosts", side_effect=RuntimeError("boom")), \
+         _patch.object(engine_module, "clear_artifacts"), \
+         _patch.object(engine_module, "get_nmap_version", return_value=None):
         with pytest.raises(RuntimeError):
             main_module.main()
     assert _runner.audit_path() is None
@@ -468,11 +471,11 @@ def test_audit_logging_is_switched_off_even_if_the_pipeline_crashes(tmp_path):
 def test_artifacts_cleared_before_discovery(tmp_path):
     order = []
     from unittest.mock import patch as _patch
-    with _patch.object(main_module, "clear_artifacts", side_effect=lambda: order.append("clear")), \
-         _patch.object(main_module, "discover_hosts", side_effect=lambda *a, **k: order.append("discover") or []), \
-         _patch.object(main_module, "scan_live_hosts"), \
-         _patch.object(main_module, "parse_results", return_value=[]), \
-         _patch.object(main_module, "get_nmap_version", return_value=None), \
+    with _patch.object(engine_module, "clear_artifacts", side_effect=lambda: order.append("clear")), \
+         _patch.object(engine_module, "discover_hosts", side_effect=lambda *a, **k: order.append("discover") or []), \
+         _patch.object(engine_module, "scan_live_hosts"), \
+         _patch.object(engine_module, "parse_results", return_value=[]), \
+         _patch.object(engine_module, "get_nmap_version", return_value=None), \
          _patch.object(main_module, "generate_report"), \
          _patch.object(main_module.history, "save_snapshot"), \
          _patch.object(sys, "argv", ["ot-recon", "scan", "10.0.0.0/24"]):
@@ -486,13 +489,13 @@ def test_hosts_not_discovered_this_run_never_reach_the_fingerprinter(tmp_path):
     nothing used to actively probe the previous run's hosts."""
     from unittest.mock import patch as _patch
     leaked = {}
-    with _patch.object(main_module, "discover_hosts", return_value=["10.0.0.1"]), \
-         _patch.object(main_module, "scan_live_hosts"), \
-         _patch.object(main_module, "clear_artifacts"), \
-         _patch.object(main_module, "get_nmap_version", return_value=None), \
-         _patch.object(main_module, "parse_results", return_value=[
+    with _patch.object(engine_module, "discover_hosts", return_value=["10.0.0.1"]), \
+         _patch.object(engine_module, "scan_live_hosts"), \
+         _patch.object(engine_module, "clear_artifacts"), \
+         _patch.object(engine_module, "get_nmap_version", return_value=None), \
+         _patch.object(engine_module, "parse_results", return_value=[
              {"ip": "10.0.0.1", "ports": []}, {"ip": "10.9.9.9", "ports": []}]), \
-         _patch.object(main_module, "fingerprint", side_effect=lambda d, *a, **k: leaked.setdefault("ips", [h["ip"] for h in d]) and d), \
+         _patch.object(engine_module, "fingerprint", side_effect=lambda d, *a, **k: leaked.setdefault("ips", [h["ip"] for h in d]) and d), \
          _patch.object(main_module, "generate_report"), \
          _patch.object(main_module.history, "save_snapshot"), \
          _patch.object(sys, "argv", ["ot-recon", "scan", "10.0.0.0/24"]):
@@ -574,8 +577,8 @@ def _write_snapshot(name, hosts, scan=None):
 def _run_report(argv, tmp_path):
     from unittest.mock import patch as _patch
     with _patch.object(sys, "argv", ["ot-recon", "report"] + argv), \
-         _patch.object(main_module, "export_html") as m_html, \
-         _patch.object(main_module, "OUTPUT_DIR", tmp_path):
+         _patch.object(engine_module, "export_html") as m_html, \
+         _patch.object(engine_module, "OUTPUT_DIR", tmp_path):
         main_module.main()
     return m_html
 
@@ -715,7 +718,7 @@ def test_demo_command_writes_report_without_scanning(tmp_path):
     out = tmp_path / "demo.html"
 
     with patch.object(sys, "argv", ["ot-recon", "demo", "--out", str(out)]), \
-         patch.object(main_module, "discover_hosts") as m_discover:
+         patch.object(engine_module, "discover_hosts") as m_discover:
         main_module.main()
 
     m_discover.assert_not_called()
@@ -726,10 +729,8 @@ def test_demo_command_writes_report_without_scanning(tmp_path):
 
 
 def test_demo_command_default_path_uses_output_dir(tmp_path):
-    from ot_recon.core import demo
-
     with patch.object(sys, "argv", ["ot-recon", "demo"]), \
-         patch.object(demo, "OUTPUT_DIR", tmp_path):
+         patch.object(engine_module, "OUTPUT_DIR", tmp_path):
         main_module.main()
 
     assert (tmp_path / "demonstration_ot_recon_report.html").is_file()

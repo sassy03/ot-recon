@@ -1,7 +1,7 @@
 """
 scripts/generate_demo_report.py
 Generates a comprehensive demonstration HTML report showcasing all OT-Recon
-capabilities: Purdue ISA-95 model, IEC 62443 compliance matrix, visual chassis
+capabilities: Purdue ISA-95 model, IEC 62443 evidence alignment, visual chassis
 rack layout, native protocol deep inspection (CIP, S7comm, Modbus MEI), and
 operational risk alerts.
 
@@ -25,7 +25,7 @@ def main():
     print("[*] Generating industrial reconnaissance dataset with full capabilities...")
     print(f"[*] Assessed {len(hosts)} industrial assets across Purdue Levels 1, 2, and 3.")
     for h in hosts:
-        print(f"    - {h['ip']} ({h.get('type')}) -> Risk Score: {h.get('risk_score')}/100, Sev: {h.get('risk_severity')}")
+        print(f"    - {h['ip']} ({h.get('type')}) -> Host triage: {h.get('risk_score')}/100, Sev: {h.get('risk_severity')}")
 
     print(f"[*] Rendering HTML report to: {report_path}")
     print(f"[+] Demonstration report successfully written: {report_path}")

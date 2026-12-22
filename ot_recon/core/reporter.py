@@ -3,6 +3,11 @@ from rich.markup import escape as _e
 from rich.table import Table
 from rich import box
 
+from ot_recon.core import assurance, iec62443
+from ot_recon.core.coverage import cve_lines, cve_source
+from ot_recon.core.identity import source_label
+from ot_recon.core.drift import evidence_notes, format_lines
+
 # Explicit width rather than auto-detecting the terminal: headless/CI
 # environments and narrow terminals otherwise truncate IP/vendor columns
 # into unreadable ellipses.
@@ -42,7 +47,7 @@ def generate_report(data):
     table.add_column("Firmware")
     table.add_column("Confidence")
     table.add_column("Protocols")
-    table.add_column("Risk")
+    table.add_column("Severity / triage")
     table.add_column("Findings")
 
     ot_assets = 0
@@ -106,6 +111,22 @@ def generate_report(data):
         table.add_row(*row)
 
     console.print(table)
+    if any((h.get("score_explanation") or {}).get("model") for h in sorted_data):
+        console.print("Host triage uses the highest eligible severity band. Zero does not establish safety. "
+                      "Review coverage, pending matches and site consequences.")
+
+    for host in sorted_data:
+        for line in cve_lines(host):
+            console.print(f"{host['ip']} {line}", markup=False)
+        conflicts = host.get("identity_conflicts") or {}
+        for field, values in sorted(conflicts.items()):
+            console.print(f"{host['ip']} Identity conflict for {field}: " + " | ".join(map(str, values)),
+                          style="bold yellow", markup=False)
+        for field, rows in sorted((host.get("identity_evidence") or {}).items()):
+            for row in rows:
+                console.print(f"  {host['ip']} {field}={row['value']}  "
+                              f"{source_label(row)} ({row['kind']}, count {row['count']})",
+                              markup=False)
 
     # --- Detailed findings, one block per host with any risk (sorted by risk_score) ---
     hosts_with_findings = [h for h in sorted_data if h.get("risks")]
@@ -117,8 +138,16 @@ def generate_report(data):
             score = host.get("risk_score", 0)
             console.print(
                 f"\n[bold]{_e(str(host['ip']))}[/bold] ({_e(str(host.get('type', '-')))}, {_e(str(host.get('vendor') or 'vendor unknown'))}) "
-                f"- [bold]Risk Score: {score}/100[/bold]"
+                f"- [bold]Host score: {score}/100[/bold]"
             )
+            explanation = host.get("score_explanation") or {}
+            if explanation.get("model"):
+                console.print(f"  {explanation['model']} | {explanation['method']} | "
+                              f"pending: {explanation['review_count']} | "
+                              f"highest pending: {explanation.get('review_peak') or 'none'}", markup=False)
+                for part in explanation["contributions"]:
+                    state = "driver" if part["index"] in explanation["drivers"] else part["state"]
+                    console.print(f"  {state} / {part['rule']} / {part['severity']} / {part['reason']}", markup=False)
             if host.get("summary"):
                 console.print(f"  [italic dim]{_e(str(host['summary']))}[/italic dim]")
 
@@ -146,6 +175,8 @@ def generate_report(data):
                 if impact or likelihood:
                     line += f"\n        [dim]Impact: {_e(str(impact or '-'))} | Likelihood: {_e(str(likelihood or '-'))}[/dim]"
 
+                if cve_source(r):
+                    line += f"  [dim]{cve_source(r)}[/dim]"
                 if r.get("detection"):
                     line += f"\n        [dim]Detection: {_e(str(r['detection']))}[/dim]"
 
@@ -204,6 +235,18 @@ def generate_diff_report(diff, old_ts=None, new_ts=None):
 
     console.print(f"\n[bold cyan]{header}[/bold cyan]\n")
 
+    if diff.get("reviewed_drift"):
+        for line in format_lines(diff["reviewed_drift"]):
+            console.print(line, markup=False)
+        return
+
+    if diff.get("assurance"):
+        console.print(assurance.summary(diff["assurance"]), markup=False)
+    for reason in diff.get("limitations", []):
+        console.print(f"Limited comparison: {reason}", markup=False)
+    for ip in diff.get("unobserved_hosts", []):
+        console.print(f"Host not observed: {ip}", markup=False)
+
     if diff["new_hosts"]:
         console.print(f"[bold green]+ New hosts ({len(diff['new_hosts'])})[/bold green]")
         for ip in diff["new_hosts"]:
@@ -222,6 +265,9 @@ def generate_diff_report(diff, old_ts=None, new_ts=None):
         for ip, change in host_changes.items():
             console.print(f"\n[bold]{ip}[/bold]")
 
+            for _, note in evidence_notes(change):
+                console.print(f"  {note}", markup=False)
+
             if "severity_change" in change:
                 old_sev, new_sev = change["severity_change"]
                 old_style = SEVERITY_STYLE.get(old_sev, "white")
@@ -231,7 +277,7 @@ def generate_diff_report(diff, old_ts=None, new_ts=None):
                     f"-> [{new_style}]{new_sev}[/{new_style}]"
                 )
 
-            for field in ("vendor", "model", "firmware"):
+            for field in ("vendor", "model", "firmware", "serial_number"):
                 key = f"{field}_change"
                 if key in change:
                     old_val, new_val = change[key]
@@ -254,7 +300,10 @@ def generate_diff_report(diff, old_ts=None, new_ts=None):
                 cve = f" ({f['cve']})" if f.get("cve") else ""
                 console.print(f"  [dim]- resolved: {f['finding']}{cve}[/dim]")
 
-    if not diff["new_hosts"] and not diff["removed_hosts"] and not host_changes:
+    if not (diff.get("assurance") or diff["new_hosts"] or diff["removed_hosts"] or host_changes or diff.get("unobserved_hosts")):
+        if diff.get("limitations"):
+            console.print("No differences observed in available evidence.")
+            return
         console.print("[green]No changes detected since the previous scan.[/green]")
 
 
@@ -297,13 +346,34 @@ def print_segmentation_summary(data, scan_ctx):
     ) or "-"
     console.print(f"Zones: {zone_counts}; unzoned hosts: {seg.get('unzoned', 0)}")
 
+    review = scan_ctx.get("assurance") or {}
+    if review:
+        missing = sum(c["status"] == "insufficient_evidence" for c in review["conduits"])
+        expired = sum(e["status"] == "expired" for e in review["exceptions"])
+        console.print(f"Policy {review['revision'][:12]} | {review['basis']} | "
+                      f"{missing} conduits without evidence | {expired} expired exceptions", markup=False)
     violations = seg.get("violations", 0)
     violation_style = "red" if violations else "green"
     console.print(
         f"Conduits declared: {seg.get('conduits_declared', 0)}; "
-        f"cross-zone flows checked: {seg.get('flows_checked', 0)}; "
+        f"cross-zone flows checked: {review.get('crossings', seg.get('flows_checked', 0))}; "
         f"violations: [{violation_style}]{violations}[/{violation_style}]"
     )
 
     for note in (scan_ctx or {}).get("segmentation_notes", []):
         console.print(f"  [yellow]![/yellow] {_e(note)}")
+
+
+def print_alignment(data, scan_ctx):
+    assessment = iec62443.assess(data, scan_ctx)
+    console.print("[bold]IEC 62443 Evidence and Control Alignment[/bold]")
+    console.print("Review guidance only. No conformity or security level determination.")
+    for note in assessment["limitations"]:
+        console.print(note, markup=False)
+    for row in assessment["requirements"]:
+        console.print(f"{row['id']}  {row['name']} | {row['status']}", markup=False)
+        for item in row["evidence"][:2]:
+            console.print(f"  {item['ip'] or 'Assessment'} [{item['source']}] {item['detail']}", markup=False)
+        if len(row["evidence"]) > 2:
+            console.print(f"  {len(row['evidence']) - 2} additional observations in HTML or JSON.")
+        console.print(f"  {row['recommendation']}", markup=False)

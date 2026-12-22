@@ -94,7 +94,7 @@ def test_vendor_inferred_from_port_signature_is_flagged():
 
 
 def test_protocols_without_a_probe_are_called_out():
-    for proto, port in (("Modbus", 502), ("DNP3", 20000), ("OPC UA", 4840)):
+    for proto, port in (("DNP3", 20000), ("OPC UA", 4840)):
         gaps = _gaps(_host(services=[_svc(port, proto)]))
         assert any(proto in g and "no read-only identification probe" in g for g in gaps), proto
 
@@ -181,3 +181,32 @@ def test_annotate_attaches_coverage_and_counts():
     assert out is data
     assert data[0]["coverage"]["status"] == "n/a" and data[1]["coverage"]["status"] == "limited"
     assert ctx["coverage"]["host_status_counts"] == {"full": 0, "partial": 0, "limited": 1, "n/a": 1}
+
+
+def test_modbus_coverage_is_per_host_and_per_protocol():
+    service = _svc(502, "Modbus")
+    good = _host(services=[service], vendor="Acme", probes=[_probe("native-modbus-mei", "data")])
+    missing = _host(services=[service], vendor="Acme", probes=[_probe("native-cip-identity", "data")])
+    assert not any("Modbus" in g for g in _gaps(good))
+    assert any("Modbus detected without" in g for g in _gaps(missing))
+    gaps = coverage.build_scan_coverage([good, missing], _ctx())["gaps"]
+    assert any("Modbus found on 1 host(s)" in g for g in gaps)
+
+
+def test_passive_coverage_uses_protocol_specific_observations():
+    from ot_recon.core import enricher, passive
+    from tests.test_passive import _modbus_device_id
+    ctx = _ctx(mode="passive", udp_scanned=False)
+    packet = {"src": "10.0.0.1", "sport": 502, "transport": "tcp", "payload": _modbus_device_id()}
+    host, = enricher.enrich(passive.analyse([packet]))
+    coverage.annotate([host], ctx)
+    checks = host["coverage"]["checks"]
+    assert any(c["check"] == "Passive service observation" for c in checks)
+    assert any(c["check"].startswith("Modbus") and c["status"] == "completed" for c in checks)
+    assert not any("Modbus" in g or "--udp" in g for g in ctx["coverage"]["gaps"])
+    host["identity_evidence"] = {"model": [{"source": "passive:EtherNet/IP:44818/udp", "kind": "observed"}]}
+    assert any("Modbus detected without" in g for g in _gaps(host, ctx))
+    # Standalone callers may only have the host from an older snapshot.
+    standalone = coverage.build_host_coverage(host)
+    assert standalone["checks"][0]["check"] == "Passive service observation"
+    assert any("captured reply" in g for g in standalone["gaps"])

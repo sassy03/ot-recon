@@ -1,0 +1,180 @@
+// Render local job data as text. Device strings and operator notes are untrusted.
+function element(tag, text, className) {
+  const item = document.createElement(tag);
+  if (text !== undefined) item.textContent = String(text);
+  if (className) item.className = className;
+  return item;
+}
+
+function prepare(command, args = {}) {
+  $("command").value = command;
+  $("note").value = "";
+  $("capture").value = "";
+  $("out").value = "";
+  for (const [name, value] of Object.entries(args)) $(name).value = String(value ?? "");
+  syncForm();
+  $("job-form").scrollIntoView({block: "center"});
+  $("start").focus();
+}
+
+$("theme").onclick = () => document.documentElement.classList.toggle("light");
+$("fleet").onclick = () => prepare("assets", {"asset-action": "fleet"});
+$("inventory").onclick = () => prepare("assets", {"asset-action": "list"});
+$("queue").onclick = () => prepare("assets", {"asset-action": "conflicts"});
+$("archive").onclick = () => prepare("history", {"history-action": "list"});
+$("approvals").onclick = () => prepare("review", {action: "list"});
+$("verify").onclick = () => prepare("evidence", {"evidence-action": "verify"});
+
+function buttons(actions) {
+  const box = element("div", undefined, "actions");
+  for (const [title, handler] of Object.entries(actions)) {
+    const button = element("button", title);
+    button.type = "button";
+    button.onclick = handler;
+    box.append(button);
+  }
+  return box;
+}
+
+function details(label, value) {
+  const panel = element("details");
+  panel.append(element("summary", label), element("pre", JSON.stringify(value, null, 2)));
+  return panel;
+}
+
+function table(title, columns, rows, cells) {
+  const heading = element("h3", title + " (" + rows.length + ")");
+  const label = element("label", "Filter " + title.toLowerCase());
+  const input = element("input");
+  label.append(input);
+  const scroll = element("div", undefined, "scroll");
+  const grid = element("table");
+  const head = grid.createTHead().insertRow();
+  for (const column of columns) head.append(element("th", column));
+  const body = grid.createTBody();
+  const more = element("button", "Show more");
+  let limit = 50;
+  function paint() {
+    body.replaceChildren();
+    const query = input.value.trim().toLowerCase();
+    const matching = query ? rows.filter(row => JSON.stringify(row).toLowerCase().includes(query)) : rows;
+    heading.textContent = title + " (" + matching.length + " / " + rows.length + ")";
+    for (const row of matching.slice(0, limit)) {
+      const tr = body.insertRow();
+      for (const value of cells(row)) tr.insertCell().append(value ?? "-");
+    }
+    more.hidden = limit >= matching.length;
+  }
+  input.oninput = () => { limit = 50; paint(); };
+  more.onclick = () => { limit += 50; paint(); };
+  paint();
+  scroll.append(grid);
+  $("workspace").append(heading, label, scroll, more);
+}
+
+function compareRows(rows) {
+  if (rows.length < 2) return;
+  const box = element("div", undefined, "comparison");
+  for (const [label, index] of [["Earlier", 0], ["Later", rows.length - 1]]) {
+    const panel = element("label", label + " observation");
+    const picker = element("select");
+    const view = element("pre");
+    rows.forEach(row => picker.append(element("option", "#" + row.observation + " / " + row.source)));
+    picker.selectedIndex = index;
+    const refresh = () => {
+      const row = rows[picker.selectedIndex];
+      view.textContent = JSON.stringify({ip: row.ip, score: row.score, score_model: row.score_model, ...row.evidence}, null, 2);
+    };
+    picker.onchange = refresh;
+    refresh();
+    panel.append(picker, view);
+    box.append(panel);
+  }
+  $("workspace").append(element("h3", "Compare observations"), box);
+}
+
+function renderWorkspace(command, data) {
+  const box = $("workspace");
+  box.replaceChildren();
+  $("logs").open = false;
+  $("result-heading").textContent = [command, data?.site, data?.id].filter(Boolean).join(" / ");
+  $("download").hidden = false;
+  $("download").onclick = () => {
+    const link = element("a");
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type: "application/json"}));
+    link.download = "ot-recon-" + command + ".json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  };
+  if (!data) return;
+  const asset = (action, id, extra = {}) => prepare("assets", {
+    site: data.site, "asset-action": action, "asset-id": id, ...extra
+  });
+  if (data.sites) table("Sites", ["Site", "Runs", "Active", "Retired", "Pending", "Actions"], data.sites,
+    r => [r.site, r.runs, r.active, r.retired, r.pending, buttons({
+      Assets: () => asset("list", "", {site: r.site}), Archive: () => asset("runs", "", {site: r.site}),
+      Baselines: () => asset("baselines", "", {site: r.site})
+    })]);
+  if (data.runs) table("Site archive", ["Run", "Time", "Source", "Storage", "Actions"], data.runs,
+    r => [r.run, r.stamp, r.source, r.compressed == null ? "Replay required" : r.compressed ? "Compressed" : "Raw",
+      buttons({Approve: () => asset("approve", "", {run: r.run, name: ""}),
+        Compare: () => asset("compare", "", {run: r.run, name: ""})})]);
+  if (data.assets) table("Assets", ["ID", "Status", "Address", "Observations", "Investigate"], data.assets,
+    r => [r.id, r.status, r.latest_ip, r.observations, buttons({
+      Timeline: () => asset("timeline", r.id), Risks: () => asset("risks", r.id),
+      Criticality: () => asset("criticality", r.id)
+    })]);
+  if (Array.isArray(data.pending) || Array.isArray(data.observations)) {
+    table("Identity evidence", ["Observation", "Address", "Asset", "Reason", "Evidence", "Review"],
+      data.pending || data.observations, r => [r.observation, r.ip, r.asset, r.reason,
+        details("Sources", r), r.asset ? buttons({Timeline: () => asset("timeline", r.asset)}) :
+          buttons({Associate: () => asset("confirm", "", {observation: r.observation}),
+            Separate: () => asset("separate", "", {observation: r.observation})})]);
+  }
+  if (data.timeline) {
+    compareRows(data.timeline);
+    table("Lifecycle", ["Observation", "Address", "Score", "Model", "Transitions", "Source"], data.timeline,
+      r => [r.observation, r.ip, r.score, r.score_model || "unversioned", r.events.map(e => e.kind + " " + (e.field || "")).join(", "),
+        details(r.source, r)]);
+    table("Decision journal", ["When", "Operator", "Action", "Details"], data.journal,
+      r => [r.recorded, r.operator, r.kind, details("Record", r)]);
+  }
+  if (data.findings && command === "assets") {
+    box.append(element("p", "Operational criticality / " + (data.criticality || "Unassigned")),
+      details("Score and coverage", {score: data.score, coverage: data.coverage}));
+    table("Risk register", ["Finding", "Severity", "State", "Evidence", "Action"], data.findings,
+      r => [r.detail.finding, r.detail.severity, r.state, details("Review", r),
+        buttons({Decide: () => asset("disposition", data.id, {observation: data.observation,
+          state: "reviewed", finding: r.finding, owner: r.decision?.owner || "", until: ""})})]);
+  }
+  if (data.snapshots) table("Snapshots", ["Time", "Hosts", "High or critical", "Actions"], data.snapshots,
+    r => [r.timestamp, r.hosts, r.high_severity, buttons({
+      Reconcile: () => prepare("assets", {"asset-action": "reconcile", snapshot: r.path}),
+      Package: () => prepare("evidence", {"evidence-action": "pack", snapshot: r.path})
+    })]);
+  if (data.baselines) table("Baselines", ["Name", "Status", "Actions"], data.baselines,
+    r => [r.name, r.revoked ? "Revoked" : "Approved", command === "assets" ? buttons({
+      Compare: () => asset("compare", "", {name:r.name, run:""}),
+      Revoke: () => asset("revoke", "", {name:r.name})
+    }) : buttons({
+      History: () => prepare("review", {action: "show", name: r.name}),
+      Compare: () => prepare("drift", {baseline: "approved:" + r.name, latest: ""})
+    })]);
+  const events = data.drift?.events || data.reviewed_drift?.events || data.scan?.change_review?.events;
+  if (events) table("Changes", ["Address", "Severity", "Change", "Maintenance", "Evidence"], events,
+    r => [r.ip, r.severity, r.summary, r.maintenance, details("Review", r)]);
+  if (data.iec62443) {
+    const alignment = data.iec62443;
+    box.append(element("p", "Review guidance only. No conformity or security level determination."));
+    for (const limit of alignment.limitations) box.append(element("p", limit));
+    table("IEC 62443 evidence and control alignment",
+      ["Topic", "Evidence status", "Observations", "Manual verification"], alignment.requirements,
+      r => [r.id + " / " + r.name, r.status,
+        r.evidence.length ? details("Sources (" + r.evidence.length + ")", r.evidence) : "No recorded evidence",
+        r.recommendation]);
+  }
+  const policy = data.assurance || data.scan?.assurance || data.drift?.assurance;
+  if (policy) box.append(details("Segmentation assurance", policy));
+  $("raw").open = !box.childElementCount;
+  $("result-heading").focus();
+}

@@ -322,6 +322,7 @@ def _correlate_local(host):
             "remediation_priority": priority_map.get(severity, "P4"),
             "related_ports": related_ports,
             "source": "local_db",
+            "retrieval": "local",
             "detection": detection,
         }
         if kev_entry:
@@ -371,6 +372,23 @@ def _normalize_nvd_query_model(model):
     return cleaned or m
 
 
+def _lookup_error(exc):
+    # Exception text may include request headers or credentials.
+    code = getattr(getattr(exc, "response", None), "status_code", None)
+    if isinstance(code, int):
+        return f"HTTP {code}" + {429: " (rate limited)", 403: " (access denied)",
+                                 401: " (authentication rejected)"}.get(code, "")
+    if isinstance(exc, RuntimeError) and "requests" in str(exc):
+        return "requests unavailable (install cve-live)"
+    if "timeout" in type(exc).__name__.lower():
+        return "request timed out"
+    if isinstance(exc, ConnectionError) or type(exc).__name__ == "ConnectionError":
+        return "connection failed (no route or service unavailable)"
+    if isinstance(exc, (ValueError, TypeError, AttributeError, KeyError)):
+        return "invalid response or request parameters"
+    return "NVD request failed"
+
+
 def _correlate_live(host, cve_config, known_cve_ids, verbose=False):
     """Supplement local findings with a live NVD lookup, cache-first.
     Never raises - any failure (no internet, timeout, bad response, rate
@@ -391,56 +409,73 @@ def _correlate_live(host, cve_config, known_cve_ids, verbose=False):
                 model = e.split(":", 1)[1].strip()
                 break
 
-    if not vendor or not model:
+    vendor = (vendor or "").strip()
+    model = (model or "").strip()
+    if any(x.lower() in ("", "-", "unknown", "n/a") for x in (vendor, model)):
         _set_status(host, "live", state="skipped", reason="vendor/model not identified")
         return []  # nothing specific enough to search NVD for
 
     query_model = _normalize_nvd_query_model(model)
 
     ttl_days = cve_config.get("cache_ttl_days", cve_cache.DEFAULT_TTL_DAYS)
-    cached = cve_cache.get_cached(vendor, query_model, ttl_days=ttl_days)
-
+    key = (cve_config.get("api_key") or "").strip() or None
+    status = {"key_configured": bool(key)}
+    refreshed = cve_config.get("_refreshed")
+    product = (vendor.casefold(), query_model.casefold())
+    refresh = cve_config.get("refresh") and (refreshed is None or product not in refreshed)
+    cached = None if refresh else cve_cache.get_cached(vendor, query_model, ttl_days=ttl_days)
     if cached is not None:
         raw_results = cached
-        _set_status(host, "live", state="cache_hit", results=len(raw_results))
+        status["state"] = "cache_hit"
+        retrieval = "cached"
     else:
         try:
             raw_results = nvd_client.query_nvd(
-                vendor, query_model,
-                api_key=cve_config.get("api_key"),
+                vendor, query_model, api_key=key,
                 timeout=cve_config.get("request_timeout", 30),
             )
-            cve_cache.set_cached(vendor, query_model, raw_results)
-            _set_status(host, "live", state="queried", results=len(raw_results))
-        except Exception as e:
+        except Exception as exc:
+            reason = _lookup_error(exc)
             if verbose:
-                print(f"[-] NVD live lookup failed for {vendor} {query_model}: {e}")
-            _set_status(host, "live", state="failed", reason=str(e)[:150])
+                print(f"[-] NVD lookup failed: {reason}")
+            _set_status(host, "live", state="failed", reason=reason, **status)
             return []
+        status["state"] = "queried"
+        retrieval = "live"
+        try:
+            cve_cache.set_cached(vendor, query_model, raw_results)
+        except (OSError, ValueError, TypeError):
+            status["cache_write_failed"] = True
+        else:
+            if refreshed is not None:
+                refreshed.add(product)
 
+    status.update(results=len(raw_results), duplicates=0, outside_range=0)
     findings = []
     firmware = host.get("firmware")
 
     for r in raw_results:
         if r["id"] in known_cve_ids:
+            status["duplicates"] += 1
             continue  # already covered by a curated local_db entry
 
         fw_match = _firmware_in_nvd_ranges(firmware, r.get("version_ranges"))
         if fw_match is False:
+            status["outside_range"] += 1
             continue  # firmware is outside all affected NVD cpeMatch ranges (patched)
 
         severity = r.get("severity") or "Medium"
         if fw_match is True:
             detection = "version_matched"
             likelihood = "High"
-            suffix = f" (NVD live match, firmware {firmware} in affected range)"
+            suffix = f" (NVD match, firmware {firmware} in affected range)"
             recommendation = (
                 f"Upgrade firmware per {r['id']} advisory and verify compensating controls."
             )
         else:
             detection = "external_unverified"
             likelihood = "Medium"
-            suffix = " (NVD live match, not firmware-verified)"
+            suffix = " (NVD match, not firmware-verified)"
             recommendation = (
                 f"Review NVD entry for {r['id']} and the linked advisory; "
                 f"verify applicability against the installed firmware version."
@@ -448,7 +483,7 @@ def _correlate_live(host, cve_config, known_cve_ids, verbose=False):
 
         kev_entry = _kev_match([r["id"]])
         finding = {
-            "finding": f"{r['title']}{suffix}",
+            "finding": f"{r.get('title') or r['id']}{suffix}",
             "severity": severity,
             "cve": r["id"],
             "advisory": r.get("advisory"),
@@ -457,7 +492,8 @@ def _correlate_live(host, cve_config, known_cve_ids, verbose=False):
             "recommendation": recommendation,
             "remediation_priority": _PRIORITY_MAP.get(severity, "P4"),
             "related_ports": [],
-            "source": "nvd_live",
+            "source": "nvd_live",  # Legacy provider ID, independent of cache use.
+            "retrieval": retrieval,
             "detection": detection,
         }
         if kev_entry:
@@ -465,6 +501,7 @@ def _correlate_live(host, cve_config, known_cve_ids, verbose=False):
             finding["kev_note"] = kev_entry.get("note") or "CISA KEV"
         findings.append(finding)
 
+    _set_status(host, "live", added=len(findings), **status)
     return findings
 
 
@@ -504,6 +541,8 @@ def _correlate_chassis_modules(host, cve_config, known_cve_ids, verbose=False):
             mod_known = seen_cves | _collect_known_cve_ids(mod_local)
             mod_live = _correlate_live(mod_host, cve_config, mod_known, verbose=verbose)
 
+        host["cve_status"].setdefault("modules", []).append(
+            {"slot": slot, **mod_host["cve_status"]})
         for f in mod_local + mod_live:
             f_cves = _collect_known_cve_ids([f])
             if f_cves and f_cves.issubset(seen_cves):
@@ -527,6 +566,7 @@ def correlate(host, cve_config=None, verbose=False):
     silently back to local-only on any error.
     """
 
+    host.setdefault("cve_status", {}).pop("modules", None)
     local_findings = _correlate_local(host)
 
     if not cve_config or not cve_config.get("live_lookup"):

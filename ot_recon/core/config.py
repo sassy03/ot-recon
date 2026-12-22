@@ -124,8 +124,8 @@ def load_config(extra_path=None):
     # Env var takes priority over a config file for the API key - keeps
     # credentials out of anything that might get committed to version
     # control. A key in a config file still works if that's preferred.
-    env_key = os.environ.get("NVD_API_KEY")
-    if env_key:
-        config["cve"]["api_key"] = env_key
+    env_key = os.environ.get("NVD_API_KEY", "").strip()
+    file_key = str(config["cve"].get("api_key") or "").strip()
+    config["cve"]["api_key"] = env_key or file_key or None
 
     return config

@@ -17,9 +17,10 @@
 
 import ipaddress
 from collections import Counter
-from datetime import datetime, timezone
+from contextlib import closing
 
 from ot_recon.core import pcap
+from ot_recon.core.identity import Observations, capture_time_ns
 from ot_recon.core.enricher import load_port_map
 from ot_recon.core.protocols import cip
 
@@ -64,6 +65,34 @@ _MODBUS_DEVICE_ID_OBJECTS = {
 }
 
 
+def read_capture(path, scope=None, check_cancelled=None):
+    """Stream the same file-wide diagnostics to CLI and job callers."""
+    stats = pcap.CaptureQuality()
+    with closing(pcap.read_packets(path, quality=stats, check_cancelled=check_cancelled)) as packets:
+        result = capture(packets, scope=scope)
+    quality = stats.summary()
+    quality["first_seen"] = capture_time_ns(stats.first_ts_ns)
+    quality["last_seen"] = capture_time_ns(stats.last_ts_ns)
+    result["quality"] = quality
+    return result
+
+
+def quality_line(quality):
+    start, end = quality["first_seen"], quality["last_seen"]
+    window = f"{start} to {end}" if start else "no usable timestamps"
+    return (f"Capture quality ({quality['format']}): {quality['decoded']}/{quality['records']} "
+            f"records decoded, {quality['skipped_records']} skipped, "
+            f"{quality['interfaces']} interface(s), {window}")
+
+
+def _timestamp_ns(packet):
+    if "ts_ns" in packet:
+        return packet["ts_ns"]
+    # Hand-built and older packet dictionaries used zero for untimed records.
+    ts = packet.get("ts")
+    return round(ts * 1_000_000_000) if ts else None
+
+
 def analyse(packets, scope=None):
     """Turn captured packets into host dicts only (see capture() for flows)."""
 
@@ -87,6 +116,8 @@ def capture(packets, scope=None):
     profinet_sources = Counter()
 
     for packet in packets:
+        timestamp = _timestamp_ns(packet)
+        interface = packet.get("capture_interface")
 
         if packet.get("ethertype") == pcap.ETHERTYPE_PROFINET and packet.get("src_mac"):
             profinet_sources[packet["src_mac"]] += 1
@@ -95,7 +126,9 @@ def capture(packets, scope=None):
         if arp and arp.get("ip"):
             if not _in_scope(arp["ip"], networks):
                 continue
-            host = _host(hosts, arp["ip"], packet.get("ts"))
+            host = _host(hosts, arp["ip"], timestamp)
+            if arp.get("mac"):
+                host["_identity"].record("passive:arp", {"mac": arp["mac"]}, capture_time_ns(timestamp), interface=interface)
             if arp.get("mac") and not host["mac"]:
                 host["mac"] = arp["mac"]
                 _note(host, f"ARP from {arp['mac']}")
@@ -110,7 +143,7 @@ def capture(packets, scope=None):
         if not _in_scope(src, networks):
             continue
 
-        host = _host(hosts, src, packet.get("ts"))
+        host = _host(hosts, src, timestamp)
         host["packets_observed"] += 1
 
         dst = packet.get("dst")
@@ -134,7 +167,11 @@ def capture(packets, scope=None):
             _note(host, observed["note"])
 
         if observed.get("identity"):
-            _apply_identity(host, observed["identity"])
+            identity = observed["identity"]
+            source = f"passive:{observed['protocol']}:{port}/{transport}"
+            host["_identity"].record(source, {**identity, "component_name": identity.get("product_name")},
+                                     capture_time_ns(timestamp), interface=interface)
+            _apply_identity(host, identity)
 
         # A reply or a well-known/privileged source port means the host offers
         # this service. Ephemeral source ports without either are client-side
@@ -156,7 +193,7 @@ def capture(packets, scope=None):
     for host in data:
         if host["mac"] and host["mac"] in profinet_sources:
             host["passive_protocols"] = sorted(set(host["passive_protocols"]) | {"PROFINET"})
-            host["evidence"].append(f"PROFINET DCP frames observed from {host['mac']}")
+            host["evidence"].append(f"PROFINET EtherType observed from {host['mac']}")
 
     data.sort(key=lambda h: ipaddress.ip_address(h["ip"]))
 
@@ -218,16 +255,16 @@ def _infer(packet):
         }
 
     if port == 102 and payload[:1] == b"\x03":
-        return {"service": "iso-tsap", "protocol": "S7", "identity": None, "reply": False, "note": "S7comm traffic observed"}
+        return {"service": "iso-tsap", "protocol": "S7", "identity": None, "reply": False, "note": "Possible S7 traffic (transport signature only)"}
 
     if payload[:2] == b"\x05\x64":
-        return {"service": None, "protocol": "DNP3", "identity": None, "reply": False, "note": "DNP3 traffic observed"}
+        return {"service": None, "protocol": "DNP3", "identity": None, "reply": False, "note": "Possible DNP3 traffic (signature only)"}
 
     if port == 2404 and payload[:1] == b"\x68":
-        return {"service": None, "protocol": "IEC 60870-5-104", "identity": None, "reply": False, "note": "IEC 60870-5-104 traffic observed"}
+        return {"service": None, "protocol": "IEC 60870-5-104", "identity": None, "reply": False, "note": "Possible IEC 60870-5-104 traffic (signature only)"}
 
     if port == 47808 and payload[:1] == b"\x81":
-        return {"service": None, "protocol": "BACnet", "identity": None, "reply": False, "note": "BACnet/IP traffic observed"}
+        return {"service": None, "protocol": "BACnet", "identity": None, "reply": False, "note": "Possible BACnet/IP traffic (signature only)"}
 
     if payload.startswith(b"SSH-"):
         banner = payload.split(b"\r\n")[0].decode("utf-8", errors="replace").strip()
@@ -242,17 +279,23 @@ def _infer(packet):
 def _enip_identity(payload):
     """Parse an EtherNet/IP ListIdentity reply into identity attributes."""
 
-    item_count = int.from_bytes(payload[24:26], "little")
-    if item_count < 1:
+    # Only attribute an unambiguous, completely captured identity item.
+    if len(payload) < 30 or payload[:2] != b"\x63\x00":
         return None
-
+    if int.from_bytes(payload[2:4], "little") != len(payload) - 24 or any(payload[8:12]):
+        return None
+    if int.from_bytes(payload[24:26], "little") != 1:
+        return None
     item_type = int.from_bytes(payload[26:28], "little")
     item_len = int.from_bytes(payload[28:30], "little")
-
-    if item_type != 0x000C:
+    if item_type != 0x000C or item_len != len(payload) - 30:
         return None
 
-    value = payload[30: 30 + item_len]
+    value = payload[30:]
+    # The counted product name must fit before the final state byte.
+    name_offset = 18 + 14
+    if len(value) <= name_offset or name_offset + 2 + value[name_offset] != len(value):
+        return None
 
     try:
         return cip.parse_identity_item(value, has_encap_header=True)
@@ -263,24 +306,31 @@ def _enip_identity(payload):
 def _modbus_device_id(payload):
     """Parse a Modbus/TCP Read Device Identification (0x2B / 0x0E) reply."""
 
-    if len(payload) < 15 or payload[7] != 0x2B or payload[8] != 0x0E:
+    if len(payload) < 14 or payload[2:4] != b"\x00\x00" or payload[7:9] != b"\x2b\x0e":
         return None
-
-    try:
-        object_count = payload[13]
-        offset = 14
-        fields = {}
-
-        for _ in range(object_count):
-            object_id = payload[offset]
-            length = payload[offset + 1]
-            value = payload[offset + 2: offset + 2 + length].decode("latin-1", errors="replace").strip()
-            offset += 2 + length
-
-            name = _MODBUS_DEVICE_ID_OBJECTS.get(object_id)
-            if name and value:
+    # Bound reads to the first ADU. A following TCP message cannot supply
+    # missing bytes of a truncated object in this one.
+    end = 6 + int.from_bytes(payload[4:6], "big")
+    if not 14 <= end <= len(payload):
+        return None
+    offset = 14
+    fields = {}
+    seen = set()
+    for _ in range(payload[13]):
+        if offset + 2 > end:
+            return None
+        object_id, length = payload[offset:offset + 2]
+        offset += 2
+        if object_id in seen or offset + length > end:
+            return None
+        seen.add(object_id)
+        name = _MODBUS_DEVICE_ID_OBJECTS.get(object_id)
+        if name:
+            value = payload[offset:offset + length].decode("latin-1").strip()
+            if value:
                 fields[name] = value
-    except IndexError:
+        offset += length
+    if offset != end:
         return None
 
     if not fields:
@@ -324,8 +374,11 @@ def _host(hosts, ip, ts):
     host = hosts.get(ip)
 
     if host is not None:
-        if ts:
-            host["_last_seen"] = max(host["_last_seen"], ts)
+        if ts is not None:
+            if host["_first_seen"] is None or ts < host["_first_seen"]:
+                host["_first_seen"] = ts
+            if host["_last_seen"] is None or ts > host["_last_seen"]:
+                host["_last_seen"] = ts
         return host
 
     host = {
@@ -348,6 +401,7 @@ def _host(hosts, ip, ts):
         "probes": [],
         "passive_protocols": [],
         "packets_observed": 0,
+        "_identity": Observations(),
         "_ports": {},
         "_first_seen": ts,
         "_last_seen": ts,
@@ -391,11 +445,12 @@ def _finish(host):
         "probes": host["probes"],
         "passive_protocols": sorted(host["passive_protocols"]),
         "packets_observed": host["packets_observed"],
-        "first_seen": _iso(host["_first_seen"]),
-        "last_seen": _iso(host["_last_seen"]),
+        "first_seen": capture_time_ns(host["_first_seen"]),
+        "last_seen": capture_time_ns(host["_last_seen"]),
         "discovery": "passive",
     }
 
+    host["_identity"].attach(finished)
     return finished
 
 
@@ -403,14 +458,6 @@ def _note(host, message):
 
     if message and message not in host["evidence"]:
         host["evidence"].append(message)
-
-
-def _iso(ts):
-
-    if not ts:
-        return None
-
-    return datetime.fromtimestamp(ts, tz=timezone.utc).astimezone().isoformat(timespec="seconds")
 
 
 def _service_from_port_map(port_map, port):

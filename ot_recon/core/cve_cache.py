@@ -6,6 +6,8 @@
 # so previously-fetched results remain usable on a later offline run.
 
 import json
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 import time
 
 from ot_recon.core.paths import CVE_CACHE_JSON
@@ -19,16 +21,23 @@ def _cache_key(vendor, model):
 
 def load_cache():
     try:
-        with open(CVE_CACHE_JSON, "r") as f:
-            return json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
+        with open(CVE_CACHE_JSON, "r", encoding="utf-8") as f:
+            cache = json.load(f)
+            return cache if isinstance(cache, dict) else {}
+    except (OSError, UnicodeError, json.JSONDecodeError):
         return {}
 
 
 def save_cache(cache):
     CVE_CACHE_JSON.parent.mkdir(parents=True, exist_ok=True)
-    with open(CVE_CACHE_JSON, "w") as f:
-        json.dump(cache, f, indent=2)
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=CVE_CACHE_JSON.parent,
+                            delete=False) as f:
+        temp = Path(f.name)
+    try:
+        temp.write_text(json.dumps(cache, indent=2), encoding="utf-8")
+        temp.replace(CVE_CACHE_JSON)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def get_cached(vendor, model, ttl_days=DEFAULT_TTL_DAYS, cache=None):
@@ -39,14 +48,25 @@ def get_cached(vendor, model, ttl_days=DEFAULT_TTL_DAYS, cache=None):
     cache = cache if cache is not None else load_cache()
     entry = cache.get(_cache_key(vendor, model))
 
-    if entry is None:
+    if not isinstance(entry, dict) or not isinstance(entry.get("fetched_at"), (int, float)):
         return None
 
     age_seconds = time.time() - entry.get("fetched_at", 0)
-    if age_seconds > ttl_days * 86400:
+    if not 0 <= age_seconds < ttl_days * 86400:
         return None
 
-    return entry.get("results", [])
+    rows = entry.get("results")
+    if not isinstance(rows, list) or not all(
+        isinstance(r, dict) and isinstance(r.get("id"), str) and r["id"]
+        and isinstance(r.get("title", ""), str)
+        and isinstance(r.get("severity", ""), str)
+        and isinstance(r.get("version_ranges", []), list)
+        and all(isinstance(v, dict) and all(isinstance(b, str) for b in v.values())
+                for v in r.get("version_ranges", []))
+        for r in rows
+    ):
+        return None
+    return rows
 
 
 def set_cached(vendor, model, results, cache=None):

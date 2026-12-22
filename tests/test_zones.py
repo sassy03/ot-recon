@@ -4,7 +4,7 @@ import sys
 import pytest
 
 from ot_recon import main as main_module
-from ot_recon.core import zones
+from ot_recon.core import engine as engine_module, zones
 
 
 CONFIG = {
@@ -211,7 +211,7 @@ def test_annotate_is_a_no_op_without_a_policy():
 def test_active_scan_flows_only_cover_open_ports_from_a_zoned_scanner(monkeypatch):
 
     policy = zones.load_policy(CONFIG)
-    monkeypatch.setattr(main_module, "get_local_ips", lambda: {"192.168.50.9", "10.9.9.9"})
+    monkeypatch.setattr(engine_module, "get_local_ips", lambda: {"192.168.50.9", "10.9.9.9"})
 
     hosts = [{
         "ip": "192.168.10.5",
@@ -221,7 +221,7 @@ def test_active_scan_flows_only_cover_open_ports_from_a_zoned_scanner(monkeypatc
         ],
     }]
 
-    flows = main_module._reachability_flows(hosts, policy)
+    flows = engine_module.reachability_flows(hosts, policy)
 
     assert [flow["port"] for flow in flows] == [102]
     assert flows[0]["src"] == "192.168.50.9"
@@ -232,11 +232,11 @@ def test_active_scan_flows_only_cover_open_ports_from_a_zoned_scanner(monkeypatc
 def test_active_scan_invents_no_flows_when_the_scanner_is_unzoned(monkeypatch):
 
     policy = zones.load_policy(CONFIG)
-    monkeypatch.setattr(main_module, "get_local_ips", lambda: {"10.9.9.9"})
+    monkeypatch.setattr(engine_module, "get_local_ips", lambda: {"10.9.9.9"})
 
     hosts = [{"ip": "192.168.10.5", "ports": [{"port": 102, "transport": "tcp", "state": "open"}]}]
 
-    assert main_module._reachability_flows(hosts, policy) == []
+    assert engine_module.reachability_flows(hosts, policy) == []
 
 
 # --- surfacing ------------------------------------------------------------
@@ -302,7 +302,7 @@ def test_passive_command_reports_segmentation_violations(tmp_path, monkeypatch):
         "conduits: []\n"
     )
 
-    monkeypatch.setattr(main_module, "OUTPUT_DIR", tmp_path / "output")
+    monkeypatch.setattr(engine_module, "OUTPUT_DIR", tmp_path / "output")
     monkeypatch.setattr(sys, "argv", [
         "ot-recon", "passive", "--pcap", str(capture),
         "--config", str(config), "--format", "json", "--no-history",

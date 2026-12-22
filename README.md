@@ -2,10 +2,12 @@
 
 [![Python Version](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-Proprietary-red.svg)]()
-[![Standard](https://img.shields.io/badge/standard-IEC%2062443-green.svg)](https://www.isa.org/standards-and-publications/isa-standards/isa-iec-62443-series)
 [![Architecture](https://img.shields.io/badge/architecture-Purdue%20ISA--95-orange.svg)]()
 
-**OT-Recon** is a deterministic, safety-first Operational Technology (OT), Industrial Control Systems (ICS), and SCADA reconnaissance and vulnerability assessment platform. It provides deep protocol inspection for **Siemens S7**, **Rockwell Automation / Allen-Bradley EtherNet/IP**, and **Schneider Electric Modbus TCP** without the catastrophic hazards of offensive exploit suites or aggressive IT port scanners.
+**OT-Recon** supports OT and ICS asset inventory, passive traffic analysis,
+and evidence-based security review. Native inspection covers **Siemens S7**,
+**EtherNet/IP** and **Modbus TCP**. Active work requires site authorization
+and an assessment of operational constraints.
 
 For detailed operational specifications, protocol packet flows, and architectural deep-dives, see the [Full Technical Documentation & Operations Manual](docs/DOCUMENTATION.md).
 
@@ -14,22 +16,20 @@ For detailed operational specifications, protocol packet flows, and architectura
 ## Key Capabilities
 
 * **Native Read-Only Deep Protocol Inspection (`--deep`)**:
-  * **Siemens S7comm (Port 102)**: Direct ISO-on-TCP COTP handshake, SZL `0x0011` module identification (MLFB part numbers, firmware versions), SZL `0x001C` component name, SZL `0x0424` CPU state for all S7 CPUs, SZL `0x0232` protection code when the CPU answers, and SZL `0x0132` mode selector for S7-300/400 (`RUN`, `RUN-P`, `STOP`, `MRES`).
-  * **Rockwell EtherNet/IP & CIP (Port 44818 / 2222)**: CIP `ListIdentity` discovery, keyswitch and CIP device state from Rockwell Identity, and full **Chassis Backplane Walking** (Slot 0-16 enumeration of Controllers, Safety Partners, Communication Bridges, and I/O modules).
-  * **Modbus TCP (Port 502)**: Modbus Encapsulated Interface (MEI) Function Code 43 / Sub-function 14 reading VendorName, ProductCode, MajorMinorRevision, and UserApplicationName.
+  * **Siemens S7comm** records module identification, installed firmware and bootloader separately when available. Mode transitions, selector position and reported protection have distinct meanings.
+  * **EtherNet/IP and CIP** report device identity and, on supported equipment, separate chassis module observations. An incomplete list cannot establish which slots are empty.
+  * **Modbus TCP** uses basic device identification across vendors. The usual fields are vendor, product code and revision.
+  * See [protocol evidence and limitations](docs/DOCUMENTATION.md#3-protocol-evidence-and-limitations) for the review and proposed improvements.
 * **Purdue Model (ISA-95) Hierarchy Mapping**:
   * Automatically classifies discovered industrial nodes into **L1 Safety (SIS)**, **L1 Basic Process Control**, **L2 Supervisory / HMI**, **L3 Operations / SCADA**, or **Unclassified / IT Hosts**.
-* **IEC 62443 Security Compliance Matrix**:
-  * Evaluates discovered exposures against **IEC 62443-3-3** and **IEC 62443-4-2** Foundational Requirements:
-    * **FR 1 (IAC)**: Unauthenticated industrial protocols.
-    * **FR 2 (UC)**: Keyswitch in a remote-programmable position or controller `Protection Level 1`.
-    * **FR 3 (SI)**: Correlated Critical/High firmware CVEs.
-    * **FR 4 (DC)**: Unencrypted HTTP/Telnet/FTP management services.
-    * **FR 5 (RDF)**: Multi-protocol bridging and conduit separation risks.
+* **[IEC 62443 Evidence and Control Alignment](docs/DOCUMENTATION.md#6-iec-62443-evidence-and-control-alignment)**
+  * Review all seven foundational requirements with recorded observations, sources, limitations and verification steps.
+  * FR 5 uses recorded zone and conduit evidence. Host scores exclude segmentation.
+  * The report makes no conformity or security level determination. Missing observations remain unknown.
 * **Visual Modular Chassis Rack Enclosure**:
   * Renders physical modular backplanes (e.g. Rockwell ControlLogix 1756) directly in reports with color-coded slots (CPU, COMM, I/O) and active status LEDs.
 * **High-Impact Operational Risk Alerts**:
-  * Dedicated alert callouts flagging critical OT conditions: keyswitch in a remote-programmable position (over-the-wire logic overwrite exposure) and `Protection Level 1` (unrestricted memory access).
+  * Review reported selector positions and protection settings with plant engineering. Effective programming permissions remain unverified.
 * **Multi-Layer Safety Guardrails**:
   * Strict CIDR scope whitelisting, non-routable private space validation, automated scanner exclusion, polite timing profiles (`T2`, 200ms delay), and fail-closed JSONL audit logging (`output/audit/`).
 * **Air-Gap Ready, Zero-Script HTML Reports**:
@@ -63,6 +63,37 @@ required when running from an installed copy rather than a checkout - with the
 export OT_RECON_OUTPUT_ROOT=/var/lib/ot-recon   # PowerShell: $env:OT_RECON_OUTPUT_ROOT="D:\ot-recon-data"
 ```
 
+### CVE sources and NVD diagnostics
+
+Local rules run first. For `scan` or `passive`, `--cve-live` uses a fresh NVD
+cache entry when available (seven days by default, including empty results).
+Use `--cve-refresh` to enable NVD and bypass earlier entries. Both choices
+are available in the web form. Online requests send vendor and model text
+to NVD, including when analysing a capture.
+
+Set `NVD_API_KEY` in the environment of the process that starts OT-Recon.
+Restart an already-running terminal, GUI or web server after changing its
+environment. A key alone leaves lookup disabled. The job log distinguishes
+a configured key from anonymous access and counts live, cached, failed and
+skipped lookups. Check each host for duplicate and firmware exclusions.
+See the [CVE source guide](docs/DOCUMENTATION.md#cve-correlation-architecture).
+
+### Identity evidence and conflicts
+
+Open a host's **Evidence & checks performed** section in HTML to see the source,
+value, observation count and UTC time range for each identity attribute. The
+inventory keeps its existing selection rules. A warning appears above the
+findings when observations disagree, even if the selected value never changed.
+
+For example, two different firmware revisions reported for the same IP in a
+capture produce an identity conflict. Check the sources before assuming an
+upgrade or replacement. A gateway can represent several devices.
+
+JSON reports, web job data and snapshots include `identity_evidence` and
+`identity_conflicts`. Inventory CSV adds these as trailing JSON columns when
+present. See [identity provenance](docs/DOCUMENTATION.md#identity-provenance)
+for the comparison rules and compatibility details.
+
 ### Change Detection (drift)
 
 Snapshots are saved on every run. Ask for the changes only, worst first:
@@ -78,10 +109,17 @@ python -m ot_recon.main drift --baseline 20261120_090000 --format json --fail-on
 python -m ot_recon.main scan 192.168.10.0/24 --compare 20261120_090000 --fail-on-drift high
 ```
 
-Drift events are graded the way an operator triages them: new OT device, firmware
-change, identity change, new OT port, new KEV-listed finding (critical) rank above
-a closed port or a resolved finding. `--fail-on-drift`/`--fail-on` exit **3** when
-the threshold is reached, so a scheduled run or CI job can gate on it.
+**Interpret drift in light of coverage.** If a PLC disappears from a passive
+capture, OT-Recon reports `device_unobserved`. If its firmware becomes unreadable,
+it reports `identity_unavailable`. Both are informational. Two different known, uncontested
+firmware values still produce a high-severity change. A finding that disappears
+under reduced coverage gets `resolution_unverified`.
+
+Comparisons flag differences in acquisition mode, scope and assessment settings.
+When neither snapshot has scan metadata, legacy comparison rules apply.
+See [comparison semantics](docs/DOCUMENTATION.md#9-historical-tracking--delta-engine-scan-diffs)
+for the event contract and limitations. `--fail-on-drift` and `--fail-on` exit **3**
+when the configured threshold is reached.
 
 Push those deltas somewhere a human will see them instead of leaving them in a
 log file:
@@ -95,12 +133,119 @@ python -m ot_recon.main drift --baseline 20261120_090000 --fail-on high \
 python -m ot_recon.main drift --baseline 20261120_090000 --format csv > drift.csv
 ```
 
-The webhook payload is `{tool, kind, baseline, hosts, worst, counts, events}` and
-is only sent when at least one event exists (`--webhook-timeout`, default 5s).
+The webhook payload includes `tool`, `kind`, `baseline`, `hosts`, `worst`, `counts`,
+`events` and, when applicable, `limitations`. It is sent when at least one event exists (`--webhook-timeout`, default 5s).
 Delivery is best-effort by design: a dead endpoint prints `[-] Drift webhook
 failed: ...` on stderr and leaves the exit code alone, because gating belongs to
 `--fail-on`. `--format json`/`--format csv` write only the payload to stdout (the
 human context lines move to stderr) so the output can be piped as is.
+
+### Offline evidence packages
+
+New snapshots carry assessment fingerprints. Passive runs also hash the capture
+in a second streaming pass. Package a snapshot and keep its returned SHA-256
+in a separate trusted record. Replace the sample timestamp and digest.
+
+```bash
+ot-recon evidence pack --snapshot 20261120_090000 --out output/evidence.zip
+ot-recon evidence verify --bundle output/evidence.zip --sha256 YOUR_RECORDED_DIGEST
+```
+
+Optional `--capture FILE` includes a matching original capture. Treat packages
+as sensitive, unencrypted data. See [evidence integrity](docs/DOCUMENTATION.md#evidence-integrity).
+
+### Persistent asset identity
+
+Import saved snapshots in observation order. Each site has an independent
+registry. These commands are offline and return JSON.
+
+```bash
+ot-recon assets reconcile --site line1 --snapshot 20261120_090000
+ot-recon assets list --site line1
+ot-recon assets conflicts --site line1
+ot-recon assets timeline --site line1 --id ASSET-000001 --out output/asset.html
+```
+
+Use the returned ID. Automatic continuity requires a matching vendor, serial
+and IP without conflicting evidence. Review possible replacements, moves and
+uncertain matches before assigning them. The desktop and web forms expose the
+same actions. See [the asset workflow](docs/DOCUMENTATION.md#asset-registry)
+for decisions, corrections and data retention.
+
+### Integration exports
+
+Use `ot-recon assets export --site line1 --format inventory --out inventory.json`
+for the versioned interchange format. The [SDK reference](docs/DOCUMENTATION.md#inventory-sdk)
+covers read-only Python access, declarative CMDB mappings and STIX CVE references.
+
+### Offline fleet
+
+`ot-recon assets fleet` summarizes all registered sites. Use `assets runs --site line1`
+to list that site's archived snapshots. Reconciliation retains a full snapshot
+in the registry independently of history pruning. See [fleet operations](docs/DOCUMENTATION.md#offline-fleet)
+for verified package import, storage and site-specific approvals.
+
+### Host triage
+
+New assessments use `host-triage-v1`. The highest eligible finding sets
+`risk_score` (Critical 100, High 75, Medium 50, Low 25, Info 0). Repeated
+findings and inferred device type cannot inflate the band. Review pending
+advisories, coverage, segmentation and site consequences separately.
+Zero means no scored exposure was established.
+
+These project-defined ranks do not estimate probability or financial loss.
+Check [score methodology and sources](docs/DOCUMENTATION.md#score-methodology)
+before comparing historical scores or changing alert thresholds. Assessment
+JSON retains the old total under `score_explanation.legacy.score`. SDK v1
+and its CMDB exports retain the old scale.
+
+### Risk register
+
+Use `ot-recon assets risks --site line1 --id ASSET-000001` after reconciliation
+to inspect evidence, score contributions and decisions. The [remediation
+workflow](docs/DOCUMENTATION.md#remediation-register) covers ownership, expiring
+acceptance, compensating controls and verification.
+
+### Snapshot upgrades
+
+New history snapshots use schema 2. OT-Recon reads unversioned and version 1
+inventories in memory without changing the original files or frozen approvals.
+To give another system a current-format copy, substitute a local timestamp and
+choose a new destination outside the history directory.
+
+```bash
+python -m ot_recon.main history --migrate 20261120_090000 --out output/upgraded.json
+```
+
+Existing destinations are refused. The web History form offers the same
+**Save upgraded copy** action. See the [history reference](docs/DOCUMENTATION.md#104-ot-recon-history)
+for identity and compatibility details.
+
+### Approved baselines and change review
+
+Approve a saved inventory under a permanent name, then use `approved:NAME`
+instead of a snapshot path. Replace the timestamps and event ID below with
+your local values. These commands read saved files.
+
+```bash
+ot-recon review approve --name line1-v1 --snapshot 20261120_090000 --note "Accepted after FAT"
+ot-recon review window --name line1-v1 --start 2026-12-01T09:00:00Z --end 2026-12-01T11:00:00Z --ip 10.0.0.5 --kind firmware_change --note "WO-418"
+ot-recon drift --baseline approved:line1-v1 --latest 20261201_093000
+ot-recon review ack --name line1-v1 --snapshot 20261201_093000 --event EVENT_ID --note "Revision verified against WO-418"
+ot-recon report --baseline approved:line1-v1 --snapshot output/history/20261201_093000.json --out reviewed.html
+ot-recon review show --name line1-v1
+```
+
+**Maintenance and acknowledgement leave severity, webhooks and exit codes
+unchanged.** An acknowledgement applies to one comparison. The next run gets
+its own decisions. Approval copies the baseline into `output/reviews.sqlite3`
+so ordinary snapshot retention cannot remove it. Existing commands continue
+to compare ordinary snapshots unless you select an approved name.
+
+The local web UI offers the same actions under **review**. Run **drift** with
+an approved baseline, choose **Acknowledge** or **Reopen** on an event, enter
+a reason and submit. See [review semantics](docs/DOCUMENTATION.md#approved-baselines-and-change-review)
+for window boundaries, output fields and audit history.
 
 ### Basic Commands
 
@@ -123,7 +268,29 @@ python -m ot_recon.main diff --from snapshot_1.json --to snapshot_2.json
 
 # Launch the desktop graphical interface (or run run-gui.bat on Windows)
 python -m ot_recon.gui
+
+# Launch the local web UI (or run run-web.bat on Windows)
+python -m ot_recon.webapp.server
 ```
+
+### Local Web UI
+
+The offline workspace provides searchable asset, change and risk tables.
+Choose an asset timeline to compare two observations side by side. Shortcuts
+prepare commands for explicit submission. **Save result JSON** downloads the
+full local result, including sensitive evidence and any operator notes.
+
+
+The web UI runs on this machine only (`127.0.0.1`) and needs Flask.
+Install it once with `python -m pip install -e ".[web]"`, then start it
+with `python -m ot_recon.webapp.server` (or `ot-recon-web`), or
+double-click `run-web.bat` on Windows. It prints a link with a random
+token and opens the browser. Use `--port 8765` to change the port and
+`--no-browser` to skip opening the browser.
+
+The page offers `scan`, `tags`, `passive`, `history`, `diff`, `drift`,
+`review`, `report` and `demo`. It shows live logs, a progress bar, a Cancel button
+and the result. The `poc` lab harness is CLI only.
 
 ### Controller Tags and Blocks (read-only)
 
@@ -151,7 +318,7 @@ list, and writes an audit log to `output/audit/tags_*.jsonl`. It sends read
 requests only and never writes values, changes the CPU state, or downloads
 blocks.
 
-### Passive Discovery (sends no packets)
+### Passive Discovery (no device probes)
 
 An active scan is not always authorised on a live plant. `passive` reads a
 capture taken on a mirror/SPAN port or a tap and builds the same host model,
@@ -162,20 +329,37 @@ additional mode.
 # Capture segment traffic first (on the span port, or feed a .pcapng from an existing tap)
 tcpdump -i eth1 -w plant.pcap -G 3600 -W 1
 
-# Analyse it: asset inventory, protocols, identity, risk and exports, zero traffic sent
+# Analyse it: asset inventory, protocols, identity, risk and exports, no device probes
 python -m ot_recon.main passive --pcap plant.pcap --format all
 python -m ot_recon.main passive --pcap plant.pcapng --format json --report-name plant_passive
 ```
 
 Passive mode reads classic `.pcap` and `.pcapng` files (Ethernet, Linux cooked
-or raw-IP link types) with no third-party dependency. It identifies devices
-from EtherNet/IP ListIdentity replies, Modbus Read Device Identification,
-S7comm, DNP3, IEC 60870-5-104, BACnet/IP, PROFINET DCP, SNMP, SSH and HTTP
-traffic, plus ARP for MAC addresses. Confidence is deliberately capped at
-medium: a capture proves a device talks, not that every service it exposes was
-seen.
+or raw-IP link types) with no third-party dependency. Complete EtherNet/IP
+and Modbus identity replies can supply device attributes. ARP can supply
+MAC addresses. S7, DNP3, IEC 60870-5-104, BACnet/IP and PROFINET indicators
+describe observed traffic. A PROFINET EtherType alone cannot identify DCP.
+Passive confidence is capped at medium because capture visibility is incomplete.
+
+The capture reader streams records and honors each PCAPNG interface's clock
+resolution and signed time offset. Memory for the inventory grows with distinct
+hosts, conversations and evidence. The reader limits each frame to 16 MiB and
+each PCAPNG section to 4,096 interfaces.
+
+Check **Capture quality** in the console or HTML coverage section before
+interpreting gaps. JSON and history store the counters and UTC time window at
+`scan.passive.quality`. A short final classic PCAP record leaves earlier
+observations available with a warning. Broken PCAPNG framing stops analysis.
+See [capture quality and timestamps](docs/DOCUMENTATION.md#capture-quality-and-timestamps)
+for details.
 
 ### Zones & Conduits (IEC 62443-3-2)
+
+Configured assessments retain a versioned policy and per-conduit evidence.
+Comparisons separate policy changes from changes in observed violations.
+Time-limited exceptions are annotations and never suppress findings. See
+[historical policy assurance](docs/DOCUMENTATION.md#historical-policy-assurance).
+
 
 Describe the segmentation the site is *supposed* to have, and `ot-recon` checks
 the traffic it observed against it. This is opt-in: with no `zones:` block
@@ -216,7 +400,7 @@ outside every configured network are listed as unzoned.
 
 ## Demonstration Report
 
-Want to explore an audit-grade report with full capabilities (Purdue hierarchy, visual chassis rack, operational alerts, and IEC 62443 matrix) without needing a live PLC rack?
+Want to explore a synthetic report (Purdue hierarchy, visual chassis rack, operational alerts, and IEC 62443 evidence alignment) without needing a live PLC rack?
 
 Run the included demonstration generator:
 ```powershell
@@ -284,9 +468,21 @@ module contract and workflow.
 
 ---
 
+## Offline regression checks
+
+```bash
+python -m pytest -q tests/test_replay.py tests/test_assets.py tests/test_fleet.py
+node tests/web_form.cjs
+python -m pytest -q
+```
+
+The synthetic [replay corpus](tests/fixtures/replay/lifecycle.json) exercises
+three snapshot generations, reconciliation and correction history without
+live devices. See [regression checks](docs/DOCUMENTATION.md#regression-checks).
+
 ## Documentation Index
 
-* 📖 **[Full Operations & Technical Documentation](docs/DOCUMENTATION.md)**: Exhaustive manual detailing protocol packet structures, scoring algorithms, configuration parameters, and compliance references.
+* 📖 **[Full Operations & Technical Documentation](docs/DOCUMENTATION.md)**: Exhaustive manual detailing protocol packet structures, scoring algorithms, configuration parameters, and evidence limitations.
 * 📋 **[Configuration Reference](docs/DOCUMENTATION.md#12-configuration-reference-configyaml)**: Reference for `config.yaml` options, port lists, and safety settings.
 * 🖥️ **[GUI User Manual](docs/DOCUMENTATION.md#11-desktop-gui-guide)**: Graphical user interface walkthrough.
 * ❓ **[Troubleshooting & FAQ](docs/DOCUMENTATION.md#14-troubleshooting--operational-faq)**: Frequently asked operational questions.

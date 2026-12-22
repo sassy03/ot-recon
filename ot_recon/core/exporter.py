@@ -9,6 +9,8 @@ import csv
 import json
 from datetime import datetime, timezone
 
+from ot_recon.core import iec62443
+
 
 def _now_iso():
     return datetime.now().astimezone().isoformat(timespec="seconds")
@@ -68,6 +70,7 @@ def export_json(data, path, scan=None):
         "generated_at": _now_iso(),
         "host_count": len(data),
         "network_summary": summary,
+        "iec62443": iec62443.assess(data, scan),
         "hosts": sorted_hosts,
     }
     if scan:
@@ -91,6 +94,19 @@ def export_csv(data, path):
         "impact", "likelihood", "recommendation", "related_ports",
         "cve", "advisory",
     ]
+
+    include_identity = any("identity_evidence" in host or "identity_conflicts" in host
+                           for host in sorted_hosts)
+    if include_identity:
+        fieldnames.extend(("identity_evidence", "identity_conflicts"))
+
+    include_scores = any((host.get("score_explanation") or {}).get("model") for host in sorted_hosts)
+    if include_scores:
+        fieldnames.extend(("score_model", "review_peak", "review_count", "legacy_score"))
+
+    include_cve = any("cve_status" in host for host in sorted_hosts)
+    if include_cve:
+        fieldnames.extend(("cve_retrieval", "cve_status"))
 
     with open(path, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
@@ -120,6 +136,20 @@ def export_csv(data, path):
                 "summary": host.get("summary", ""),
             }
 
+            if include_scores:
+                explanation = host.get("score_explanation") or {}
+                base_row.update(score_model=explanation.get("model", "unversioned"),
+                                review_peak=explanation.get("review_peak"),
+                                review_count=explanation.get("review_count"),
+                                legacy_score=(explanation.get("legacy") or {}).get("score", host.get("risk_score")))
+
+            if include_cve:
+                base_row["cve_status"] = json.dumps(host.get("cve_status") or {}, separators=(",", ":"))
+
+            if include_identity:
+                for key in ("identity_evidence", "identity_conflicts"):
+                    base_row[key] = json.dumps(host.get(key) or {}, separators=(",", ":"))
+
             risks = host.get("risks", [])
 
             if not risks:
@@ -141,6 +171,7 @@ def export_csv(data, path):
                 rel_ports = ", ".join(str(p) for p in r.get("related_ports", []))
                 writer.writerow({
                     **base_row,
+                    **({"cve_retrieval": r.get("retrieval", "")} if include_cve else {}),
                     "finding_severity": r.get("severity", ""),
                     "finding": r.get("finding", ""),
                     "remediation_priority": r.get("remediation_priority", ""),

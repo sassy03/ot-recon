@@ -1,12 +1,10 @@
 # ot_recon/core/risk.py
 #
-# Risk engine v2: findings are structured dicts with severity levels,
-# impact/likelihood assessments, actionable remediation recommendations,
-# and correlation with local CVE records. Computes a quantitative risk_score
-# (0-100) taking into account device criticality weighting.
+# Host triage uses ordinal severity bands. Keep the original additive
+# calculation available for historical comparisons only.
 
 from ot_recon.core import cve as cve_engine
-from ot_recon.core import vendors
+from ot_recon.core import applicability, vendors
 from ot_recon.core.protocols.s7 import is_protection_level_1, is_remote_programmable
 
 # How a finding was established - shown on every finding and in the report
@@ -17,7 +15,7 @@ DETECTION_LEVELS = {
     "product_matched": "Product positively identified; the advisory applies to it regardless of version.",
     "version_matched": "Product and firmware identified; the firmware is in the affected range.",
     "inconclusive": "Product matches but the firmware version could not be read - verify manually.",
-    "external_unverified": "From a live NVD keyword/CPE match; not firmware-verified - review before acting.",
+    "external_unverified": "NVD candidate with unverified firmware. Review applicability.",
 }
 
 SEVERITY_ORDER = ["Critical", "High", "Medium", "Low", "Info"]
@@ -47,6 +45,10 @@ DEFAULT_LIKELIHOOD = {
     "Info": "Low",
 }
 
+SCORE_MODEL = "host-triage-v1"
+BANDS = {"Critical": 100, "High": 75, "Medium": 50, "Low": 25, "Info": 0}
+
+# Legacy weights. These do not contribute to host-triage-v1.
 SEVERITY_WEIGHTS = {
     "Critical": 40,
     "High": 20,
@@ -74,9 +76,11 @@ def _finding(
     remediation_priority=None,
     related_ports=None,
     detection="observed",
+    rule_id=None,
 ):
     return {
         "finding": text,
+        "rule_id": rule_id,
         "severity": severity,
         "cve": cve_id,
         "advisory": advisory,
@@ -96,21 +100,85 @@ def _highest_severity(findings):
     return min(findings, key=lambda f: SEVERITY_RANK.get(f["severity"], 99))["severity"]
 
 
-def _calculate_risk_score(findings, host_type=None):
-    """Compute a normalized 0-100 risk score based on finding severities and
-    the criticality of the asset type."""
-    if not findings:
-        return 0
+def legacy_score_explanation(findings, host_type=None):
+    parts = [{"rule": item.get("rule_id") or item.get("cve") or item.get("finding"),
+              "severity": item.get("severity"),
+              "points": SEVERITY_WEIGHTS.get(item.get("severity"), 0)}
+             for item in findings]
+    raw = sum(item["points"] for item in parts)
+    multiplier = ASSET_MULTIPLIERS.get(host_type, 1.0)
+    return {"contributions": parts, "raw": raw, "asset_type": host_type,
+            "multiplier": multiplier, "cap": 100, "score": min(100, round(raw * multiplier))}
 
-    raw = sum(SEVERITY_WEIGHTS.get(f.get("severity"), 0) for f in findings)
-    mult = ASSET_MULTIPLIERS.get(host_type, 1.0)
-    return min(100, round(raw * mult))
+
+def _basis(item, conflicts, verdicts):
+    detection = item.get("detection")
+    if item.get("source") == "segmentation":
+        return "excluded", "Separate segmentation assessment"
+    if item.get("severity") not in BANDS:
+        return "review", "Unrecognized severity"
+    if item.get("cve"):
+        # A chassis module is a separate subject from its parent.
+        if item.get("slot") is not None:
+            return "review", "Verify module applicability separately"
+        statuses = {status for code in item["cve"].split(",")
+                    for status in verdicts.get(code.strip(), (None,))}
+        if statuses == {"not_applicable"}:
+            return "excluded", "Contradicted by applicability checks"
+        if conflicts:
+            return "review", "Conflicting asset identity"
+        if item.get("source") != "local_db":
+            return "review", "External product match requires verification"
+        if statuses != {"confirmed"}:
+            return "review", "Curated preconditions incomplete or inconsistent"
+        if detection in ("product_matched", "version_matched"):
+            return "eligible", "Curated preconditions met"
+    elif detection == "observed":
+        state_fields = {"risk.s7.keyswitch": "keyswitch_mode", "risk.s7.protection": "protection_level"}
+        if state_fields.get(item.get("rule_id")) in (conflicts or {}):
+            return "review", "Conflicting device state"
+        if conflicts and (item.get("rule_id") or "").startswith("risk.br."):
+            return "review", "Vendor-dependent rule with conflicting identity"
+        return "eligible", "Observed exposure or device state"
+    return "review", "Insufficient evidence for host score"
+
+
+def score_explanation(findings, host_type=None, *, host=None):
+    """Score the strongest supported finding and retain a separate review queue."""
+    host = host or {}
+    verdicts = {}
+    for assessment in host.get("cve_applicability") or []:
+        for code in assessment.get("cve_ids") or [assessment.get("cve")]:
+            verdicts.setdefault(code, set()).add(assessment.get("status"))
+    parts = []
+    for index, item in enumerate(findings):
+        state, reason = _basis(item, host.get("identity_conflicts"), verdicts)
+        severity = item.get("severity")
+        # Local rules downgrade uncertain matches to Info. Retain advisory
+        # severity for review without treating it as an established exposure.
+        if state == "review" and item.get("source") == "local_db" and severity == "Info":
+            severity = item.get("impact") or severity
+        parts.append({"index": index, "rule": item.get("rule_id") or item.get("cve") or item.get("finding"),
+                      "severity": severity, "detection": item.get("detection"),
+                      "state": state, "reason": reason, "band": BANDS.get(severity, 0)})
+    score = max((p["band"] for p in parts if p["state"] == "eligible"), default=0)
+    review = [p for p in parts if p["state"] == "review"]
+    return {"model": SCORE_MODEL, "method": "maximum eligible band", "score": score,
+            "drivers": [p["index"] for p in parts if p["state"] == "eligible" and score and p["band"] == score],
+            "review_count": len(review), "review_peak": _highest_severity(review),
+            "contributions": parts,
+            "legacy": legacy_score_explanation(
+                [f for f in findings if f.get("source") != "segmentation"], host_type)}
+
+
+def _calculate_risk_score(findings, host_type=None):
+    return score_explanation(findings, host_type)["score"]
 
 
 def _generate_host_summary(host, findings, risk_score):
     """Generate a concise, human-readable risk summary for a host."""
     if not findings:
-        return "No security risks identified on exposed ports or services."
+        return "No host findings recorded. Check coverage before drawing conclusions."
 
     sev_counts = {}
     for f in findings:
@@ -124,9 +192,11 @@ def _generate_host_summary(host, findings, risk_score):
         )
     )
 
-    top_finding = min(
-        findings, key=lambda f: SEVERITY_RANK.get(f.get("severity"), 99)
-    )
+    explanation = host["score_explanation"]
+    if not explanation["drivers"]:
+        return (f"No scored host exposure. {counts_str}. "
+                f"Pending verification: {explanation['review_count']}. Check coverage.")
+    top_finding = findings[explanation["drivers"][0]]
     top_text = top_finding.get("finding", "")
     highest_sev = top_finding.get("severity", "Info")
 
@@ -134,8 +204,9 @@ def _generate_host_summary(host, findings, risk_score):
     dev_type = host.get("type") or "Device"
 
     return (
-        f"{vendor} {dev_type} assessed with {highest_sev} severity (risk score: {risk_score}/100) "
+        f"{vendor} {dev_type} assessed with {highest_sev} severity (triage band {risk_score}/100) "
         f"across {len(findings)} finding(s) ({counts_str}). "
+        f"Pending verification: {explanation['review_count']}. "
         f"Primary concern: {top_text}. Recommended action: {top_finding.get('recommendation')}"
     )
 
@@ -168,6 +239,7 @@ def _br_findings(host, ot_ports, open_ports, open_by_protocol):
             remediation_priority="P2",
             related_ports=br_eng_ports,
             detection=detection,
+            rule_id="risk.br.pvi",
         ))
 
     br_safe_ports = sorted(open_ports & vendors.BR_SAFETY_PORTS)
@@ -182,6 +254,7 @@ def _br_findings(host, ot_ports, open_ports, open_by_protocol):
                 remediation_priority="P1",
                 related_ports=br_safe_ports,
                 detection=detection,
+                rule_id="risk.br.safety",
             ))
         else:
             findings.append(_finding(
@@ -193,6 +266,7 @@ def _br_findings(host, ot_ports, open_ports, open_by_protocol):
                 remediation_priority="P2",
                 related_ports=br_safe_ports,
                 detection=detection,
+                rule_id="risk.br.possible_safety",
             ))
 
     if any("System Diagnostics Manager" in e for e in evidence):
@@ -204,6 +278,7 @@ def _br_findings(host, ot_ports, open_ports, open_by_protocol):
             recommendation="Disable or password-protect System Diagnostics Manager (SDM) in Automation Studio configuration if not required for operations.",
             remediation_priority="P3",
             related_ports=sorted(open_ports & {80, 81, 8084}) or [80],
+            rule_id="risk.br.sdm",
         ))
 
     mapp_view_seen = any("mapp View" in e for e in evidence)
@@ -216,6 +291,7 @@ def _br_findings(host, ot_ports, open_ports, open_by_protocol):
             recommendation="Enable HTTPS (TLS) for mapp View web applications and redirect all HTTP requests to HTTPS.",
             remediation_priority="P3",
             related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "B&R mapp View" and p.get("state") == "open"],
+            rule_id="risk.br.hmi",
         ))
 
     return findings
@@ -244,6 +320,7 @@ def _s7_state_findings(host):
             recommendation="Set the CPU mode selector to RUN and restrict port 102 to authorised engineering stations so program downloads need a deliberate physical change.",
             remediation_priority="P2",
             related_ports=s7_ports,
+            rule_id="risk.s7.keyswitch",
         ))
 
     if is_protection_level_1(host.get("protection_level")):
@@ -255,12 +332,14 @@ def _s7_state_findings(host):
             recommendation="Configure PLC protection Level 2 or 3 with a strong password and verify that write access is limited to authorised engineering workstations.",
             remediation_priority="P2",
             related_ports=s7_ports,
+            rule_id="risk.s7.protection",
         ))
 
     return findings
 
 
 def assess_risk(data, cve_config=None, verbose=False):
+    applicability.annotate(data)
     for host in data:
         findings = []
 
@@ -274,13 +353,14 @@ def assess_risk(data, cve_config=None, verbose=False):
         # \U0001f538 OT protocol risks
         if "Modbus" in open_by_protocol:
             findings.append(_finding(
-                "Modbus exposed (no authentication)",
+                "Modbus exposed (verify authentication and access controls)",
                 "High",
                 impact="High",
                 likelihood="High",
                 recommendation="Restrict Modbus port 502 to authorized engineering/SCADA stations via firewall/VLAN; implement deep packet inspection (DPI) if supported.",
                 remediation_priority="P2",
                 related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "Modbus" and p.get("state") == "open"],
+                rule_id="risk.modbus",
             ))
 
         if "S7" in open_by_protocol:
@@ -292,6 +372,7 @@ def assess_risk(data, cve_config=None, verbose=False):
                 recommendation="Isolate port 102 from untrusted networks; enable S7-1500/1200 secure communication and disable legacy PUT/GET access.",
                 remediation_priority="P2",
                 related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "S7" and p.get("state") == "open"],
+                rule_id="risk.s7",
             ))
 
         if "EtherNet/IP" in open_by_protocol:
@@ -303,6 +384,7 @@ def assess_risk(data, cve_config=None, verbose=False):
                 recommendation="Segment port 44818 behind industrial firewalls; enforce CIP Security (TLS/DTLS) if supported by the controller.",
                 remediation_priority="P2",
                 related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "EtherNet/IP" and p.get("state") == "open"],
+                rule_id="risk.enip",
             ))
 
         if "EtherNet/IP-IO" in open_by_protocol:
@@ -314,6 +396,7 @@ def assess_risk(data, cve_config=None, verbose=False):
                 recommendation="Restrict UDP port 2222 to the local I/O subnet/VLAN; do not route cyclic I/O across general plant networks.",
                 remediation_priority="P3",
                 related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "EtherNet/IP-IO" and p.get("state") == "open"],
+                rule_id="risk.enip.io",
             ))
 
         if "DNP3" in open_by_protocol:
@@ -325,6 +408,7 @@ def assess_risk(data, cve_config=None, verbose=False):
                 recommendation="Implement DNP3 Secure Authentication (SAv5) or encapsulate in IPsec/TLS tunnels.",
                 remediation_priority="P2",
                 related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "DNP3" and p.get("state") == "open"],
+                rule_id="risk.dnp3",
             ))
 
         if "OPC UA" in open_by_protocol:
@@ -336,6 +420,7 @@ def assess_risk(data, cve_config=None, verbose=False):
                 recommendation="Disable 'None' security policy (No Encryption / No Sign); enforce Basic256Sha256 or Aes128_Sha256_RsaOaep with user authentication.",
                 remediation_priority="P3",
                 related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "OPC UA" and p.get("state") == "open"],
+                rule_id="risk.opcua",
             ))
 
         # \U0001f538 B&R Automation risks (vendor-gated, see _br_findings)
@@ -351,6 +436,7 @@ def assess_risk(data, cve_config=None, verbose=False):
                 recommendation="Disable FTP service and replace with SFTP or HTTPS; ensure anonymous access is disabled.",
                 remediation_priority="P3",
                 related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "FTP" and p.get("state") == "open"],
+                rule_id="risk.ftp",
             ))
 
         if "VNC" in open_by_protocol:
@@ -362,6 +448,7 @@ def assess_risk(data, cve_config=None, verbose=False):
                 recommendation="Disable VNC or restrict via host firewall and VPN/SSH tunnel; enforce strong password authentication.",
                 remediation_priority="P2",
                 related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "VNC" and p.get("state") == "open"],
+                rule_id="risk.vnc",
             ))
 
         if "HTTP" in open_by_protocol:
@@ -373,6 +460,7 @@ def assess_risk(data, cve_config=None, verbose=False):
                 recommendation="Migrate management interfaces to HTTPS (TLS) and disable plaintext HTTP.",
                 remediation_priority="P4",
                 related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "HTTP" and p.get("state") == "open"],
+                rule_id="risk.http",
             ))
 
         if "SSH" in open_by_protocol:
@@ -384,6 +472,7 @@ def assess_risk(data, cve_config=None, verbose=False):
                 recommendation="Enforce key-based authentication, disable root login, and restrict access via management ACL.",
                 remediation_priority="P4",
                 related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "SSH" and p.get("state") == "open"],
+                rule_id="risk.ssh",
             ))
 
         if "SNMP" in open_by_protocol:
@@ -395,6 +484,7 @@ def assess_risk(data, cve_config=None, verbose=False):
                 recommendation="Upgrade to SNMPv3 with authPriv encryption; change default community strings and disable write access.",
                 remediation_priority="P3",
                 related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "SNMP" and p.get("state") == "open"],
+                rule_id="risk.snmp",
             ))
 
         # \U0001f538 Contextual risk
@@ -407,6 +497,7 @@ def assess_risk(data, cve_config=None, verbose=False):
                 recommendation="Disable unnecessary network services according to the principle of least functionality.",
                 remediation_priority="P4",
                 related_ports=sorted(open_ports),
+                rule_id="risk.multiple_services",
             ))
 
         # \U0001f538 Reported S7 operational state (keyswitch / protection)
@@ -417,7 +508,8 @@ def assess_risk(data, cve_config=None, verbose=False):
 
         host["risks"] = findings
         host["risk_severity"] = _highest_severity(findings) or "None"
-        host["risk_score"] = _calculate_risk_score(findings, host.get("type"))
+        host["score_explanation"] = score_explanation(findings, host.get("type"), host=host)
+        host["risk_score"] = host["score_explanation"]["score"]
         host["summary"] = _generate_host_summary(host, findings, host["risk_score"])
 
     return data

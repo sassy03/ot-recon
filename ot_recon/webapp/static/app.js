@@ -1,0 +1,352 @@
+const token = new URLSearchParams(location.search).get("token") || "";
+const $ = (id) => document.getElementById(id);
+
+const FORMATS = {
+  scan: ["table", "json", "csv", "html", "all"],
+  tags: ["table", "json", "csv", "all"],
+  passive: ["table", "json", "csv", "html", "all"],
+  drift: ["text", "json", "csv"],
+};
+
+const ROWS = {
+  scan: ["target-row", "format-row", "profile-row", "deep-row", "nvd-row", "baseline-row"],
+  tags: ["target-row", "format-row", "vendor-row", "values-row"],
+  passive: ["pcap-row", "format-row", "nvd-row", "baseline-row"],
+  drift: ["baseline-row", "latest-row", "format-row"],
+  diff: ["from-row", "to-row"],
+  history: ["history-action-row", "limit-row", "migrate-row", "migration-out-row"],
+  report: ["snapshot-row", "out-row", "nodiff-row", "baseline-row"],
+  review: ["action-row", "name-row", "note-row", "event-row", "snapshot-row",
+           "window-id-row", "window-start-row", "window-end-row", "ip-row", "kind-row"],
+  evidence: ["evidence-action-row", "capture-row", "bundle-row", "sha256-row"],
+  assets: ["asset-format-row", "mapping-row", "run-row", "keep-row", "level-row", "finding-row", "state-row", "owner-row", "until-row", "asset-action-row", "asset-id-row", "site-row", "observation-row", "snapshot-row", "note-row"],
+  demo: ["out-row"],
+};
+
+const ALL_ROWS = [...new Set(Object.values(ROWS).flat())];
+
+const REVIEW_FIELDS = {
+  list: [],
+  show: ["name"],
+  approve: ["name", "snapshot", "note"],
+  revoke: ["name", "note"],
+  window: ["name", "window-start", "window-end", "ip", "kind", "note"],
+  cancel: ["name", "window-id", "note"],
+  ack: ["name", "snapshot", "event", "note"],
+  reopen: ["name", "snapshot", "event", "note"],
+};
+
+const ASSET_FIELDS = {
+  export: ["asset-format", "out"], fleet: [], runs: [], import: ["bundle", "sha256", "keep"], baselines: [],
+  approve: ["name", "run", "note"], compare: ["name", "run"], revoke: ["name", "note"],
+  risks: ["asset-id"], criticality: ["asset-id", "level", "note"],
+  disposition: ["asset-id", "observation", "finding", "state", "owner", "note"],
+  list: [], conflicts: [], show: ["asset-id"], timeline: ["asset-id", "out"],
+  reconcile: ["snapshot", "keep"], retire: ["asset-id", "note"],
+  confirm: ["asset-id", "observation", "note"], separate: ["observation", "note"],
+  unlink: ["asset-id", "observation", "note"],
+};
+
+function syncForm() {
+  const command = $("command").value;
+  const formats = FORMATS[command];
+
+  if (formats) {
+    $("format").innerHTML = formats
+      .map((f) => `<option value="${f}">${f}</option>`)
+      .join("");
+  }
+
+  const action = $("action").value;
+  const assets = command === "assets";
+  const fields = assets ? ($("asset-action").value === "fleet" ? [] : ["site", ...ASSET_FIELDS[$("asset-action").value]])
+    : command === "review" ? REVIEW_FIELDS[action] : [];
+  if (fields.includes("state") && $("state").value === "accepted") fields.push("until");
+  if (fields.includes("asset-format") && $("asset-format").value === "cmdb") fields.push("mapping");
+  const visible = new Set(command === "review" || assets
+    ? [assets ? "asset-action-row" : "action-row", ...fields.map(id => id + "-row")] : ROWS[command]);
+  const pack = command === "evidence" && $("evidence-action").value === "pack";
+
+
+  $("out").placeholder = pack ? "New evidence ZIP" : "optional: default under output/";
+  if (command === "evidence") {
+    if (pack) {
+      visible.add("snapshot-row");
+      visible.add("out-row");
+      visible.delete("bundle-row");
+      visible.delete("sha256-row");
+      fields.push("snapshot");
+    } else visible.delete("capture-row");
+  }
+  const migrate = command === "history" && $("history-action").value === "migrate";
+  if (migrate) visible.delete("limit-row");
+  for (const id of ["migrate", "migration-out"]) {
+    if (!migrate) visible.delete(id + "-row");
+    $(id).required = migrate;
+  }
+  for (const id of ["site", "until", ...Object.values(ASSET_FIELDS).flat(), ...Object.values(REVIEW_FIELDS).flat()]) {
+    $(id).required = fields.includes(id) && !["ip", "kind", "out", "keep"].includes(id);
+  }
+  $("bundle").required = fields.includes("bundle") || (command === "evidence" && !pack);
+  $("out").required = pack || fields.includes("asset-format");
+  if (fields.includes("asset-format")) $("out").placeholder = "New export file";
+  $("snapshot").placeholder = command === "review" || assets || pack ? "Explicit snapshot path or name" : "optional: default newest";
+  $("start").textContent = command === "review"
+    ? $("action").selectedOptions[0].textContent : "Start";
+  for (const row of ALL_ROWS) {
+    $(row).hidden = !visible.has(row);
+  }
+
+  $("target").required = command === "scan" || command === "tags";
+  $("pcap").required = command === "passive";
+}
+
+const val = (id) => $(id).value.trim();
+const opt = (args, flag, value) => { if (value) args.push(flag, value); };
+
+function buildArgs() {
+  const command = $("command").value;
+  const args = [];
+
+  if (command === "evidence") {
+    const action = val("evidence-action");
+    args.push(action);
+    for (const id of action === "pack" ? ["snapshot", "out", "capture"] : ["bundle", "sha256"]) {
+      if (val(id)) args.push("--" + id + "=" + val(id));
+    }
+    return args;
+  }
+  if (command === "assets") {
+    const action = val("asset-action");
+    if (action === "fleet") return [action];
+    args.push(action, "--site=" + val("site"));
+    const fields = [...ASSET_FIELDS[action]];
+    if (action === "export" && val("asset-format") === "cmdb" && val("mapping")) fields.push("mapping");
+    if (action === "disposition" && val("state") === "accepted") fields.push("until");
+    for (const id of fields) {
+      if (["out", "keep"].includes(id) && !val(id)) continue;
+      args.push("--" + ({"asset-id": "id", "asset-format": "format"}[id] || id) + "=" + val(id));
+    }
+    return args;
+  }
+  if (command === "review") {
+    const action = val("action");
+    args.push(action);
+    for (const id of REVIEW_FIELDS[action]) {
+      const flag = {"window-start": "start", "window-end": "end"}[id] || id;
+      if (val(id)) args.push("--" + flag + "=" + val(id));
+    }
+    return args;
+  }
+  if (command === "scan" || command === "passive") {
+    opt(args, "--compare", val("baseline"));
+    if (val("nvd") === "live") args.push("--cve-live");
+    if (val("nvd") === "refresh") args.push("--cve-refresh");
+  }
+  if (command === "scan" || command === "tags") {
+    args.push(val("target"));
+  } else if (command === "passive") {
+    args.push("--pcap", val("pcap"));
+  } else if (command === "history") {
+    if (val("history-action") === "migrate") {
+      args.push("--migrate", val("migrate"), "--out", val("migration-out"));
+    } else {
+      args.push("--limit", val("limit") || "20");
+    }
+  } else if (command === "diff") {
+    opt(args, "--from", val("from"));
+    opt(args, "--to", val("to"));
+  } else if (command === "drift") {
+    opt(args, "--baseline", val("baseline"));
+    opt(args, "--latest", val("latest"));
+  } else if (command === "report") {
+    opt(args, "--snapshot", val("snapshot"));
+    opt(args, "--out", val("out"));
+    if ($("nodiff").checked) args.push("--no-diff");
+    else opt(args, "--baseline", val("baseline"));
+  } else if (command === "demo") {
+    opt(args, "--out", val("out"));
+  }
+
+  if (FORMATS[command]) {
+    const format = $("format").value;
+    const defaultFormat = command === "drift" ? "text" : "table";
+    if (format && format !== defaultFormat) args.push("--format", format);
+  }
+
+  if (command === "scan") {
+    args.push("--profile", $("profile").value);
+    if ($("deep").checked) args.push("--deep");
+  } else if (command === "tags") {
+    args.push("--vendor", $("vendor").value);
+    if ($("values").checked) args.push("--values");
+  }
+
+  return args;
+}
+
+function showReview(data, artifacts = []) {
+  const box = $("review-events");
+  box.replaceChildren();
+  const result = data?.drift || data?.scan?.change_review;
+  if (!result?.review) return;
+  const snapshot = data.latest_file || artifacts.find(a => a.kind === "snapshot")?.path;
+  if (!snapshot) return;
+  const heading = document.createElement("h3");
+  heading.textContent = result.review.baseline + " - " + result.review.pending + " pending";
+  box.append(heading);
+  for (const event of result.events) {
+    const row = document.createElement("p");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = event.acknowledgement ? "Reopen" : "Acknowledge";
+    button.addEventListener("click", () => {
+      $("command").value = "review";
+      $("action").value = event.acknowledgement ? "reopen" : "ack";
+      $("name").value = result.review.baseline;
+      $("snapshot").value = snapshot;
+      $("event").value = event.event_id;
+      $("note").value = "";
+      syncForm();
+      $("note").focus();
+    });
+    row.append(button, " " + [event.ip, event.severity, event.summary,
+      "maintenance " + event.maintenance].join(" / "));
+    box.append(row);
+  }
+}
+
+async function api(path, options = {}) {
+  const response = await fetch(path, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      "X-OT-Token": token,
+      ...(options.headers || {}),
+    },
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+  return data;
+}
+
+let timer = null;
+let lastSeq = 0;
+let currentJobId = null;
+
+function appendLog(text) {
+  $("log").textContent += text + "\n";
+  $("log").scrollTop = $("log").scrollHeight;
+}
+
+function showError(err) {
+  $("status-box").hidden = false;
+  $("job-status").textContent = "error";
+  appendLog("ERROR: " + (err.message || err));
+  $("start").disabled = false;
+  $("cancel").disabled = true;
+}
+
+async function poll(jobId) {
+  const data = await api(`/api/jobs/${jobId}/events?after=${lastSeq}`);
+  for (const event of data.events) {
+    lastSeq = Math.max(lastSeq, event.seq);
+    if (event.type === "log") {
+      appendLog(event.data.text);
+    } else if (event.type === "progress") {
+      const { done, total, label } = event.data;
+      if (total) {
+        $("progress").max = total;
+        $("progress").value = done;
+      }
+      if (label) appendLog(`[${event.data.stage}] ${label}`);
+    } else if (event.type === "artifact") {
+      appendLog(`[file] ${event.data.kind}: ${event.data.path}`);
+    } else if (event.type === "error") {
+      appendLog("ERROR: " + event.data.message);
+    }
+  }
+  $("job-status").textContent = data.status;
+
+  if (["done", "failed", "cancelled"].includes(data.status)) {
+    clearTimeout(timer);
+    currentJobId = null;
+    $("start").disabled = false;
+    $("cancel").disabled = true;
+    const result = await api(`/api/jobs/${jobId}/result`);
+    $("result-box").hidden = false;
+    if (result.result) {
+      if (result.result.command === "review") $("note").value = "";
+      showReview(result.result.data, result.result.artifacts);
+      renderWorkspace(result.result.command, result.result.data);
+      const text = JSON.stringify(result.result.data, null, 2) ?? "null";
+      $("result").textContent = text.length > 20000 ? text.slice(0, 20000) + "\n..." : text;
+    } else if (result.status === "cancelled") {
+      $("result").textContent = "Cancelled — no result was produced.";
+    } else {
+      $("result").textContent = result.error || `Job ended with status: ${result.status}`;
+    }
+  } else {
+    timer = setTimeout(() => poll(jobId).catch(showError), 500);
+  }
+}
+
+$("job-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  clearTimeout(timer);
+  $("start").disabled = true;
+  $("cancel").disabled = true;
+  currentJobId = null;
+  $("log").textContent = "";
+  $("logs").open = true;
+  $("raw").open = true;
+  $("workspace").replaceChildren();
+  $("download").hidden = true;
+  $("download").onclick = null;
+  $("result-box").hidden = true;
+  $("review-events").replaceChildren();
+  $("status-box").hidden = false;
+  $("job-status").textContent = "starting";
+  $("progress").value = 0;
+  $("progress").max = 1;
+  lastSeq = 0;
+
+  try {
+    const body = { command: $("command").value, args: buildArgs() };
+    const started = await api("/api/jobs", { method: "POST", body: JSON.stringify(body) });
+    currentJobId = started.id;
+    $("job-id").textContent = started.id;
+    $("job-status").textContent = started.status;
+    $("cancel").disabled = false;
+    poll(started.id).catch(showError);
+  } catch (err) {
+    showError(err);
+  }
+});
+
+$("cancel").addEventListener("click", async () => {
+  if (!currentJobId) return;
+  $("cancel").disabled = true;
+  try {
+    await api(`/api/jobs/${currentJobId}/cancel`, { method: "POST" });
+    $("job-status").textContent = "cancelling";
+  } catch (err) {
+    appendLog("ERROR: " + (err.message || err));
+  }
+});
+
+for (const id of ["command", "asset-action", "evidence-action"]) {
+  $(id).addEventListener("change", () => {
+    $("note").value = "";
+    $("capture").value = "";
+    syncForm();
+  });
+}
+$("asset-format").addEventListener("change", syncForm);
+$("state").addEventListener("change", syncForm);
+$("history-action").addEventListener("change", syncForm);
+$("action").addEventListener("change", () => {
+  $("note").value = "";
+  syncForm();
+});
+syncForm();

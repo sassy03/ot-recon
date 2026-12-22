@@ -171,3 +171,11 @@ def test_keep_snapshots_prunes_oldest_after_save(tmp_path, monkeypatch):
     assert not first.exists()
     assert second.exists() and third.exists()
     assert history.list_snapshots(history_dir=tmp_path) == [second, third]
+
+
+def test_retention_does_not_reuse_older_name_in_same_second(tmp_path, monkeypatch):
+    monkeypatch.setattr(history, "_now_ts", lambda: "20260601_102000")
+    for _ in range(3):
+        latest = history.save_snapshot([], history_dir=tmp_path, keep=1)
+    assert latest.name == "20260601_102000_0002.json"
+    assert history.list_snapshots(tmp_path) == [latest]

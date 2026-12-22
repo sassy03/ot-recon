@@ -1,0 +1,159 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OT-Recon inventory v1",
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "site": {
+      "type": "string"
+    },
+    "assets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "vendor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "serial_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "firmware": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "asset_id": {
+            "type": "string"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "site": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "retired"
+            ]
+          },
+          "source_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "criticality": {
+            "enum": [
+              null,
+              "low",
+              "medium",
+              "high",
+              "critical"
+            ]
+          },
+          "observation": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "risk_score": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "conflicts": {
+            "type": "object"
+          },
+          "evidence": {
+            "type": "object"
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "finding_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "rule_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "severity": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "finding": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "cve": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "finding_id",
+                "rule_id",
+                "severity",
+                "finding",
+                "cve"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "vendor",
+          "model",
+          "serial_number",
+          "firmware",
+          "asset_id",
+          "ip",
+          "site",
+          "status",
+          "source_digest",
+          "criticality",
+          "observation",
+          "risk_score",
+          "conflicts",
+          "evidence",
+          "findings"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "version",
+    "site",
+    "assets"
+  ],
+  "additionalProperties": false
+}

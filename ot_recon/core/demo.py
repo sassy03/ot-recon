@@ -38,7 +38,8 @@ def build_demo_data():
         "tcp_ports": "80,102,443,502,4840,44818,2222,21,22,23,5900",
         "udp_ports": "161,47808",
         "udp_scanned": True,
-        "cve_live": True,
+        "synthetic": True,
+        "cve_live": False,
         "deep_inspection": True,
         "exclude_self": True,
         "excluded": ["10.10.40.100 (Historian Active Mirror)"],
@@ -341,7 +342,7 @@ def build_demo_data():
         },
     ]
 
-    # Run the core risk engine to calculate quantitative risk scores,
+    # Run the core risk engine to calculate host triage bands,
     # severity ranks, CVE correlations, and actionable engineering recommendations.
     hosts = assess_risk(hosts)
 
