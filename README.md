@@ -2,7 +2,6 @@
 
 [![Python Version](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-Proprietary-red.svg)]()
-[![Standard](https://img.shields.io/badge/standard-IEC%2062443-green.svg)](https://www.isa.org/standards-and-publications/isa-standards/isa-iec-62443-series)
 [![Architecture](https://img.shields.io/badge/architecture-Purdue%20ISA--95-orange.svg)]()
 
 **OT-Recon** is a deterministic, safety-first Operational Technology (OT), Industrial Control Systems (ICS), and SCADA reconnaissance and vulnerability assessment platform. It provides deep protocol inspection for **Siemens S7**, **Rockwell Automation / Allen-Bradley EtherNet/IP**, and **Schneider Electric Modbus TCP** without the catastrophic hazards of offensive exploit suites or aggressive IT port scanners.
@@ -19,17 +18,14 @@ For detailed operational specifications, protocol packet flows, and architectura
   * **Modbus TCP (Port 502)**: Modbus Encapsulated Interface (MEI) Function Code 43 / Sub-function 14 reading VendorName, ProductCode, MajorMinorRevision, and UserApplicationName.
 * **Purdue Model (ISA-95) Hierarchy Mapping**:
   * Automatically classifies discovered industrial nodes into **L1 Safety (SIS)**, **L1 Basic Process Control**, **L2 Supervisory / HMI**, **L3 Operations / SCADA**, or **Unclassified / IT Hosts**.
-* **IEC 62443 Security Compliance Matrix**:
-  * Evaluates discovered exposures against **IEC 62443-3-3** and **IEC 62443-4-2** Foundational Requirements:
-    * **FR 1 (IAC)**: Unauthenticated industrial protocols.
-    * **FR 2 (UC)**: Keyswitch in a remote-programmable position or controller `Protection Level 1`.
-    * **FR 3 (SI)**: Correlated Critical/High firmware CVEs.
-    * **FR 4 (DC)**: Unencrypted HTTP/Telnet/FTP management services.
-    * **FR 5 (RDF)**: Multi-protocol bridging and conduit separation risks.
+* **[IEC 62443 Evidence and Control Alignment](docs/DOCUMENTATION.md#6-iec-62443-evidence-and-control-alignment)**
+  * Review all seven foundational requirements with recorded observations, sources, limitations and verification steps.
+  * FR 5 uses recorded zone and conduit evidence. Host scores exclude segmentation.
+  * The report makes no conformity or security level determination. Missing observations remain unknown.
 * **Visual Modular Chassis Rack Enclosure**:
   * Renders physical modular backplanes (e.g. Rockwell ControlLogix 1756) directly in reports with color-coded slots (CPU, COMM, I/O) and active status LEDs.
 * **High-Impact Operational Risk Alerts**:
-  * Dedicated alert callouts flagging critical OT conditions: keyswitch in a remote-programmable position (over-the-wire logic overwrite exposure) and `Protection Level 1` (unrestricted memory access).
+  * Review reported selector positions and protection settings with plant engineering. Effective programming permissions remain unverified.
 * **Multi-Layer Safety Guardrails**:
   * Strict CIDR scope whitelisting, non-routable private space validation, automated scanner exclusion, polite timing profiles (`T2`, 200ms delay), and fail-closed JSONL audit logging (`output/audit/`).
 * **Air-Gap Ready, Zero-Script HTML Reports**:
@@ -372,7 +368,7 @@ outside every configured network are listed as unzoned.
 
 ## Demonstration Report
 
-Want to explore an audit-grade report with full capabilities (Purdue hierarchy, visual chassis rack, operational alerts, and IEC 62443 matrix) without needing a live PLC rack?
+Want to explore a synthetic report (Purdue hierarchy, visual chassis rack, operational alerts, and IEC 62443 evidence alignment) without needing a live PLC rack?
 
 Run the included demonstration generator:
 ```powershell
@@ -454,7 +450,7 @@ live devices. See [regression checks](docs/DOCUMENTATION.md#regression-checks).
 
 ## Documentation Index
 
-* 📖 **[Full Operations & Technical Documentation](docs/DOCUMENTATION.md)**: Exhaustive manual detailing protocol packet structures, scoring algorithms, configuration parameters, and compliance references.
+* 📖 **[Full Operations & Technical Documentation](docs/DOCUMENTATION.md)**: Exhaustive manual detailing protocol packet structures, scoring algorithms, configuration parameters, and evidence limitations.
 * 📋 **[Configuration Reference](docs/DOCUMENTATION.md#12-configuration-reference-configyaml)**: Reference for `config.yaml` options, port lists, and safety settings.
 * 🖥️ **[GUI User Manual](docs/DOCUMENTATION.md#11-desktop-gui-guide)**: Graphical user interface walkthrough.
 * ❓ **[Troubleshooting & FAQ](docs/DOCUMENTATION.md#14-troubleshooting--operational-faq)**: Frequently asked operational questions.

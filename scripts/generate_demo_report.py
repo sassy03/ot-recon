@@ -1,7 +1,7 @@
 """
 scripts/generate_demo_report.py
 Generates a comprehensive demonstration HTML report showcasing all OT-Recon
-capabilities: Purdue ISA-95 model, IEC 62443 compliance matrix, visual chassis
+capabilities: Purdue ISA-95 model, IEC 62443 evidence alignment, visual chassis
 rack layout, native protocol deep inspection (CIP, S7comm, Modbus MEI), and
 operational risk alerts.
 

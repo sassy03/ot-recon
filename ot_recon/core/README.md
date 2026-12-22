@@ -57,3 +57,11 @@ and `tests/test_reconciliation.py`.
 - Run `tests/test_replay.py` for the historical lifecycle corpus and
   `tests/test_sdk.py` for the public inventory contract. Keep the optional
   validation packages confined to `tests/validate_exports.py`.
+
+## IEC 62443 report alignment
+
+Use `iec62443.assess(hosts, scan)` for every presentation of the seven review
+topics. Keep this view separate from saved scan context and review event IDs.
+The rendering layer must escape device and policy text. Recheck empty inputs,
+legacy inventories, scan-only violations and mixed evidence in
+`tests/test_iec62443.py` before changing the rules.

@@ -99,7 +99,7 @@ OT-Recon executes a deterministic 9-stage assessment pipeline:
 │ 9. Audit-Grade Reporting & Visualization                   │
 │    • Self-Contained Air-Gap HTML Assessment Report         │
 │    • Visual Modular Chassis Rack Layout Rendering          │
-│    • IEC 62443 Security Compliance Matrix                  │
+│    • IEC 62443 evidence alignment                         │
 │    • Prioritized Engineering Remediation Plan (P1 - P5)    │
 │    • Interactive Rich Terminal Table & JSON Export         │
 └────────────────────────────────────────────────────────────┘
@@ -215,52 +215,68 @@ OT-Recon maps every discovered asset into the **ISA-95 / Purdue Enterprise Refer
 
 ---
 
-## 6. IEC 62443 Security Posture & Compliance Matrix
+## 6. IEC 62443 Evidence and Control Alignment
 
-OT-Recon evaluates scan telemetry against the international standard for industrial automation cybersecurity, **IEC 62443-3-3** (System Security Requirements) and **IEC 62443-4-2** (Technical Security Requirements for IACS Components):
+OT-Recon organizes observations around the seven foundational requirements
+described in the [IEC overview](https://webstore.iec.ch/en/publication/34421).
+Use this as a review worksheet. Determining conformity or an achieved security
+level requires a separate assessment. The report does not assign security
+levels, infer certification, or assert satisfaction of individual clauses.
+Refer to [IEC 62443-3-3](https://webstore.iec.ch/en/publication/7033) for system
+requirements and [IEC 62443-3-2](https://webstore.iec.ch/en/publication/30727)
+for system risk assessment and zone design.
 
-### Foundational Requirements (FR) Evaluated:
+### Interpreting the evidence
 
-#### FR 1: Identification & Authentication Control (IAC)
-- **Standard Reference**: `IEC 62443-3-3 SR 1.1 / 1.2`
-- **Assessment Condition**: Detects cleartext OT protocols (Modbus TCP, standard S7comm, standard EtherNet/IP) active without cryptographic identity.
-- **Primary Risk**: Anyone connected to the VLAN can craft unauthenticated commands to open valves or stop pumps.
-- **Recommended Control**: Deploy OT micro-segmentation; migrate to secure protocol extensions (**CIP Security**, **S7comm Plus with TLS**, **Modbus Security**) where supported.
+| Topic | Evidence used | What remains to check |
+| --- | --- | --- |
+| FR 1 Identification and authentication control | Explicitly open services provide partial context only. | Verify deployed authentication and session policy. |
+| FR 2 Use control | A reported Level 1 protection setting warrants review. Other recognized settings provide partial context. Ambiguous or conflicting records remain unknown. | Verify roles and effective permissions. Selector position alone cannot establish access. |
+| FR 3 System integrity | High or critical version matches with recorded firmware and uncontested identity can be adverse evidence. Weaker matches remain partial. Explicitly inapplicable advisories are excluded. | Verify applicability, compensating controls and installed fixes. |
+| FR 4 Data confidentiality | An open HTTP, Telnet or FTP service or corresponding conventional port is a possible cleartext indicator. | Verify actual encryption and data sensitivity. |
+| FR 5 Restricted data flow | Host findings, scan-level violations, declared paths, unzoned assets and policy evidence are evaluated together. | Review enforcement against the approved policy. Mixed service categories alone cannot establish a boundary crossing. |
+| FR 6 Timely response to events | Manual verification required. | Inspect logging, alert delivery and incident response records. |
+| FR 7 Resource availability | Manual verification required. | Inspect capacity, recovery, backup and redundancy records. |
 
-#### FR 2: Use Control & Mode Authorization (UC)
-- **Standard Reference**: `IEC 62443-3-3 SR 2.1 / 2.3`
-- **Assessment Condition**: Keyswitch in a remote-programmable position (Siemens `RUN-P` or Rockwell `REMOTE RUN`/`REMOTE PROG`) or controller configured with `Protection Level 1` (open memory).
-- **Primary Risk**: Network-borne ladder logic overwrites, diagnostic force-coils, and CPU halt commands can occur without physical cabinet access.
-- **Recommended Control**: Enforce physical keyswitch rotation to **`RUN (Hard Lock)`** during active plant production. Enforce memory block read/write protection passwords.
+**Adverse evidence observed** takes priority over other observations for the
+same topic. **Partially assessed** covers indirect or mixed evidence.
+**Supporting evidence observed** can describe traffic matching a declared
+conduit. It cannot establish overall enforcement. Scanner reachability alone
+is partial. **Insufficient evidence** covers missing or indeterminate records,
+including empty inventories. **Manual verification required** identifies
+topics that need site records. Assign any applicability exclusions separately,
+with an engineering rationale. The tool never infers an exclusion from silence.
 
-#### FR 3: System Integrity & Vulnerability Management (SI)
-- **Standard Reference**: `IEC 62443-4-2 EDR 3.1 / 3.2`
-- **Assessment Condition**: Discovered hardware/firmware correlates with cataloged Critical/High CVEs in the local database or NVD.
-- **Primary Risk**: Memory corruption, buffer overflows, or remote denial of service impacting plant operations.
-- **Recommended Control**: Establish a validated firmware patch schedule for upcoming plant turnarounds; implement virtual patching via industrial intrusion prevention signatures.
+Review capture warnings and coverage limitations alongside each topic. A site
+policy violation remains visible even when the pre-segmentation host score is
+zero or the destination has no inventory entry. Approval exceptions do not
+suppress evidence. No additional device requests are made for this analysis.
 
-#### FR 4: Data Confidentiality & Cleartext Control (DC)
-- **Standard Reference**: `IEC 62443-3-3 SR 4.1`
-- **Assessment Condition**: Plaintext management protocols exposed (HTTP port 80, Telnet port 23, FTP port 21).
-- **Primary Risk**: Unencrypted transmission of setpoints, recipes, and administrative credentials.
-- **Recommended Control**: Disable HTTP/Telnet/FTP; enforce TLS-encrypted HTTPS and SSHv2 with strict cipher suites.
+### Output and compatibility
 
-#### FR 5: Restricted Data Flow & Conduit Separation (RDF)
-- **Standard Reference**: `IEC 62443-3-2 Zone & Conduit Architecture`
-- **Assessment Condition**: Discovered controllers bridging IT management services (HTTP, SSH) directly with real-time field control services (S7comm, CIP, Modbus) on the same interface.
-- **Primary Risk**: Lack of conduit segmentation allows lateral movement from enterprise malware directly into process loops.
-- **Recommended Control**: Isolate control loops into dedicated VLANs; terminate supervisory connections on an intermediate Industrial DMZ.
+Console output shows up to two observations per topic. HTML links recorded
+hosts and expands longer evidence lists. The local web workspace includes
+searchable evidence and manual verification steps. Inventory JSON and scan,
+passive, report and demo job results include the top-level `iec62443` object.
+Version 1 contains `requirements` and `limitations`. Each requirement includes
+`id`, `name`, `status`, `evidence`, `affected_hosts`, `affected_count` and
+`recommendation`. Host counts refer to distinct addresses with relevant
+observations. Scan-wide evidence may have a null IP.
 
-#### Zone & Conduit Verification (observed traffic, opt-in)
+The report derives this view on demand. It leaves snapshot schemas, flat CSV,
+the inventory SDK, approval digests and drift thresholds unchanged. Use
+`ot-recon report --snapshot FILE --out review.html` to regenerate an older
+report from its snapshot. Existing HTML files are static.
 
-The FR 5 line above is inferred from service exposure. Once the site's own
-segmentation model is declared in the config, OT-Recon additionally checks the
-traffic it actually observed against it:
+### Zone and conduit evidence
+
+Configure a site policy to compare observed paths against declared conduits.
 
 ```yaml
 zones:
   process: ["192.168.10.0/24"]
   safety:  ["192.168.20.0/28"]
+  dmz:     ["192.168.50.0/24"]
 conduits:
   - {from: dmz, to: process, ports: [102, 502]}
 ```
@@ -270,17 +286,15 @@ conduits:
 - Every cross-zone flow is graded: **High** when the zone pair is declared but
   the port is not, **Critical** when no conduit exists between those zones at all.
 - Capture-based runs (`passive --pcap`) judge real device-to-device conversations.
-  An active scan only proves the paths the scanning host crossed, so it never
-  claims the conduit model passed - when no cross-zone path is observed it says
-  the model is unverified and points at the capture path.
+  Active results describe scanner reachability. Missing observations cannot establish isolation.
 
 ---
 
 ## 7. Quantitative Risk Engine & CVE Correlation
 
-OT-Recon avoids subjective risk scores by calculating a quantitative, mathematically grounded risk score ($0 - 100$):
+OT-Recon uses a project-defined host score for triage. The score excludes segmentation findings and does not measure IEC 62443 alignment. The implementation rounds the weighted total before applying the cap.
 
-$$\text{Risk Score} = \min\left(100, \;\sum (\text{Severity Weights}) \times \text{Asset Multiplier}\right)$$
+$$\text{Risk Score} = \min\left(100, \;\operatorname{round}\left(\sum (\text{Severity Weights}) \times \text{Asset Multiplier}\right)\right)$$
 
 ### Finding Severity Weights:
 - **Critical Finding**: 40 points (e.g., RCE vulnerability, remote-programmable keyswitch with known exploit path)
@@ -525,7 +539,7 @@ precision. Use the ISO strings in JavaScript to avoid integer precision loss.
 ---
 
 ### 10.3 `ot-recon report`
-Re-renders the most recent scan snapshot into an audit-grade HTML report without re-scanning the network.
+Re-renders the most recent scan snapshot into a standalone HTML report without re-scanning the network.
 
 ```bash
 ot-recon report [--snapshot <path>] [--out <path>] [--baseline <snapshot-or-approved-name> | --no-diff]
@@ -1131,7 +1145,7 @@ conduits: []
 
 ## 13. Demonstration & Verification Suite
 
-To verify report aesthetics, chassis rendering, and compliance matrix logic without requiring a physical PLC testbench, OT-Recon includes a demonstration generator:
+To verify report aesthetics, chassis rendering, and evidence alignment logic without requiring a physical PLC testbench, OT-Recon includes a demonstration generator:
 
 ```bash
 ot-recon demo
