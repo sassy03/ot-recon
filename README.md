@@ -59,6 +59,21 @@ required when running from an installed copy rather than a checkout - with the
 export OT_RECON_OUTPUT_ROOT=/var/lib/ot-recon   # PowerShell: $env:OT_RECON_OUTPUT_ROOT="D:\ot-recon-data"
 ```
 
+### CVE sources and NVD diagnostics
+
+Local rules run first. For `scan` or `passive`, `--cve-live` uses a fresh NVD
+cache entry when available (seven days by default, including empty results).
+Use `--cve-refresh` to enable NVD and bypass earlier entries. Both choices
+are available in the web form. Online requests send vendor and model text
+to NVD, including when analysing a capture.
+
+Set `NVD_API_KEY` in the environment of the process that starts OT-Recon.
+Restart an already-running terminal, GUI or web server after changing its
+environment. A key alone leaves lookup disabled. The job log distinguishes
+a configured key from anonymous access and counts live, cached, failed and
+skipped lookups. Check each host for duplicate and firmware exclusions.
+See the [CVE source guide](docs/DOCUMENTATION.md#cve-correlation-architecture).
+
 ### Identity evidence and conflicts
 
 Open a host's **Evidence & checks performed** section in HTML to see the source,
@@ -285,7 +300,7 @@ list, and writes an audit log to `output/audit/tags_*.jsonl`. It sends read
 requests only and never writes values, changes the CPU state, or downloads
 blocks.
 
-### Passive Discovery (sends no packets)
+### Passive Discovery (no device probes)
 
 An active scan is not always authorised on a live plant. `passive` reads a
 capture taken on a mirror/SPAN port or a tap and builds the same host model,
@@ -296,7 +311,7 @@ additional mode.
 # Capture segment traffic first (on the span port, or feed a .pcapng from an existing tap)
 tcpdump -i eth1 -w plant.pcap -G 3600 -W 1
 
-# Analyse it: asset inventory, protocols, identity, risk and exports, zero traffic sent
+# Analyse it: asset inventory, protocols, identity, risk and exports, no device probes
 python -m ot_recon.main passive --pcap plant.pcap --format all
 python -m ot_recon.main passive --pcap plant.pcapng --format json --report-name plant_passive
 ```

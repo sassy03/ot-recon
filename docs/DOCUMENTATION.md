@@ -310,10 +310,45 @@ $$\text{Risk Score} = \min\left(100, \;\operatorname{round}\left(\sum (\text{Sev
 - **SCADA / Operations Server**: $1.0\times$
 - **General Network / Unclassified Host**: $1.0\times$
 
-### CVE Correlation Architecture:
-1. **Local Curated Database (`data/cve_db.yaml`)**: An air-gap-safe offline database containing curated advisories from CISA, Siemens CERT, and Rockwell Product Security.
-2. **Live NVD API v2 Client (`--cve-live`)**: When enabled, queries the National Vulnerability Database using exact CPE 2.3 identifiers and product vendor strings.
-3. **Smart Local Caching (`output/cve_cache.json`)**: Live queries are cached locally with a 7-day Time-To-Live (TTL), minimizing API quota usage and accelerating repeat scans.
+### CVE correlation architecture
+
+Local rules in `data/cve_db.yaml` run first. A local match takes precedence
+when the same CVE appears in NVD. Live and cached candidates undergo the
+same firmware checks. A successful lookup can add zero findings.
+
+- **Local only** is the default. Setting `NVD_API_KEY` does not enable networking.
+- **Cache first** uses `--cve-live` or `cve.live_lookup: true`. A fresh entry
+  in `output/cve_cache.json` avoids HTTP entirely, even for zero candidates.
+  The default TTL is seven days. A zero TTL bypasses reads.
+- **Refresh** uses `--cve-refresh` on its own. It bypasses prior cache entries.
+  Repeated products can reuse successfully cached responses within the run.
+  A failed refresh leaves prior entries intact and reports the failure.
+
+Install the `cve-live` extra in the interpreter running OT-Recon.
+A nonblank process environment variable `NVD_API_KEY` overrides `cve.api_key`.
+The [NVD client](https://nvd.nist.gov/developers/start-here) uses the
+`apiKey` header. The configured indicator records key presence only.
+Restart the launching process after changing Windows environment variables.
+HTTP 403 indicates access denial and 429 indicates rate limiting.
+
+Both active and passive enrichment can send vendor and model strings to NVD.
+The client uses keyword search, checks the first page (up to 20 records)
+against available CPE data and falls back to description matching when CPE
+data is absent. This is incomplete coverage. Candidates require review.
+
+**Reading the outputs**
+
+Job logs count host and module outcomes. JSON records `cve_status.local`,
+`cve_status.live` and optional `cve_status.modules`. Live states include
+`queried`, `cache_hit`, `disabled`, `skipped` and `failed`. On success,
+`results` counts candidates after client filtering. `added`, `duplicates`
+and `outside_range` explain their disposition. A cache write error leaves
+live findings usable. CSV includes `cve_status` and `cve_retrieval` when
+assessment status is available.
+
+Use finding `retrieval` (`local`, `live`, `cached`) for provenance.
+For compatibility, `source` remains `local_db` or `nvd_live`. Historical
+NVD findings without retrieval metadata have uncertain freshness.
 
 ---
 
@@ -472,7 +507,8 @@ ot-recon scan [OPTIONS] TARGET
 | `--fail-on-drift <level>` | Exit 3 when drift reaches `low`, `medium`, `high`, or `critical`. | `none` |
 | `--webhook <url>` | POST the drift verdict as JSON when there is drift. | None |
 | `--webhook-timeout <s>` | Webhook request timeout in seconds. | `5.0` |
-| `--cve-live` | Enables live NVD API lookups. Needs the `cve-live` extra and internet. | From config (False) |
+| `--cve-live` | Enables cache-first NVD lookups. Needs the `cve-live` extra and internet. | From config (False) |
+| `--cve-refresh` | Enable NVD and bypass prior cache entries. | False |
 | `--cve-timeout <s>` | Per-request timeout for live NVD lookups. | From config (30) |
 | `--exclude <ips>` | Comma-separated IPs/CIDRs never to scan. | From config |
 | `--scope <cidr>` | Refuse to run unless the target is inside these networks. | From config |
@@ -482,7 +518,7 @@ ot-recon scan [OPTIONS] TARGET
 ---
 
 ### 10.2 `ot-recon passive`
-Analyses a capture file and sends no packets. Options follow `scan`: `--pcap <file>` (required), `--config`, `--format`, `--outfile`, `--report-name`, `--no-history`, `--verbose`, `--compare`, `--fail-on-drift`, `--webhook`, `--webhook-timeout`, `--cve-live`, `--cve-timeout`.
+Analyses a capture without device probes. Optional NVD enrichment and webhooks can send external requests. Options follow `scan`: `--pcap <file>` (required), `--config`, `--format`, `--outfile`, `--report-name`, `--no-history`, `--verbose`, `--compare`, `--fail-on-drift`, `--webhook`, `--webhook-timeout`, `--cve-live`, `--cve-refresh`, `--cve-timeout`.
 
 ```bash
 ot-recon passive --pcap plant.pcap --format all
