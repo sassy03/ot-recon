@@ -72,6 +72,7 @@
     <label id="sha256-row" hidden>Trusted SHA-256 (optional)<input id="sha256"></label>
     <label id="asset-action-row" hidden>Asset action
       <select id="asset-action">
+        <option value="export">Export inventory</option>
         <option value="fleet">All sites</option>
         <option value="runs">Site archives</option>
         <option value="import">Import verified package</option>
@@ -93,6 +94,10 @@
         <option value="retire">Retire asset</option>
       </select>
     </label>
+    <label id="asset-format-row" hidden>Export format
+      <select id="asset-format"><option>inventory</option><option>cmdb</option><option>stix</option></select>
+    </label>
+    <label id="mapping-row" hidden>Optional CMDB mapping<input id="mapping"></label>
     <label id="run-row" hidden>Site run<input id="run" type="number" min="1"></label>
     <label id="keep-row" hidden>Keep uncompressed (optional)<input id="keep" type="number" min="0"></label>
     <label id="level-row" hidden>Operational criticality

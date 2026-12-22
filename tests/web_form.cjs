@@ -126,3 +126,15 @@ fields.command.value = "evidence";
 fields["evidence-action"].value = "verify";
 context.syncForm();
 assert(fields.bundle.required && !fields.sha256.required);
+
+fields.command.value = "assets";
+fields["asset-action"].value = "export";
+fields["asset-format"].value = "cmdb";
+fields.mapping.value = "profile.json";
+context.syncForm();
+assert(fields.out.required);
+assert(context.buildArgs().includes("--mapping=profile.json"));
+fields["asset-format"].value = "stix";
+context.syncForm();
+assert(context.buildArgs().includes("--format=stix"));
+assert(!context.buildArgs().includes("--mapping=profile.json"));

@@ -13,7 +13,7 @@ from ot_recon.core.paths import OUTPUT_DIR
 
 ACTIONS = ("list", "show", "timeline", "conflicts", "reconcile", "confirm", "separate",
            "unlink", "retire", "risks", "criticality", "disposition", "fleet", "runs",
-           "import", "approve", "compare", "baselines", "revoke")
+           "import", "approve", "compare", "baselines", "revoke", "export")
 DATABASE = OUTPUT_DIR / "assets.sqlite3"
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (

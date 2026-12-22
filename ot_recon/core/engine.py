@@ -311,10 +311,17 @@ def evidence_job(args, job):
 def assets_job(args, job):
     job.check_cancelled()
     artifacts = []
-    if args.out and args.action != "timeline":
-        raise EngineError("Use --out with assets timeline only.")
+    if args.out and args.action not in ("timeline", "export"):
+        raise EngineError("Use --out with assets timeline or export.")
     try:
-        if args.action in fleet.ACTIONS:
+        if args.action == "export":
+            from ot_recon import sdk
+            if not args.out:
+                raise ValueError("Supply a new --out file.")
+            result = sdk.export(args.site, args.out, args.format, args.mapping)
+            artifacts.append({"kind": args.format, "path": args.out})
+            job.artifact(args.format, args.out)
+        elif args.action in fleet.ACTIONS:
             result = fleet.execute(args, job.check_cancelled)
         elif args.action == "reconcile":
             if not args.snapshot:

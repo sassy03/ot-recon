@@ -6,7 +6,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from ot_recon import __version__
+from ot_recon import __version__, sdk
 from ot_recon.core.reporter import (
     generate_report, generate_diff_report, print_coverage_summary,
     print_segmentation_summary,
@@ -248,7 +248,9 @@ def register_commands(parser):
     asset.add_argument("--id", help="Asset identifier, e.g. ASSET-000001")
     asset.add_argument("--snapshot", help="Saved snapshot to reconcile")
     asset.add_argument("--observation", type=int, help="Observation number to decide")
-    asset.add_argument("--out", help="New local HTML file for timeline")
+    asset.add_argument("--out", help="New local file for timeline or export")
+    asset.add_argument("--format", choices=sdk.FORMATS, default="inventory")
+    asset.add_argument("--mapping", help="Optional JSON CMDB profile")
     asset.add_argument("--keep", type=int, help="Keep N recent site snapshots uncompressed")
     asset.add_argument("--run", type=int, help="Archived site run number")
     asset.add_argument("--name", help="Site-specific baseline name")

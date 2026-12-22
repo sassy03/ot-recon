@@ -44,7 +44,7 @@ class _DesktopParser(GooeyParser):
     def add_argument(self, *args, **kwargs):
         if args[0] in {"--out", "--outfile"}:
             kwargs["widget"] = "FileSaver"
-        elif args[0] in {"--config", "--capture", "--bundle", "--pcap", "--latest", "--snapshot", "--to",
+        elif args[0] in {"--config", "--capture", "--bundle", "--mapping", "--pcap", "--latest", "--snapshot", "--to",
                          "--dir", "--module", "--context", "--migrate", "--from", "--baseline"}:
             kwargs["widget"] = "FileChooser"
         return super().add_argument(*args, **kwargs)

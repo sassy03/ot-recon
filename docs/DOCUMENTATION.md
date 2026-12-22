@@ -644,6 +644,45 @@ based on rule, slot and subject. Detailed comparisons use these IDs when
 present and unique on both sides. Mixed legacy comparisons fall back to the
 description and CVE with additional evidence for collisions.
 
+### Inventory SDK
+
+```python
+from ot_recon import sdk
+
+contract = sdk.schema()
+inventory = sdk.inventory("line1", version=1)
+columns, records = sdk.project(inventory, {"version": 1, "columns": {"CI": "asset_id", "Model": "model"}})
+```
+
+`inventory` opens the registry read-only and returns the latest linked record
+per asset in ID order. It includes retired assets, evidence, identity conflicts
+and findings observed on the latest linked run. It excludes pending records,
+unlinked assets, operator notes and journal history. Missing sites return an
+empty inventory. See the [v1 schema](../ot_recon/inventory-v1.schema.json).
+Consumers should check the version before reading rows.
+
+```bash
+ot-recon assets export --site line1 --format inventory --out line1.json
+ot-recon assets export --site line1 --format cmdb --mapping profile.json --out line1.csv
+ot-recon assets export --site line1 --format stix --out references.json
+```
+
+The same options appear under **Export inventory**. Destinations must be new.
+CMDB export defaults to all public scalar columns in `sdk.COLUMNS`. A JSON
+mapping can select, rename and reorder them without executing code.
+
+```json
+{"version": 1, "columns": {"Site": "site", "CI": "asset_id", "Model": "model", "Serial": "serial_number"}}
+```
+
+Formula-like text receives a leading apostrophe in this CSV. Use JSON to
+preserve raw values. The STIX export emits a bundle of distinct, syntactically
+valid CVE references from those findings using [STIX 2.1 Vulnerability
+objects](https://docs.oasis-open.org/cti/stix/v2.1/os/stix-v2.1-os.html).
+It excludes addresses, asset identifiers, relationships and free text, and
+makes no claim of confirmed applicability. UUIDs and creation times are new
+for each export. Review content locally before sharing.
+
 ### Offline fleet
 
 ```bash

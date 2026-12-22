@@ -157,6 +157,12 @@ uncertain matches before assigning them. The desktop and web forms expose the
 same actions. See [the asset workflow](docs/DOCUMENTATION.md#asset-registry)
 for decisions, corrections and data retention.
 
+### Integration exports
+
+Use `ot-recon assets export --site line1 --format inventory --out inventory.json`
+for the versioned interchange format. The [SDK reference](docs/DOCUMENTATION.md#inventory-sdk)
+covers read-only Python access, declarative CMDB mappings and STIX CVE references.
+
 ### Offline fleet
 
 `ot-recon assets fleet` summarizes all registered sites. Use `assets runs --site line1`
