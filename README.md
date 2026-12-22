@@ -4,7 +4,10 @@
 [![License](https://img.shields.io/badge/license-Proprietary-red.svg)]()
 [![Architecture](https://img.shields.io/badge/architecture-Purdue%20ISA--95-orange.svg)]()
 
-**OT-Recon** is a deterministic, safety-first Operational Technology (OT), Industrial Control Systems (ICS), and SCADA reconnaissance and vulnerability assessment platform. It provides deep protocol inspection for **Siemens S7**, **Rockwell Automation / Allen-Bradley EtherNet/IP**, and **Schneider Electric Modbus TCP** without the catastrophic hazards of offensive exploit suites or aggressive IT port scanners.
+**OT-Recon** supports OT and ICS asset inventory, passive traffic analysis,
+and evidence-based security review. Native inspection covers **Siemens S7**,
+**EtherNet/IP** and **Modbus TCP**. Active work requires site authorization
+and an assessment of operational constraints.
 
 For detailed operational specifications, protocol packet flows, and architectural deep-dives, see the [Full Technical Documentation & Operations Manual](docs/DOCUMENTATION.md).
 
@@ -13,9 +16,10 @@ For detailed operational specifications, protocol packet flows, and architectura
 ## Key Capabilities
 
 * **Native Read-Only Deep Protocol Inspection (`--deep`)**:
-  * **Siemens S7comm (Port 102)**: Direct ISO-on-TCP COTP handshake, SZL `0x0011` module identification (MLFB part numbers, firmware versions), SZL `0x001C` component name, SZL `0x0424` CPU state for all S7 CPUs, SZL `0x0232` protection code when the CPU answers, and SZL `0x0132` mode selector for S7-300/400 (`RUN`, `RUN-P`, `STOP`, `MRES`).
-  * **Rockwell EtherNet/IP & CIP (Port 44818 / 2222)**: CIP `ListIdentity` discovery, keyswitch and CIP device state from Rockwell Identity, and full **Chassis Backplane Walking** (Slot 0-16 enumeration of Controllers, Safety Partners, Communication Bridges, and I/O modules).
-  * **Modbus TCP (Port 502)**: Modbus Encapsulated Interface (MEI) Function Code 43 / Sub-function 14 reading VendorName, ProductCode, MajorMinorRevision, and UserApplicationName.
+  * **Siemens S7comm** records module identification, installed firmware and bootloader separately when available. Mode transitions, selector position and reported protection have distinct meanings.
+  * **EtherNet/IP and CIP** report device identity and, on supported equipment, separate chassis module observations. An incomplete list cannot establish which slots are empty.
+  * **Modbus TCP** uses basic device identification across vendors. The usual fields are vendor, product code and revision.
+  * See [protocol evidence and limitations](docs/DOCUMENTATION.md#3-protocol-evidence-and-limitations) for the review and proposed improvements.
 * **Purdue Model (ISA-95) Hierarchy Mapping**:
   * Automatically classifies discovered industrial nodes into **L1 Safety (SIS)**, **L1 Basic Process Control**, **L2 Supervisory / HMI**, **L3 Operations / SCADA**, or **Unclassified / IT Hosts**.
 * **[IEC 62443 Evidence and Control Alignment](docs/DOCUMENTATION.md#6-iec-62443-evidence-and-control-alignment)**
@@ -331,12 +335,11 @@ python -m ot_recon.main passive --pcap plant.pcapng --format json --report-name 
 ```
 
 Passive mode reads classic `.pcap` and `.pcapng` files (Ethernet, Linux cooked
-or raw-IP link types) with no third-party dependency. It identifies devices
-from EtherNet/IP ListIdentity replies, Modbus Read Device Identification,
-S7comm, DNP3, IEC 60870-5-104, BACnet/IP, PROFINET DCP, SNMP, SSH and HTTP
-traffic, plus ARP for MAC addresses. Confidence is deliberately capped at
-medium: a capture proves a device talks, not that every service it exposes was
-seen.
+or raw-IP link types) with no third-party dependency. Complete EtherNet/IP
+and Modbus identity replies can supply device attributes. ARP can supply
+MAC addresses. S7, DNP3, IEC 60870-5-104, BACnet/IP and PROFINET indicators
+describe observed traffic. A PROFINET EtherType alone cannot identify DCP.
+Passive confidence is capped at medium because capture visibility is incomplete.
 
 The capture reader streams records and honors each PCAPNG interface's clock
 resolution and signed time offset. Memory for the inventory grows with distinct

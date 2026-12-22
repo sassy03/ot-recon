@@ -14,11 +14,13 @@ Traditional IT security scanners (e.g., Nessus, Qualys, OpenVAS, aggressive Nmap
 * **Lack of OT Context**: IT vulnerability scanners assess systems purely based on open ports and generic CVE numbers without understanding physical consequences, keyswitch positions, backplane architectures, or ISA-95/Purdue operational layers.
 
 ### The OT-Recon Philosophy
-OT-Recon solves this paradigm by enforcing **deterministic, passive-where-possible, read-only active inspection**:
-1. **Safety-First Non-Disruptive Operations**: All queries adhere strictly to vendor protocol specifications (RFC 1006 / ISO-on-TCP, CIP Specification Volume 1, Modbus Application Protocol v1.1b). No write requests, no force-coil commands, and no exploit payloads are ever generated.
-2. **Deterministic Deep Protocol Telemetry**: Interacts directly with controllers at the native protocol layer to extract hardware order numbers (MLFB), physical rack backplanes, firmware revisions, and hardware keyswitch states.
-3. **Operational Risk Grounding**: Evaluates risks not merely by software vulnerabilities, but by operational postures (e.g., CPU keyswitches in a remote-programmable position, unauthenticated controller access levels).
-4. **Transparent Limitation Reporting**: Embraces an honest assessment model. The report explicitly documents what was *not* assessed, ensuring operators never mistake "no findings" for "secure".
+OT-Recon supports passive capture analysis and optional active inspection.
+The native inspection clients use read operations. Read requests still
+consume device resources. Review scope and operational constraints before use.
+
+Reports distinguish observed attributes from inferences. Protocol labels,
+selector positions and protection codes cannot establish effective access
+rights. Check coverage and supporting evidence alongside the host triage band.
 
 ---
 
@@ -107,62 +109,95 @@ OT-Recon executes a deterministic 9-stage assessment pipeline:
 
 ---
 
-## 3. Native Deep Protocol Inspection Engine (`--deep`)
+## 3. Protocol evidence and limitations
 
-When the `--deep` flag is enabled (via CLI or GUI), OT-Recon engages custom, native Python protocol clients built with raw packet constructs. These modules interact safely with industrial controllers without relying on intrusive third-party exploit suites.
+The review covers the three native clients in `ot_recon/core/protocols/`,
+host selection in `fingerprinter.py`, captured traffic in `passive.py` and
+the evidence used by coverage and reports. Device-supplied values can be
+incorrect or stale. The review used synthetic fixtures without live devices.
 
-### 3.1 Siemens S7comm & S7comm-Plus (Port 102 / TCP)
-Siemens S7-300, S7-400, S7-1200, and S7-1500 controllers communicate over ISO-on-TCP (RFC 1006 / TPKT) and COTP (ISO 8073 Class 0).
+### 3.1 Siemens S7comm
 
-* **Protocol Handshake**:
-  1. Establishes TCP connection to port 102.
-  2. Sends COTP Connection Request (`CR`) with destination TSAP `0x0102` (CPU rack 0, slot 2) or `0x0100`.
-  3. Receives COTP Connection Confirm (`CC`).
-  4. Issues S7comm Job Header: `Setup Communication` negotiating Maximum PDU length (typically 240, 480, or 960 bytes).
-* **SZL Diagnostics (System Status List / Teilsysteme)**:
-  - **SZL ID `0x0011` / Index `0x0001` (Module Identification)**: Extracts exact Siemens order code (MLFB), e.g., `6ES7 315-2EH14-0AB0`, hardware release version, and exact firmware revision (e.g., `v3.3.12`).
-  - **SZL ID `0x001C` (Component Identification)**: Extracts the plant engineer's configured system name, project identifier, and module installation location.
-  - **SZL ID `0x0424` / Index `0x0000` (Operating Mode)**: Queried for every S7 CPU. The low nibble of the mode byte gives the reported CPU state: `8` RUN, `1-4` STOP, `5/7` STARTUP, `10` HOLD, `13` DEFECT. This is a scan-time snapshot, not a continuous poll.
-  - **SZL ID `0x0232` / Index `0x0004` (Protection)**: Queried for every S7 CPU. The `sch_rel` code maps to protection level: `1` Level 1 (No Protection / Open), `2` Level 2 (Write Protected), `3` Level 3 (Read/Write Protected). Other codes stay raw because their meaning is not verified. An unanswered query is not treated as an open CPU.
-  - **SZL ID `0x0132` / Index `0x0004` (Mode Selector, S7-300/400 only)**: Queried only for S7-300 and S7-400. S7-1200/1500 CPUs have no front-panel mode selector. Selector values are `RUN`, `RUN-P`, `STOP`, and `MRES`:
-    - `RUN`: Mode selector locked in RUN; local changes are limited.
-    - `RUN-P`: Remote programming is possible when protection allows it. A station on the network can change the program and switch RUN/STOP.
-    - `STOP`: Controller halted; process outputs disabled.
-    - `MRES`: Memory reset position.
+The client distinguishes installed firmware, bootloader, module order
+number and basic hardware order number. A missing installed revision stays
+unknown. A bootloader version cannot substitute for it. Component records
+can contain both system and module names. The selected component name prefers
+the system name. Memory-card serials and controller serials are separate.
 
-### 3.2 Rockwell Automation EtherNet/IP & CIP (Port 44818 / TCP, Port 2222 / UDP)
-Allen-Bradley ControlLogix, CompactLogix, and MicroLogix PLCs utilize the Common Industrial Protocol (CIP) encapsulated within EtherNet/IP.
+Operating-mode evidence describes a reported transition. Selector position,
+requested mode, present CPU state and effective access are distinct.
+A protection code alone cannot establish effective permissions or process
+output state. A missing reply does not establish an open controller.
+This review found no native S7comm-Plus identity decoder.
 
-* **CIP Identity Registration**:
-  1. Issues EtherNet/IP `ListIdentity` command (`0x0063`) to broadcast/unicast address.
-  2. Extracts Vendor ID (`1` = Rockwell Automation), Device Type (`0x0E` = Programmable Logic Controller), Product Code, Major/Minor Firmware Revision, Serial Number, and Device Name (e.g., `1756-L83ES/B GuardLogix 5580`).
-* **Keyswitch and Device State**: Rockwell vendor ID `1` identity replies also carry the keyswitch in the Identity status bytes (`RUN`, `REMOTE RUN`, `PROG`, `REMOTE PROG`) and a CIP device state byte (`Operational`, `Standby`, faults, and so on). The two fields are stored separately from Siemens selector data.
-* **Multi-Slot Chassis & Backplane Enumeration**:
-  1. Establishes an explicit messaging session via `RegisterSession` (`0x0065`).
-  2. Traverses backplane slots (Slots 0 through 16) by sending CIP `GetAttributeList` / `GetAttributeAll` queries to Class `0x01` (Identity Object), Instance `0x01`, routed across the local chassis backplane (`Path: [0x01, Slot]`).
-  3. Maps every plugged module into a physical rack:
-     - **CPU Controllers**: e.g., `1756-L83E`, `1756-L73`.
-     - **Safety Partners**: e.g., `1756-L8SP`.
-     - **Communications Adapters**: e.g., `1756-EN2T`, `1756-EN2TR`, `1756-CNBR`.
-     - **Digital & Analog I/O Cards**: e.g., `1756-IB16`, `1756-OB16E`, `1756-IF8`.
+### 3.2 EtherNet/IP and CIP
 
-### 3.3 Schneider Electric & Modbus TCP (Port 502 / TCP)
-Modbus TCP communicates in cleartext using standard Function Codes.
+The native identity parser reads numeric identifiers and reported labels,
+revision, serial, status and device state. The primary host record keeps
+a subset. A vendor-specific selector interpretation may be available.
+The state byte has a different meaning from that interpretation.
+The host represents the responding endpoint, which can differ from a
+controller behind it. Chassis findings retain their slot. No reply from
+a slot cannot prove absence.
 
-* **Modbus Encapsulated Interface (MEI) - Function Code 43 / Sub-function 14**:
-  1. Issues Read Device Identification request with `ReadDeviceID code 0x01` (Basic Device Identification).
-  2. Conforms strictly to Modbus Application Protocol Specification v1.1b.
-  3. Extracts vendor-authenticated object values:
-     - `Object ID 0x00`: **VendorName** (e.g., `Schneider Electric`, `WAGO`, `Advantech`).
-     - `Object ID 0x01`: **ProductCode** (e.g., `BMX P34 2020`, `750-881`).
-     - `Object ID 0x02`: **MajorMinorRevision** (e.g., `02.80`).
-     - `Object ID 0x04`: **UserApplicationName** (Configured project title).
+Passive identity selection requires one complete supported identity item,
+matching envelope and item sizes, a successful response and a counted
+product name followed by state. Unsupported multi-item replies and truncated
+items cannot supply host identity. A service observation may still remain.
+
+### 3.3 Modbus
+
+The existing client requests basic identification across vendors. Basic
+fields are vendor name, product code and revision. Product name and user
+application name are separate optional objects. These strings are
+self-reported. See [Modbus Application Protocol V1.1b3, section 6.21](https://www.modbus.org/docs/Modbus_Application_Protocol_V1_1b3.pdf#page=43).
+
+The active path prefers product code for the selected model. The passive
+path prefers model, then product name, then code. Comparing these different
+representations can produce apparent identity changes. Check the source
+before concluding that hardware changed.
+
+The passive parser validates the first declared message and every counted
+object before accepting fields. Duplicate object identifiers invalidate
+the observation. Bytes from the next message cannot complete a short object.
+There is no TCP stream reassembly. A split response can leave identification
+unavailable even when traffic was seen.
+
+Coverage distinguishes a recorded native result from a captured Modbus
+identity observation. Missing evidence cannot distinguish disabled inspection,
+an unsupported response, a timeout or incomplete capture. Native duration
+uses measured elapsed time. Earlier reports may contain a fixed 0.05 seconds.
+
+### 3.4 Other evidence
+
+Passive S7, DNP3, IEC 60870-5-104 and BACnet/IP classifications use limited
+traffic signatures. PROFINET is associated through EtherType and source MAC
+when an address mapping is available. These signals cannot establish device
+role, firmware or authenticated identity. OPC UA service recognition alone
+does not establish configured security policies.
+
+### 3.5 Proposed metadata changes for review
+
+These proposals apply to records already available to OT-Recon. They
+require no additional device requests. They are outside the current schema.
+
+| Priority | Improvement | Acceptance criteria |
+| --- | --- | --- |
+| 1 | Preserve separate Modbus product code, product name and model fields with their original labels. | Paired active and passive fixtures show each field. Different labels alone cannot trigger a replacement decision. |
+| 2 | Keep the CIP vendor, device type and product codes alongside translated labels, with endpoint and slot clearly distinguished. | Unknown numeric values survive export. A module cannot overwrite the parent identity. |
+| 3 | Retain separate S7 system and module names, module type and order-number record source. | Repeated observations retain provenance. Plant and location strings stay out of shared exports by default. |
+| 4 | Distinguish incomplete, unsupported, conflicting and absent observations in protocol diagnostics. | Bounded per-protocol counts are available without storing packet bodies. Partial messages never upgrade identity confidence. |
+
+Keep additions separate from asset matching, vulnerability correlation and
+risk scoring until representative multi-vendor fixtures establish stability.
+Validate against operator-approved inventories before changing the canonical
+model field. Retain compatibility with older snapshots that lack these fields.
 
 ---
 
 ## 4. Safety Guardrails & Defensive Controls
 
-To guarantee that OT-Recon can be deployed on sensitive live production networks without incident, six concentric rings of safety guardrails are permanently enforced in the core engine:
+Operational controls reduce exposure during authorized assessments. Site-specific review remains necessary before active work.
 
 | Guardrail Ring | Implementation | Operational Mechanism | Override Policy |
 | :--- | :--- | :--- | :--- |
