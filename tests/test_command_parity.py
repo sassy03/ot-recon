@@ -54,4 +54,3 @@ def test_browser_arguments_parse_like_cli():
     for case in cases:
         command, args = case["command"], case["args"]
         assert vars(parse_command_args(command, args)) == vars(parser.parse_args([command, *args]))
-
