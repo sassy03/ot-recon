@@ -86,4 +86,3 @@ def attach(hosts, inventory):
             protocol_evidence.record(host, "SNMP", fields, "import:snmp-monitor", timestamp=stamp)
             matched += 1
     return {"sha256": digest, "records": len(rows), "matched_hosts": matched}
-
