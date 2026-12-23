@@ -127,6 +127,7 @@ class JobResult:
     data: object = None
     artifacts: list = field(default_factory=list)
     output_format: str | None = None
+    outcome: dict = field(default_factory=lambda: {"state": "completed", "exit_code": 0})
 
     def to_dict(self):
         return {
@@ -134,6 +135,7 @@ class JobResult:
             "data": self.data,
             "artifacts": self.artifacts,
             "output_format": self.output_format,
+            "outcome": self.outcome,
         }
 
 
@@ -146,6 +148,7 @@ class Job:
         self.options = dict(options or {})
         self.status = "queued"
         self.result = None
+        self.outcome = None
         self.error = None
         self.cancelled = False
         self._events = []
@@ -253,15 +256,18 @@ class JobManager:
                 result = work(job)
         except JobCancelled:
             job.log("[-] Job cancelled.")
-            job.set_status("cancelled")
+            job.outcome = {"state": "cancelled", "exit_code": None}
+            job.set_status("cancelled", outcome=job.outcome)
         except Exception as e:
             job.error = str(e)
             job.emit("error", message=str(e))
-            job.set_status("failed")
+            job.outcome = {"state": "failed", "exit_code": getattr(e, "code", 1)}
+            job.set_status("failed", outcome=job.outcome)
         else:
             job.result = result
+            job.outcome = result.outcome
             job.emit("result", **result.to_dict())
-            job.set_status("done")
+            job.set_status("done", outcome=job.outcome)
         finally:
             set_active_job(None)
             with self._lock:

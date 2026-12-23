@@ -127,7 +127,7 @@ def create_app(token, manager=None):
     @app.get("/api/jobs")
     def list_jobs():
         return jsonify({"jobs": [
-            {"id": j.id, "command": j.command, "status": j.status, "error": j.error}
+            {"id": j.id, "command": j.command, "status": j.status, "error": j.error, "outcome": j.outcome}
             for j in manager.jobs()
         ]})
 
@@ -137,7 +137,7 @@ def create_app(token, manager=None):
         if error:
             return error
         return jsonify({
-            "id": job.id, "command": job.command, "status": job.status, "error": job.error,
+            "id": job.id, "command": job.command, "status": job.status, "error": job.error, "outcome": job.outcome,
         })
 
     @app.get("/api/jobs/<job_id>/events")
@@ -152,7 +152,7 @@ def create_app(token, manager=None):
         return jsonify({
             "events": [e.to_dict() for e in job.events(after)],
             "status": job.status,
-            "error": job.error,
+            "error": job.error, "outcome": job.outcome,
         })
 
     @app.get("/api/jobs/<job_id>/result")
@@ -162,7 +162,7 @@ def create_app(token, manager=None):
             return error
         return jsonify({
             "status": job.status,
-            "error": job.error,
+            "error": job.error, "outcome": job.outcome,
             "result": job.result.to_dict() if job.result is not None else None,
         })
 

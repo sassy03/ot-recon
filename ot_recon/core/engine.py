@@ -411,6 +411,17 @@ def deliver_drift_alert(result, args, baseline_ts=None, host_count=None, job=Non
         _log(job, f"[-] Drift webhook failed: {detail}", level="stderr")
 
 
+def _drift_outcome(result, threshold):
+    """An assessment verdict is independent of successful job execution."""
+    met = drift.at_least(result, threshold)
+    return {
+        "state": "threshold_met" if met else "changes" if result["events"] else "no_changes",
+        "exit_code": 3 if met else 0,
+        "threshold": threshold, "worst": result["worst"], "events": len(result["events"]),
+        "limitations": list(result.get("limitations", [])),
+    }
+
+
 def _report_drift(baseline_path, baseline_ts, diff, data, args, job=None):
     """Use the same comparison as HTML, even if retention pruned the baseline."""
     result = diff.get("reviewed_drift") or drift.analyse(diff, data)
@@ -422,13 +433,22 @@ def _report_drift(baseline_path, baseline_ts, diff, data, args, job=None):
 
     deliver_drift_alert(result, args, baseline_ts=baseline_ts, host_count=len(data), job=job)
 
-    if drift.at_least(result, getattr(args, "fail_on_drift", "none")):
-        raise ExitCode(3)
+    return _drift_outcome(result, getattr(args, "fail_on_drift", "none"))
 
 
 def export_outputs(data, scan_ctx, out_format, args, outfile=None, keep_snapshots=None,
                    output_dir=None, job=None):
-    """Write JSON/CSV/HTML and the history snapshot, for any pipeline source."""
+    """Compatibility API for callers expecting artifacts or ExitCode(3)."""
+    artifacts, outcome = _export_inventory(data, scan_ctx, out_format, args, outfile,
+                                           keep_snapshots, output_dir, job)
+    if outcome["exit_code"]:
+        raise ExitCode(outcome["exit_code"])
+    return artifacts
+
+
+def _export_inventory(data, scan_ctx, out_format, args, outfile=None, keep_snapshots=None,
+                      output_dir=None, job=None):
+    """Write all artifacts before evaluating the explicit comparison threshold."""
 
     base_dir = Path(output_dir) if output_dir else OUTPUT_DIR
     report_ts = datetime.now().astimezone().strftime("%Y%m%d_%H%M%S")
@@ -500,13 +520,17 @@ def export_outputs(data, scan_ctx, out_format, args, outfile=None, keep_snapshot
         snap_path = history.save_snapshot(data, meta=scan_ctx, keep=keep_snapshots)
         _written("snapshot", snap_path)
 
+    outcome = {"state": "completed", "exit_code": 0}
     if compare and diff is not None:
         # Return the live review to the job without persisting decisions in raw history.
         if diff.get("reviewed_drift"):
             scan_ctx["change_review"] = diff["reviewed_drift"]
-        _report_drift(compare, prev_ts, diff, data, args, job=job)
+        outcome = _report_drift(compare, prev_ts, diff, data, args, job=job)
+    elif compare or getattr(args, "fail_on_drift", "none") != "none":
+        outcome.update(state="not_evaluated", threshold=getattr(args, "fail_on_drift", "none"),
+                       limitations=["Comparison unavailable." if compare else "No explicit comparison baseline."])
 
-    return artifacts
+    return artifacts, outcome
 
 
 def _cve_config(config, args):
@@ -563,13 +587,15 @@ def _finish_inventory(data, scan_ctx, config, args, job, on_report, *, flows=Non
     output = config["output"]
     out_format = args.format or output["format"]
     job.progress("export", 0, 1, "Writing reports")
-    artifacts = export_outputs(data, scan_ctx, out_format, args, args.outfile or output["outfile"],
-                               keep_snapshots=output.get("keep_snapshots"), job=job)
+    artifacts, outcome = _export_inventory(
+        data, scan_ctx, out_format, args, args.outfile or output["outfile"],
+        keep_snapshots=output.get("keep_snapshots"), job=job)
+    outcome["coverage_gaps"] = scan_ctx["coverage"].get("gaps", [])
     job.progress("export", 1, 1, "Reports written")
     return JobResult(command="scan" if scan_ctx["mode"] == "active" else "passive",
                      data={"hosts": data, "scan": scan_ctx, "iec62443": iec62443.assess(data, scan_ctx)},
                      artifacts=artifacts,
-                     output_format=out_format)
+                     output_format=out_format, outcome=outcome)
 
 
 def scan_job(args, job, on_report=None):
@@ -949,7 +975,8 @@ def drift_job(args, job):
     data = {"baseline": baseline_ts, "latest": latest_ts, "drift": result}
     if result.get("review"):
         data["latest_file"] = str(latest_path)
-    return JobResult(command="drift", data=data, output_format=args.format)
+    return JobResult(command="drift", data=data, output_format=args.format,
+                     outcome=_drift_outcome(result, getattr(args, "fail_on", "none")))
 
 
 def report_comparison(args, snap):

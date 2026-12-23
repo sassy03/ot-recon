@@ -13,7 +13,7 @@ from ot_recon.core.reporter import (
 )
 from ot_recon.core.paths import OUTPUT_DIR, AUDIT_DIR, PROJECT_ROOT
 from ot_recon.core.config import load_config
-from ot_recon.core import applicability, assets, drift, engine, history, jobs, remediation, reviews, runner
+from ot_recon.core import applicability, assets, engine, history, jobs, remediation, reviews, runner
 
 
 def banner():
@@ -93,7 +93,7 @@ def register_commands(parser):
     scan_p.add_argument(
         "--outfile", type=str, default=None,
         help="Base path/name for exported report file(s) (extension is added "
-             "automatically). Takes precedence over --report-name."
+             "automatically). --report-name takes precedence when both are supplied."
     )
     scan_p.add_argument(
         "--config", type=str, default=None,
@@ -505,6 +505,8 @@ def _console_job(command, args, **options):
             return None
         raise SystemExit(exc.code) from exc
     job.emit("result", **result.to_dict())
+    if result.outcome["exit_code"]:
+        raise SystemExit(result.outcome["exit_code"])
     return result
 
 
@@ -525,9 +527,7 @@ def run_review(args):
 
 
 def run_drift(args):
-    result = _console_job("drift", args)
-    if drift.at_least(result.data["drift"], args.fail_on):
-        raise SystemExit(3)
+    _console_job("drift", args)
 
 
 def _export(data, scan_ctx, out_format, args, outfile=None, keep_snapshots=None):

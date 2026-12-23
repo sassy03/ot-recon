@@ -404,3 +404,27 @@ def test_dashboard_only_downloads_direct_html_files():
         for endpoint in ("report", "inventory"):
             assert client.get("/api/dashboard/" + endpoint, headers=HEADERS,
                               query_string={"name": name}).status_code == 404
+
+
+@pytest.mark.parametrize("threshold,state,code", [
+    ("high", "threshold_met", 3), ("critical", "changes", 0), ("none", "changes", 0),
+])
+def test_web_drift_terminal_verdict_retains_results(monkeypatch, threshold, state, code):
+    client, app = _client()
+    _write_snap("20260101_000000", [{"ip": "192.0.2.1", "firmware": "1"}])
+    _write_snap("20260102_000000", [{"ip": "192.0.2.1", "firmware": "2"}])
+    monkeypatch.setattr(threading.Thread, "start", lambda thread: thread.run())
+    response = client.post("/api/jobs", headers=HEADERS, json={
+        "command": "drift", "args": ["--fail-on", threshold, "--format", "json"]})
+    assert response.status_code == 202
+    path = "/api/jobs/" + response.json["id"]
+    result = client.get(path + "/result", headers=HEADERS).json
+    verdict = result["outcome"]
+    assert result["status"] == "done" and result["error"] is None
+    assert verdict["state"] == state and verdict["exit_code"] == code
+    assert verdict["threshold"] == threshold and verdict["worst"] == "high"
+    assert result["result"]["data"]["drift"]["events"]
+    assert result["result"]["outcome"] == verdict
+    assert client.get(path, headers=HEADERS).json["outcome"] == verdict
+    assert client.get("/api/jobs", headers=HEADERS).json["jobs"][0]["outcome"] == verdict
+    assert client.get(path + "/events", headers=HEADERS).json["events"][-1]["data"]["outcome"] == verdict
