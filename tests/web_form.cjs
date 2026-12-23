@@ -157,3 +157,14 @@ for (const command of ["scan", "passive"]) {
       mode ? ["--cve-" + mode] : []);
   }
 }
+
+const protocolHost = {ip:"192.0.2.10", protocol_evidence:{CIP:{
+  counts:{observed:1, incomplete:2}, observations:[{slot:0, fields:{product_name:"<img>", product_code:0}}]
+}}};
+for (const result of [{hosts:[protocolHost]}, {hosts:1, protocol_hosts:[protocolHost]}]) {
+  context.renderWorkspace("scan", result);
+  assert(find("h3").some(e => e.textContent.includes("Protocol identity evidence")));
+  assert(find("pre")[0].textContent.includes("<img>"));
+  assert.equal(find("img").length, 0);
+  assert.equal(find("tbody")[0].children.length, 1);
+}

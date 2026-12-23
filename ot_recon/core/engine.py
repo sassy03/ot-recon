@@ -976,6 +976,8 @@ def report_job(args, job):
 
     return JobResult(command="report",
                      data={"path": str(out), "snapshot": str(path), "hosts": len(hosts),
+                           "protocol_hosts": [{"ip": h["ip"], "protocol_evidence": h["protocol_evidence"]}
+                                              for h in hosts if h.get("protocol_evidence")],
                            "iec62443": iec62443.assess(hosts, scan_ctx)},
                      artifacts=[{"kind": "html", "path": str(out)}],
                      output_format="html")

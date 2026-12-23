@@ -156,3 +156,48 @@ def test_different_labels_do_not_mask_serial_changes():
     first["serial_number"], second["serial_number"] = "001", "002"
     assert list(reconcile([(1, IP, first)], {IP: second}))[0][2] == "possible_replacement"
 
+
+
+def test_reports_export_unknown_codes_and_escape_text(tmp_path, capsys):
+    import csv
+    from ot_recon.core import coverage, exporter, report_html, reporter
+    values = {"vendor_id": 65535, "device_type_id": 0, "product_code": 65534,
+              "product_name": "<img src=x>[broken]", "plant_id": "PRIVATE"}
+    host = {"ip": IP, "vendor": "Example", "type": "PLC", "risks": [], "ot_ports": []}
+    evidence.record(host, "CIP", values, "fixture", slot=0)
+    evidence.note(host, "CIP", "incomplete")
+    ctx = {}
+    coverage.annotate([host], ctx)
+    assert host["coverage"]["status"] == "partial"
+    assert ctx["coverage"]["protocol_counts"]["CIP"]["incomplete"] == 1
+    exporter.export_json([host], tmp_path / "out.json", ctx)
+    exporter.export_csv([host], tmp_path / "out.csv")
+    with (tmp_path / "out.csv").open() as stream:
+        row, = csv.DictReader(stream)
+    stored = json.loads((tmp_path / "out.json").read_text())["hosts"][0]
+    assert json.loads(row["protocol_evidence"]) == stored["protocol_evidence"]
+    fields = stored["protocol_evidence"]["CIP"]["observations"][0]["fields"]
+    assert fields["vendor_id"] == 65535 and fields["device_type_id"] == 0
+    html = report_html.render_html([host], ctx)
+    assert "Slot 0" in html and "product_code=65534" in html and "incomplete 1" in html
+    assert "<img src=x>" not in html and "&lt;img src=x&gt;" in html
+    reporter.generate_report([host])
+    output = capsys.readouterr().out
+    assert "CIP identity evidence" in output and "Slot 0" in output
+    assert "PRIVATE" not in output + html + json.dumps(stored)
+
+
+def test_saved_evidence_survives_registry_and_report_job(tmp_path):
+    from ot_recon import main
+    from ot_recon.core import assets, engine, jobs
+    first, _ = pair()
+    path = tmp_path / "saved.json"
+    path.write_text(json.dumps({"hosts": [first]}))
+    identifier = assets.ingest("plant", path)["observations"][0]["asset"]
+    saved = assets.inspect("plant", "timeline", identifier)["timeline"][0]["evidence"]
+    assert saved["protocol_evidence"] == first["protocol_evidence"]
+    args = main.build_parser().parse_args(["report", "--snapshot", str(path), "--no-diff",
+                                           "--out", str(tmp_path / "report.html")])
+    result = engine.report_job(args, jobs.Job("report"))
+    assert result.data["protocol_hosts"] == [{"ip": IP, "protocol_evidence": first["protocol_evidence"]}]
+    assert "product_code=0004" in (tmp_path / "report.html").read_text(encoding="utf-8")

@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from ot_recon.core import assurance, iec62443
 from ot_recon.core.coverage import cve_lines, cve_source
 from ot_recon.core.identity import source_label
+from ot_recon.core.protocol_evidence import counts_text, describe
 from ot_recon import __version__
 from ot_recon.core.drift import evidence_notes
 from ot_recon.core.coverage import s7_cpu_state, s7_protection_reply_detail
@@ -786,6 +787,18 @@ def _render_host(h):
         head.append(f'Coverage: {_badge(COVERAGE_LABEL[cstat], COVERAGE_CLASS[cstat])}')
     head.append("</div></div><div class=\"host-body\">")
     out = ["".join(head)]
+    for protocol, entry in (h.get("protocol_evidence") or {}).items():
+        out.append(f'<details><summary>{_e(protocol)} identity evidence &middot; '
+                   f'{_e(counts_text(entry["counts"]))}</summary>')
+        if entry["observations"]:
+            out.append('<table class="data"><tr><th>Subject</th><th>Reported fields</th>'
+                       '<th>Source</th><th>Count</th><th>Observed (UTC)</th></tr>')
+            for row in entry["observations"]:
+                out.append("<tr>" + "".join(f"<td>{_e(v)}</td>" for v in describe(row)) + "</tr>")
+            out.append("</table>")
+        else:
+            out.append("<p>No usable identity record was retained.</p>")
+        out.append("</details>")
     for line in cve_lines(h):
         out.append(f'<div class="small">{_e(line)}</div>')
 

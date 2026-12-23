@@ -2,6 +2,8 @@
 
 from datetime import datetime, timezone
 
+from ot_recon.core.identity import source_label
+
 MAX_ROWS = 32
 FIELDS = {
     "Modbus": ("vendor", "product_code", "product_name", "model", "firmware"),
@@ -77,9 +79,14 @@ def _modbus_labels(host):
     if host.get("identity_conflicts") or counts.get("overflow") or counts.get("conflicting"):
         return None
     sources = (host.get("identity_evidence") or {}).get("model") or []
-    if not sources or any(not (s.get("source") == "native-modbus-mei" or
-                str(s.get("source", "")).startswith("passive:Modbus:")) for s in sources):
+    if not sources:
         return None
+    for observation in sources:
+        source = observation.get("source") or ""
+        if observation.get("kind") != "observed" or observation.get("value") != host.get("model"):
+            return None
+        if source != "native-modbus-mei" and not source.startswith("passive:Modbus:"):
+            return None
     labels = {}
     for row in entry.get("observations", []):
         for key in ("vendor", "product_code", "product_name", "model"):
@@ -127,3 +134,17 @@ def s7_records(host, values):
     if "S7" not in host.get("protocol_evidence", {}):
         note(host, "S7", "absent")
 
+
+
+def counts_text(counts):
+    return ", ".join(f"{key} {counts[key]}" for key in OUTCOMES if counts.get(key)) or "No observations"
+
+
+def describe(row):
+    """Return plain text cells. Renderers escape them for their output medium."""
+    subject = f"Slot {row['slot']}" if "slot" in row else "Endpoint"
+    values = ", ".join(f"{key}={value}" for key, value in row["fields"].items())
+    if row.get("conflicting_fields"):
+        values += " | Check " + ", ".join(row["conflicting_fields"])
+    times = list(dict.fromkeys(v for v in (row.get("first_seen"), row.get("last_seen")) if v))
+    return subject, values, source_label(row), str(row["count"]), " to ".join(times) or "Time unavailable"

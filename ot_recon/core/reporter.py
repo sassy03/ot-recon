@@ -6,6 +6,7 @@ from rich import box
 from ot_recon.core import assurance, iec62443
 from ot_recon.core.coverage import cve_lines, cve_source
 from ot_recon.core.identity import source_label
+from ot_recon.core.protocol_evidence import counts_text, describe
 from ot_recon.core.drift import evidence_notes, format_lines
 
 # Explicit width rather than auto-detecting the terminal: headless/CI
@@ -116,6 +117,11 @@ def generate_report(data):
                       "Review coverage, pending matches and site consequences.")
 
     for host in sorted_data:
+        for protocol, entry in (host.get("protocol_evidence") or {}).items():
+            console.print(f"{host['ip']} {protocol} identity evidence | {counts_text(entry['counts'])}", markup=False)
+            for row in entry["observations"]:
+                subject, values, source, count, times = describe(row)
+                console.print(f"  {subject} | {values} | {source} | count {count} | {times}", markup=False)
         for line in cve_lines(host):
             console.print(f"{host['ip']} {line}", markup=False)
         conflicts = host.get("identity_conflicts") or {}

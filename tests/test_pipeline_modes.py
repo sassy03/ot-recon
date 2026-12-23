@@ -92,6 +92,10 @@ def test_passive_capture_writes_matching_json_html_and_history(tmp_path, monkeyp
     host = payload["hosts"][0]
     assert host["ip"] == "192.168.10.5"
     assert host["identity_conflicts"]["model"] == ["1756-L61", "1756-L62"]
+    assert snapshot["hosts"][0]["protocol_evidence"] == host["protocol_evidence"]
+    assert host["protocol_evidence"]["CIP"]["counts"]["conflicting"] == 1
+    assert payload["scan"]["coverage"]["protocol_counts"]["CIP"]["observed"] == 2
+    assert "CIP identity evidence" in html and "product_code=48" in html
     assert snapshot["hosts"][0]["identity_conflicts"] == host["identity_conflicts"]
     assert any("Conflicting model" in gap for gap in host["coverage"]["gaps"])
     assert "Identity conflict for model" in html

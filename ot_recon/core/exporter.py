@@ -100,6 +100,10 @@ def export_csv(data, path):
     if include_identity:
         fieldnames.extend(("identity_evidence", "identity_conflicts"))
 
+    include_protocols = any(host.get("protocol_evidence") for host in sorted_hosts)
+    if include_protocols:
+        fieldnames.append("protocol_evidence")
+
     include_scores = any((host.get("score_explanation") or {}).get("model") for host in sorted_hosts)
     if include_scores:
         fieldnames.extend(("score_model", "review_peak", "review_count", "legacy_score"))
@@ -135,6 +139,9 @@ def export_csv(data, path):
                 "risk_score": host.get("risk_score", 0),
                 "summary": host.get("summary", ""),
             }
+
+            if include_protocols:
+                base_row["protocol_evidence"] = json.dumps(host.get("protocol_evidence") or {}, separators=(",", ":"))
 
             if include_scores:
                 explanation = host.get("score_explanation") or {}

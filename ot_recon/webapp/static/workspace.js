@@ -163,6 +163,15 @@ function renderWorkspace(command, data) {
   const events = data.drift?.events || data.reviewed_drift?.events || data.scan?.change_review?.events;
   if (events) table("Changes", ["Address", "Severity", "Change", "Maintenance", "Evidence"], events,
     r => [r.ip, r.severity, r.summary, r.maintenance, details("Review", r)]);
+  const hosts = Array.isArray(data.hosts) ? data.hosts : data.protocol_hosts || [];
+  const protocols = hosts.flatMap(host => Object.entries(host.protocol_evidence || {})
+    .map(([protocol, entry]) => ({ip: host.ip, protocol, ...entry})));
+  if (protocols.length) {
+    table("Protocol identity evidence", ["Address", "Protocol", "Outcomes", "Observations"], protocols,
+      r => [r.ip, r.protocol, Object.entries(r.counts).filter(([, n]) => n)
+        .map(([label, n]) => label + " " + n).join(", "),
+        r.observations.length ? details("Fields and sources", r.observations) : "No usable identity"]);
+  }
   if (data.iec62443) {
     const alignment = data.iec62443;
     box.append(element("p", "Review guidance only. No conformity or security level determination."));

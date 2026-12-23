@@ -17,6 +17,7 @@
 
 from collections import Counter
 
+from ot_recon.core.protocol_evidence import counts_text
 from ot_recon.core.vendors import BR_RAW_PORTS
 
 # Protocols for which OT-Recon sends an identification probe.
@@ -174,6 +175,16 @@ def build_host_coverage(host, scan_ctx=None):
         "detail": f"{count} inferred service(s) in capture" if captured else f"{count} open service(s) found",
     })
 
+    for protocol, entry in (host.get("protocol_evidence") or {}).items():
+        counts = entry["counts"]
+        uncertain = not counts["observed"] or any(counts[k] for k in
+                                                   ("conflicting", "overflow", "incomplete", "unsupported"))
+        detail = counts_text(counts)
+        checks.append({"check": f"{protocol} identity evidence",
+                       "status": "inconclusive" if uncertain else "completed", "detail": detail})
+        if uncertain:
+            gaps.append(f"{protocol} identity evidence requires review ({detail}).")
+
     # --- fingerprint probes ---------------------------------------------------
     probes = host.get("probes", [])
     probe_data = False
@@ -316,7 +327,7 @@ def build_host_coverage(host, scan_ctx=None):
                        "detail": "Multiple observed values"})
 
     # --- overall status -------------------------------------------------------
-    if host.get("identity_conflicts") and not ot_services and not vendor:
+    if (host.get("identity_conflicts") or host.get("protocol_evidence")) and not ot_services and not vendor:
         status = "limited"
     elif not ot_services and not vendor:
         status = "n/a"
@@ -384,7 +395,16 @@ def build_scan_coverage(data, scan_ctx):
     if excluded:
         notes.append(f"Excluded from scanning by policy: {', '.join(excluded)}.")
 
-    return {"gaps": gaps, "notes": notes}
+    result = {"gaps": gaps, "notes": notes}
+    totals = {}
+    for host in data:
+        for protocol, entry in (host.get("protocol_evidence") or {}).items():
+            totals.setdefault(protocol, Counter()).update(entry["counts"])
+    if totals:
+        result["protocol_counts"] = {k: dict(v) for k, v in totals.items()}
+        for protocol, counts in sorted(totals.items()):
+            notes.append(f"{protocol} identity evidence across hosts: {counts_text(counts)}.")
+    return result
 
 
 def annotate(data, scan_ctx):
