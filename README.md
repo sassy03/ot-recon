@@ -301,7 +301,14 @@ python -m ot_recon.webapp.server
 
 ### Local Web UI
 
-The web workspace provides searchable host, asset, change and risk tables.
+The dashboard opens on **Overview** with the latest saved host counts and
+recent history. Select a bar to inspect that snapshot in **Asset explorer**.
+Use **Historical trends** to filter by source and target, **Reports** to
+prepare or download HTML files, and **Settings** to choose the theme,
+startup page, history window and table size. **Workflows & jobs** retains
+the command forms, logs and current results. Browsing the dashboard
+does not launch collection jobs.
+
 Use **Active scan** with **Preview only** to inspect a plan before running it.
 The profile and output format follow the site configuration unless selected.
 The Gooey profile dropdown also offers safe, standard and fast.

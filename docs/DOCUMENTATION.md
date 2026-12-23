@@ -1184,6 +1184,33 @@ Start `ot-recon-web` with the `web` extra installed and use the token-bearing
 localhost link. Treat that link as private. File fields refer to paths on
 the machine running OT-Recon.
 
+#### Dashboard
+
+- **Overview** reads the newest 30 JSON files in the history directory by
+  default, ordered by filename. Unreadable entries are named and skipped.
+  Latest counts come from the newest readable entry in that window.
+  **Refresh data** reloads files written by other processes.
+- **Asset explorer** shows one snapshot at a time. Search the projected
+  inventory by address, vendor, model or other displayed details and narrow
+  by severity. **Open site registry** prepares the persistent asset list.
+  Reconciliation is explicit. An address alone does not establish identity.
+- **Historical trends** plots each run from oldest to newest. The first
+  count is observed hosts and the second counts hosts rated High or Critical.
+  Missing ratings are reported separately in the table. Select a bar to
+  inspect its hosts. Filter by mode and target before using **Compare**,
+  which prepares a diff against the preceding run in the selected series.
+  Identical targets can still have different coverage or scoring rules.
+- **Reports** lists direct HTML files in the configured output root, including
+  demo files. Downloads are attachments. Custom destinations elsewhere are
+  available via the paths recorded in job results. Choose a source and
+  **Prepare report** to review options before starting the job.
+- **Settings** saves the theme, startup view, history window (10, 30 or 90
+  files) and table page size in browser storage for the current origin.
+  With storage disabled, changes last until reload. These preferences do
+  not store tokens or inventory, edit YAML or change snapshot retention.
+
+#### Workflows and jobs
+
 - **Active scan** defaults to the configured profile (normally safe). Select
   a built-in profile or choose **Named site profile** and enter its YAML key.
   In Gooey, leave the dropdown unset to use `scan.profile` from the configuration.
@@ -1445,6 +1472,7 @@ Reverse-order replays must preserve the journal and exported identities.
 ```bash
 python -m pytest -q tests/test_replay.py tests/test_fleet.py tests/test_remediation.py
 node tests/web_form.cjs
+node tests/web_dashboard.cjs
 python -m pytest -q
 ```
 

@@ -13,11 +13,11 @@ function prepare(command, args = {}) {
   $("out").value = "";
   for (const [name, value] of Object.entries(args)) $(name).value = String(value ?? "");
   syncForm();
+  if (typeof navigate === "function") navigate("workflows");
   $("job-form").scrollIntoView({block: "center"});
   $("start").focus();
 }
 
-$("theme").onclick = () => document.documentElement.classList.toggle("light");
 $("fleet").onclick = () => prepare("assets", {"asset-action": "fleet"});
 $("inventory").onclick = () => prepare("assets", {"asset-action": "list"});
 $("queue").onclick = () => prepare("assets", {"asset-action": "conflicts"});
@@ -53,7 +53,9 @@ function details(label, value) {
   return panel;
 }
 
-function table(title, columns, rows, cells) {
+let pageSize = 50;
+
+function table(title, columns, rows, cells, container = $("workspace")) {
   const heading = element("h3", title + " (" + rows.length + ")");
   const label = element("label", "Filter " + title.toLowerCase());
   const input = element("input");
@@ -64,7 +66,7 @@ function table(title, columns, rows, cells) {
   for (const column of columns) head.append(element("th", column));
   const body = grid.createTBody();
   const more = element("button", "Show more");
-  let limit = 50;
+  let limit = pageSize;
   function paint() {
     body.replaceChildren();
     const query = input.value.trim().toLowerCase();
@@ -76,11 +78,11 @@ function table(title, columns, rows, cells) {
     }
     more.hidden = limit >= matching.length;
   }
-  input.oninput = () => { limit = 50; paint(); };
-  more.onclick = () => { limit += 50; paint(); };
+  input.oninput = () => { limit = pageSize; paint(); };
+  more.onclick = () => { limit += pageSize; paint(); };
   paint();
   scroll.append(grid);
-  $("workspace").append(heading, label, scroll, more);
+  container.append(heading, label, scroll, more);
 }
 
 function compareRows(rows) {
@@ -225,5 +227,5 @@ function renderWorkspace(command, data, artifacts = []) {
   const policy = data.assurance || data.scan?.assurance || data.drift?.assurance;
   if (policy) box.append(details("Segmentation assurance", policy));
   $("raw").open = !box.childElementCount;
-  $("result-heading").focus();
+  if (!$("workflows").hidden) $("result-heading").focus();
 }

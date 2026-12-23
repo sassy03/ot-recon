@@ -359,6 +359,7 @@ async function poll(jobId) {
       $("result").textContent = result.error || `Job ended with status: ${result.status}`;
     }
     setBusy(false);
+    if (typeof invalidateDashboard === "function") invalidateDashboard();
     if ($("recent").open) refreshJobs();
   } else {
     timer = setTimeout(() => poll(jobId).catch(showError), 500);
