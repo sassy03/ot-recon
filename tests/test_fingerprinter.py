@@ -11,6 +11,7 @@ def _mock_no_network(monkeypatch):
     def fake_connect(*args, **kwargs):
         raise OSError("Unit test: no live network")
     monkeypatch.setattr("socket.create_connection", fake_connect)
+    monkeypatch.setattr("subprocess.run", MagicMock(return_value=_run_result()))
 
 
 def _run_result(stdout=""):
