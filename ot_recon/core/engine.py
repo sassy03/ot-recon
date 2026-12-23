@@ -105,6 +105,13 @@ def _job_config(args, job):
     return managed
 
 
+def _record_site_revision(args, metadata):
+    """Keep web revision metadata separate from the CLI/desktop argument contract."""
+    revision = getattr(args, "_site_revision", None)
+    if revision:
+        metadata["site_configuration"] = dict(revision)
+
+
 def tags_job(args, job):
     """Read controller tags/blocks with read-only requests."""
 
@@ -180,8 +187,7 @@ def tags_job(args, job):
     finally:
         runner.reset()
 
-    if getattr(args, "_site_revision", None):
-        result["site_configuration"] = args._site_revision
+    _record_site_revision(args, result)
     out_fmt = args.format
     if args.out and out_fmt == "table":
         out_fmt = "json"
@@ -532,8 +538,7 @@ def _assess_inventory(data, cve_config, args, job):
 
 def _finish_inventory(data, scan_ctx, config, args, job, on_report, *, flows=None):
     """Apply coverage and zone policy, then render and export exactly once."""
-    if getattr(args, "_site_revision", None):
-        scan_ctx["site_configuration"] = args._site_revision
+    _record_site_revision(args, scan_ctx)
     coverage.annotate(data, scan_ctx)
     policy = zones.load_policy(config)
     if policy:

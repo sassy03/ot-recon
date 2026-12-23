@@ -99,3 +99,26 @@ def test_diagnostics_from_recorded_results(client, monkeypatch):
     assert result.json["age_seconds"] == 30 and "1 cached" in result.json["summary"]
     assert "429" in result.json["failure"]
     assert b"private-name" not in result.data
+
+
+def test_managed_capture_persists_only_revision_metadata(client, monkeypatch, tmp_path):
+    from tests.test_passive import _write_pcap, _udp_frame
+
+    capture = _write_pcap(tmp_path / "sample.pcap", [
+        _udp_frame("10.0.0.1", "10.0.0.2", 502, 6021, b"")])
+    monkeypatch.setenv("NVD_API_KEY", "never-serialize-this-key")
+    saved = client.post("/api/settings/sites", json=SITE, headers=HEADERS).json
+    result = []
+    def submit(name, options, work):
+        job = jobs.Job(name, options)
+        result.append(work(job))
+        return job
+    monkeypatch.setattr(client.application.config["OT_MANAGER"], "submit", submit)
+    body = {"command": "passive", "args": ["--pcap", str(capture)],
+            "managed": {"site": saved["site"], "revision": saved["revision"]}}
+    assert client.post("/api/jobs", headers=HEADERS, json=body).status_code == 202
+    assert result[0].output_format == "csv"
+    snapshot, = engine.history.list_snapshots()
+    assert "never-serialize-this-key" not in snapshot.read_text(encoding="utf-8")
+    metadata = engine.history.load_current_snapshot(snapshot)["scan"]["site_configuration"]
+    assert metadata == dict(body["managed"], name=SITE["name"])
