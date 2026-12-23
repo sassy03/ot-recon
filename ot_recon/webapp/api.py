@@ -20,6 +20,7 @@ from flask import Flask, jsonify, request, send_from_directory
 
 from ot_recon.core import engine, jobs
 from ot_recon.main import build_parser
+from ot_recon.webapp.dashboard import dashboard
 
 STATIC_DIR = Path(__file__).with_name("static")
 
@@ -59,6 +60,7 @@ def parse_command_args(command, args):
 def create_app(token, manager=None):
     app = Flask(__name__, static_folder=str(STATIC_DIR), static_url_path="/static")
     app.json.default = str
+    app.register_blueprint(dashboard)
     manager = manager or jobs.JobManager()
     app.config["OT_TOKEN"] = token
     app.config["OT_MANAGER"] = manager

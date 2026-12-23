@@ -356,3 +356,51 @@ def test_assets_cli_and_web_share_registry(tmp_path, monkeypatch, capsys):
     identifier = json.loads(capsys.readouterr().out)["observations"][0]["asset"]
     args = parse_command_args("assets", ["show", "--id", identifier])
     assert engine.assets_job(args, jobs.Job("assets")).data["latest_ip"] == DEVICE["ip"]
+
+
+@pytest.mark.parametrize("suffix", ["", "/inventory", "/report"])
+def test_dashboard_requires_token(suffix):
+    client, _ = _client()
+    assert client.get("/api/dashboard" + suffix).status_code == 401
+
+
+def test_dashboard_projects_recent_history_without_mutation():
+    client, _ = _client()
+    for i in range(10):
+        _write_snap(f"2026010{i}_000000", [{"ip": "192.0.2.1", "risk_severity": "High",
+                                            "raw": "private"}, {"ip": "192.0.2.2"}])
+    broken = engine.history.HISTORY_DIR / "z.json"
+    broken.write_text("invalid")
+    assert client.get("/api/dashboard?limit=999", headers=HEADERS).status_code == 400
+    result = client.get("/api/dashboard?limit=10", headers=HEADERS).get_json()
+    assert result["total"] == 11 and result["skipped"] == ["z.json"]
+    assert len(result["snapshots"]) == 9
+    latest = result["snapshots"][0]
+    assert latest["timestamp"] == "20260109_000000"
+    assert (latest["hosts"], latest["high"], latest["unrated"]) == (2, 1, 1)
+    response = client.get("/api/dashboard/inventory", query_string={"name": latest["name"]}, headers=HEADERS)
+    assert response.cache_control.no_store
+    assert response.get_json()["hosts"][0] == {"ip": "192.0.2.1", "risk_severity": "High"}
+    assert "schema_version" not in json.loads((engine.history.HISTORY_DIR / latest["name"]).read_text())
+    assert client.get("/api/dashboard/inventory?name=z.json", headers=HEADERS).status_code == 422
+    assert client.get("/api/jobs", headers=HEADERS).get_json()["jobs"] == []
+
+
+def test_dashboard_only_downloads_direct_html_files():
+    client, _ = _client()
+    root = engine.OUTPUT_DIR
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "report one.html").write_text("<script>example</script>")
+    (root / "ignore.json").write_text("{}")
+    (root / "nested").mkdir()
+    (root / "nested" / "private.html").write_text("private")
+    reports = client.get("/api/dashboard", headers=HEADERS).get_json()["reports"]
+    assert [row["name"] for row in reports] == ["report one.html"]
+    with client.get("/api/dashboard/report?name=report+one.html", headers=HEADERS) as response:
+        assert response.mimetype == "application/octet-stream"
+        assert response.headers["Content-Disposition"].startswith("attachment")
+        assert response.cache_control.no_store and response.data.startswith(b"<script>")
+    for name in ("ignore.json", "../report one.html", "nested/private.html", str(root / "report one.html")):
+        for endpoint in ("report", "inventory"):
+            assert client.get("/api/dashboard/" + endpoint, headers=HEADERS,
+                              query_string={"name": name}).status_code == 404
