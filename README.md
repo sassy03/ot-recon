@@ -19,7 +19,7 @@ For detailed operational specifications, protocol packet flows, and architectura
   * **Siemens S7comm** records module identification, installed firmware and bootloader separately when available. Mode transitions, selector position and reported protection have distinct meanings.
   * **EtherNet/IP and CIP** report device identity and, on supported equipment, separate chassis module observations. An incomplete list cannot establish which slots are empty.
   * **Modbus TCP** uses basic device identification across vendors. The usual fields are vendor, product code and revision.
-  * See [protocol evidence and limitations](docs/DOCUMENTATION.md#3-protocol-evidence-and-limitations) for the review and proposed improvements.
+  * See [protocol evidence and limitations](docs/DOCUMENTATION.md#3-protocol-evidence-and-limitations) for retained fields and limitations.
 * **Purdue Model (ISA-95) Hierarchy Mapping**:
   * Automatically classifies discovered industrial nodes into **L1 Safety (SIS)**, **L1 Basic Process Control**, **L2 Supervisory / HMI**, **L3 Operations / SCADA**, or **Unclassified / IT Hosts**.
 * **[IEC 62443 Evidence and Control Alignment](docs/DOCUMENTATION.md#6-iec-62443-evidence-and-control-alignment)**
@@ -77,6 +77,20 @@ environment. A key alone leaves lookup disabled. The job log distinguishes
 a configured key from anonymous access and counts live, cached, failed and
 skipped lookups. Check each host for duplicate and firmware exclusions.
 See the [CVE source guide](docs/DOCUMENTATION.md#cve-correlation-architecture).
+
+### Protocol identity evidence
+
+Inspect **Protocol identity evidence** in the web workspace or expand a
+host in the HTML report. Modbus product codes, names and models stay
+separate. CIP codes retain their endpoint or chassis slot. S7 names, module
+type and order-number records retain their sources. Inspection uses the
+existing responses and adds no device requests.
+
+JSON, CSV and asset history retain optional `protocol_evidence` rows.
+Review incomplete, conflicting or missing replies alongside coverage.
+[Protocol diagnostics](docs/DOCUMENTATION.md#35-protocol-identity-evidence)
+explains the 32-row limit per host and protocol, provenance, privacy and
+comparison with older snapshots.
 
 ### Identity evidence and conflicts
 

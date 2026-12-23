@@ -154,8 +154,8 @@ self-reported. See [Modbus Application Protocol V1.1b3, section 6.21](https://ww
 
 The active path prefers product code for the selected model. The passive
 path prefers model, then product name, then code. Comparing these different
-representations can produce apparent identity changes. Check the source
-before concluding that hardware changed.
+representations can produce apparent identity changes in historical data.
+See [identity comparison](#35-protocol-identity-evidence) for the evidence checks.
 
 The passive parser validates the first declared message and every counted
 object before accepting fields. Duplicate object identifiers invalidate
@@ -176,13 +176,72 @@ when an address mapping is available. These signals cannot establish device
 role, firmware or authenticated identity. OPC UA service recognition alone
 does not establish configured security policies.
 
-### 3.5 Proposed metadata changes for review
+### 3.5 Protocol identity evidence
 
-These proposals apply to records already available to OT-Recon. They
-require no additional device requests. They are outside the current schema.
+Each host can carry an optional `protocol_evidence` object. The existing
+inspection and capture paths populate it from records they already receive.
+These changes add no device requests. Older snapshots can omit the object.
+Omission means no diagnostics were recorded. Regenerating a report reads
+the saved observations without backfilling values or contacting equipment.
 
-| Priority | Improvement | Acceptance criteria |
+| Entry | Reported fields | Attribution |
 | --- | --- | --- |
+| `Modbus` | `vendor`, `product_code`, `product_name`, `model`, `firmware` | Original fields are independent. A product name used as the display model does not create a reported model. |
+| `CIP` | `vendor_id`, `vendor`, `device_type_id`, `device_type`, `product_code`, `product_name` | Numeric codes survive missing label translations. No slot means the endpoint. Slot zero is a module. |
+| `S7` | `as_name`, `module_name`, `module_type`, `mlfb`, `mlfb_record_id` | The source identifies the status list and the component record where applicable. The order number retains its record ID. |
+
+S7 plant identifiers and location designations are omitted from the new
+records. Review system names and module labels before sharing reports.
+Names can contain site-specific text. Existing raw capture files and
+historical evidence retain their original contents.
+
+**Reading the evidence**
+
+Each protocol contains `observations` and `counts`. Rows include the source,
+a field map, occurrence count, earliest and latest UTC times when known,
+and a chassis slot or capture section and interface when available. Active
+time describes local collection. Passive time comes from the capture.
+Identical rows from the same source and subject coalesce. Distinct capture
+interfaces remain separate. Each host retains at most 32 distinct rows per
+protocol. The cap applies to this supplementary metadata. The existing
+inventory, identity history and conversation tables have independent sizes.
+
+| Counter | Meaning |
+| --- | --- |
+| `observed` | Accepted records, including repetitions and rows beyond the retention limit. One device reply can contain several records. |
+| `incomplete` | A recognizable record failed a length or completeness check, or additional Modbus pages would be needed. |
+| `unsupported` | An unhandled or refused response supplied no usable fields for the check. |
+| `conflicting` | A new retained row disagreed with an earlier field for the same subject, or a Modbus object identifier was repeated within one message. |
+| `absent` | No usable reply, or service traffic without identity data. This can include transport failures when no response detail survived. |
+| `overflow` | A nonmatching observation arrived after the row limit. Already retained rows still accumulate occurrences. |
+
+Counters can overlap. Do not add them to estimate packet or device counts.
+Rejected messages supply no identity fields. A separate valid observation or
+fallback can still identify the device. No packet bodies are copied into
+these records. Capture truncation and packet decoding statistics remain in
+`scan.passive.quality`.
+
+**Operator workflow**
+
+Open the protocol identity section on a host in HTML or filter **Protocol
+identity evidence** in the web workspace. The console lists the same source
+and subject information. Assessment JSON and snapshots retain structured
+rows. Assessment CSV adds `protocol_evidence` as JSON when available.
+Scan coverage aggregates outcomes in `scan.coverage.protocol_counts`.
+Asset observations and timelines retain their source rows. SDK v1 and its
+fixed CMDB projection keep their existing columns.
+
+**Identity comparison**
+
+The selected host model keeps its existing precedence. History, lifecycle
+and replacement review suppress a model-only difference when both selected
+values are attributable to Modbus, one is the shared product code and the
+other is a corroborated product label. Missing evidence, mixed model
+sources, conflicts, overflow or contradictory labels disable this exception.
+Serial, MAC and vendor changes remain independent. Label equivalence alone
+cannot link assets. The new fields do not feed CVE lookup or host scoring.
+
+--- | --- | --- |
 | 1 | Preserve separate Modbus product code, product name and model fields with their original labels. | Paired active and passive fixtures show each field. Different labels alone cannot trigger a replacement decision. |
 | 2 | Keep the CIP vendor, device type and product codes alongside translated labels, with endpoint and slot clearly distinguished. | Unknown numeric values survive export. A module cannot overwrite the parent identity. |
 | 3 | Retain separate S7 system and module names, module type and order-number record source. | Repeated observations retain provenance. Plant and location strings stay out of shared exports by default. |

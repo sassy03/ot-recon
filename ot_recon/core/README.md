@@ -11,6 +11,15 @@
   Keep capture quality and flows with passive results. Check cancellation after
   the optional report callback and before persistence.
 
+## Protocol evidence
+
+Use `protocol_evidence.record` to retain allowlisted fields and
+`protocol_evidence.note` for unsuccessful observations. Keep endpoint and
+slot subjects distinct. Never pass a fallback display name as a reported
+model. Rejected decodes preserve the empty mapping contract and carry an
+outcome for diagnostics. The aggregate counters are independent of
+capture-reader statistics. Keep `protocol_evidence` optional on read.
+
 ## Snapshot compatibility
 
 Use `history.load_current_snapshot` for analysis and `history.load_snapshot` to
