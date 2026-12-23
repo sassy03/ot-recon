@@ -15,6 +15,7 @@ import sys
 
 from gooey import Gooey, GooeyParser
 
+from ot_recon.core.profiles import PROFILES
 from ot_recon.main import (
     run_scan, run_diff, run_history, run_report, run_demo,
     run_passive, run_drift, run_poc_command, run_tags, register_commands, run_review, run_assets, run_evidence,
@@ -42,10 +43,14 @@ class _DesktopParser(GooeyParser):
         super().__init__(**{**kwargs, **_no_color_kwargs()})
 
     def add_argument(self, *args, **kwargs):
-        if args[0] in {"--out", "--outfile"}:
+        if args[0] == "--profile":
+            kwargs.update(widget="Dropdown", choices=tuple(PROFILES))
+        elif args[0] == "--dir":
+            kwargs["widget"] = "DirChooser"
+        elif args[0] in {"--out", "--outfile"}:
             kwargs["widget"] = "FileSaver"
         elif args[0] in {"--config", "--snmp-inventory", "--capture", "--bundle", "--mapping", "--pcap", "--latest", "--snapshot", "--to",
-                         "--dir", "--module", "--context", "--migrate", "--from", "--baseline"}:
+                         "--module", "--context", "--migrate", "--from", "--baseline"}:
             kwargs["widget"] = "FileChooser"
         return super().add_argument(*args, **kwargs)
 

@@ -284,3 +284,19 @@ def test_gui_sets_module_target_for_global_invocation():
     gooey_params = [c.cell_contents for c in rg.__closure__ if isinstance(c.cell_contents, dict)][0]
     assert "-m ot_recon.gui" in gooey_params.get("target", "")
 
+
+
+def test_scan_profile_is_optional_gooey_dropdown():
+    from gooey.python_bindings.argparse_to_json import convert
+    from ot_recon.core.profiles import PROFILES
+
+    parser = gui.make_gui_parser()
+    spec = convert(parser, num_required_cols=1, num_optional_cols=2)
+    groups = spec["widgets"]["ot-recon scan"]["contents"]
+    profile, = [item for group in groups for item in group["items"] if item["id"] == "--profile"]
+    assert profile["type"] == "Dropdown"
+    assert profile["data"]["choices"] == list(PROFILES)
+    assert profile["data"]["default"] is None
+    for name in PROFILES:
+        assert parser.parse_args(["scan", "192.0.2.1", "--profile", name]).profile == name
+    assert build_parser().parse_args(["scan", "192.0.2.1", "--profile", "plant"]).profile == "plant"
