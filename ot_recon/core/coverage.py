@@ -177,6 +177,11 @@ def build_host_coverage(host, scan_ctx=None):
 
     for protocol, entry in (host.get("protocol_evidence") or {}).items():
         counts = entry["counts"]
+        if protocol == "SNMP" and any(row.get("source") == "import:snmp-monitor"
+                                      for row in entry.get("observations", [])):
+            checks.append({"check": "SNMP monitoring import", "status": "completed",
+                           "detail": "Historical IP match only. Current identity and access remain unverified."})
+            continue
         uncertain = not counts["observed"] or any(counts[k] for k in
                                                    ("conflicting", "overflow", "incomplete", "unsupported"))
         detail = counts_text(counts)
@@ -327,7 +332,9 @@ def build_host_coverage(host, scan_ctx=None):
                        "detail": "Multiple observed values"})
 
     # --- overall status -------------------------------------------------------
-    if (host.get("identity_conflicts") or host.get("protocol_evidence")) and not ot_services and not vendor:
+    # An imported IP match cannot establish present-day OT coverage.
+    device_evidence = set(host.get("protocol_evidence") or {}) - {"SNMP"}
+    if (host.get("identity_conflicts") or device_evidence) and not ot_services and not vendor:
         status = "limited"
     elif not ot_services and not vendor:
         status = "n/a"
@@ -349,6 +356,11 @@ def build_scan_coverage(data, scan_ctx):
     quality = (scan_ctx.get("passive") or {}).get("quality") or {}
     gaps.extend(f"Capture quality: {warning}" for warning in quality.get("warnings", []))
 
+    inventory = scan_ctx.get("snmp_inventory")
+    if inventory:
+        notes.append(f"SNMP monitoring export matched {inventory['matched_hosts']} host(s) by IP "
+                     f"from {inventory['records']} record(s). Verify observation times and address reuse. "
+                     "These records do not establish current SNMP access.")
     if scan_ctx.get("mode") == "passive":
         notes.append("Passive service observations depend on capture visibility. No device probes were sent.")
     elif not scan_ctx.get("udp_scanned"):

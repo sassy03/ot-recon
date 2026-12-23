@@ -23,7 +23,7 @@ from uuid import uuid4
 from ot_recon import __version__
 from ot_recon.core import (
     alerting, assets, assurance, coverage, demo, drift, evidence, fleet, guardrails, history,
-    iec62443, pcap, passive, plan, profiles, remediation, reviews, runner, tags, zones,
+    iec62443, pcap, passive, plan, profiles, remediation, reviews, runner, snmp_inventory, tags, zones,
 )
 from ot_recon.core.classifier import classify
 from ot_recon.core.config import load_config
@@ -595,6 +595,7 @@ def scan_job(args, job, on_report=None):
 
     deep_mode = bool(args.deep_inspection) if getattr(args, "deep_inspection", None) is not None else bool(config.get("scan", {}).get("deep_inspection", False))
 
+    inventory_path = getattr(args, "snmp_inventory", None)
     # --- dry run: show the plan, touch nothing ---
     if args.dry_run:
         local_ips = get_local_ips() if exclude_self else set()
@@ -604,9 +605,20 @@ def scan_job(args, job, on_report=None):
             config["scan"]["tcp_ports"], config["scan"]["udp_ports"],
             deep_inspection=deep_mode,
         )
+        if inventory_path:
+            steps.append({"step": "Attach existing SNMP monitoring inventory",
+                          "when": "local JSON, matched by IP after assessment, no additional requests",
+                          "command": None})
         text = plan.format_plan(steps, settings, scope_info, exclude, local_ips)
         job.log(text)
         return JobResult(command="scan", data={"plan": text}, output_format="dry-run")
+
+    inventory = None
+    if inventory_path:
+        try:
+            inventory = snmp_inventory.load(inventory_path)
+        except ValueError as exc:
+            _refuse(config, args, str(exc))
 
     audit_path = open_audit(config)
 
@@ -694,6 +706,12 @@ def scan_job(args, job, on_report=None):
             "commands_run": runner.command_count(),
             "audit_log": str(audit_path) if audit_path else None,
         }
+        if inventory is not None:
+            summary = snmp_inventory.attach(data, inventory)
+            scan_ctx["snmp_inventory"] = summary
+            runner.log_event("snmp_inventory_import", **summary)
+            job.log(f"[+] SNMP monitoring export matched {summary['matched_hosts']} host(s) by IP "
+                    f"from {summary['records']} record(s). No additional requests.")
         result = _finish_inventory(data, scan_ctx, config, args, job, on_report)
 
         runner.log_event(

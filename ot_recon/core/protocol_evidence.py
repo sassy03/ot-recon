@@ -6,6 +6,7 @@ from ot_recon.core.identity import source_label
 
 MAX_ROWS = 32
 FIELDS = {
+    "SNMP": ("sysName", "sysDescr", "sysObjectID", "sysUpTime"),
     "Modbus": ("vendor", "product_code", "product_name", "model", "firmware"),
     "CIP": ("vendor_id", "vendor", "device_type_id", "device_type", "product_code", "product_name"),
     "S7": ("as_name", "module_name", "module_type", "mlfb", "mlfb_record_id"),
@@ -143,7 +144,11 @@ def counts_text(counts):
 def describe(row):
     """Return plain text cells. Renderers escape them for their output medium."""
     subject = f"Slot {row['slot']}" if "slot" in row else "Endpoint"
+    if row.get("source") == "import:snmp-monitor":
+        subject = "Imported IP match"
     values = ", ".join(f"{key}={value}" for key, value in row["fields"].items())
+    if row.get("source") == "import:snmp-monitor" and "sysUpTime" in row["fields"]:
+        values += " (sysUpTime in hundredths of a second, management agent only)"
     if row.get("conflicting_fields"):
         values += " | Check " + ", ".join(row["conflicting_fields"])
     times = list(dict.fromkeys(v for v in (row.get("first_seen"), row.get("last_seen")) if v))

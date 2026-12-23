@@ -9,7 +9,7 @@ const FORMATS = {
 };
 
 const ROWS = {
-  scan: ["target-row", "format-row", "profile-row", "deep-row", "nvd-row", "baseline-row"],
+  scan: ["target-row", "format-row", "profile-row", "deep-row", "snmp-row", "nvd-row", "baseline-row"],
   tags: ["target-row", "format-row", "vendor-row", "values-row"],
   passive: ["pcap-row", "format-row", "nvd-row", "baseline-row"],
   drift: ["baseline-row", "latest-row", "format-row"],
@@ -176,6 +176,7 @@ function buildArgs() {
 
   if (command === "scan") {
     args.push("--profile", $("profile").value);
+    opt(args, "--snmp-inventory", val("snmp-inventory"));
     if ($("deep").checked) args.push("--deep");
   } else if (command === "tags") {
     args.push("--vendor", $("vendor").value);

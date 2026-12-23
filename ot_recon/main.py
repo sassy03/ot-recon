@@ -174,6 +174,11 @@ def register_commands(parser):
              "Default: from config (false by default for standard/gentle operation)."
     )
 
+    scan_p.add_argument(
+        "--snmp-inventory", metavar="FILE",
+        help="Attach existing SNMP monitoring records from local JSON by IP. No additional requests."
+    )
+
     # --- passive ---
     passive_p = subparsers.add_parser(
         "passive",

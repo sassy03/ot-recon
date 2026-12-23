@@ -168,3 +168,14 @@ for (const result of [{hosts:[protocolHost]}, {hosts:1, protocol_hosts:[protocol
   assert.equal(find("img").length, 0);
   assert.equal(find("tbody")[0].children.length, 1);
 }
+
+fields.command.value = "scan";
+context.syncForm();
+assert.equal(fields["snmp-row"].hidden, false);
+fields["snmp-inventory"].value = "C:/exports/monitor data.json";
+assert(context.buildArgs().includes("--snmp-inventory"));
+assert(context.buildArgs().includes("C:/exports/monitor data.json"));
+fields.command.value = "passive";
+context.syncForm();
+assert.equal(fields["snmp-row"].hidden, true);
+assert(!context.buildArgs().includes("--snmp-inventory"));
