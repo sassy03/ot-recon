@@ -52,7 +52,7 @@ OT-Recon executes a deterministic 9-stage assessment pipeline:
 │ 3. Paced Service Enumeration                               │
 │    • TCP Connect Scanning (Polite Pacing / T2 Timing)      │
 │    • Targeted OT Ports: 102, 502, 44818, 4840, 20000, etc. │
-│    • Selective UDP Discovery (Port 161, 47808)             │
+│    • Selective UDP Discovery (Port 161, 2222)              │
 └─────────────────────────────┬──────────────────────────────┘
                               │
                               ▼
@@ -186,6 +186,7 @@ the saved observations without backfilling values or contacting equipment.
 
 | Entry | Reported fields | Attribution |
 | --- | --- | --- |
+| `SNMP` | `sysName`, `sysDescr`, `sysObjectID`, `sysUpTime` | Historical monitoring export matched by IP. The original observation time stays with the record. |
 | `Modbus` | `vendor`, `product_code`, `product_name`, `model`, `firmware` | Original fields are independent. A product name used as the display model does not create a reported model. |
 | `CIP` | `vendor_id`, `vendor`, `device_type_id`, `device_type`, `product_code`, `product_name` | Numeric codes survive missing label translations. No slot means the endpoint. Slot zero is a module. |
 | `S7` | `as_name`, `module_name`, `module_type`, `mlfb`, `mlfb_record_id` | The source identifies the status list and the component record where applicable. The order number retains its record ID. |
@@ -251,6 +252,67 @@ Keep additions separate from asset matching, vulnerability correlation and
 risk scoring until representative multi-vendor fixtures establish stability.
 Validate against operator-approved inventories before changing the canonical
 model field. Retain compatibility with older snapshots that lack these fields.
+
+### 3.6 SNMP monitoring inventory
+
+Use the scan option `--snmp-inventory FILE` to attach a local UTF-8 JSON
+export from an existing SNMP monitoring system. The GUI file chooser and
+local web scan form use the same parser. In the web form, enter a path
+accessible to the OT-Recon server process. The importer does no polling,
+credential testing or device writes. The surrounding scan still performs
+its usual network operations.
+
+**Example file**
+
+```json
+[
+  {
+    "ip": "192.0.2.10",
+    "observed_at": "2026-05-02T07:30:00Z",
+    "sysName": "Example device",
+    "sysDescr": "Example monitoring record",
+    "sysObjectID": "1.3.6.1.4.1.32473",
+    "sysUpTime": 450000
+  }
+]
+```
+
+Use one record per address, with an explicit UTC offset or `Z` and at least
+one of the four optional system fields. Text must be printable and at most
+255 characters. Object identifiers use dotted numbers. `sysUpTime` is an
+unsigned 32-bit count of hundredths of a second since management subsystem
+initialization. It cannot establish controller restart time.
+[SNMPv2-MIB definitions in RFC 3418](https://www.rfc-editor.org/rfc/rfc3418.html#section-5)
+
+Files are limited to 4 MiB and 10,000 records. Validation rejects duplicate
+addresses, duplicate keys and unexpected fields before discovery. Dry run
+shows the import step without opening the file. Supply a sanitized export.
+Remove credentials, operator contact details and sensitive site text from
+free-text fields. Field validation cannot detect secrets embedded in names
+or descriptions. The scan audit can include the command-line file path.
+
+Only addresses present in the final scoped inventory receive evidence.
+Unmatched rows cannot create hosts. The audit and scan metadata retain
+a SHA-256 digest, input record count and matched host count. Inspect
+`protocol_evidence.SNMP` for the `import:snmp-monitor` source, timestamp and
+fields. IP association has no automatic freshness guarantee. Confirm the
+site and address assignment at the observation time. Imports leave current
+identity, device coverage, vulnerability queries and scores unchanged.
+
+**Interpreting service labels**
+
+An SNMP service label alone leaves authentication unknown. A potential
+management service enters verification review. Notification port 162
+alone does not establish management access. Filtered ports supply no
+open-service finding. [SNMP transport mapping in RFC 3417](https://www.rfc-editor.org/rfc/rfc3417.html#section-3.1)
+
+**Implementation choice**
+
+| Approach | Tradeoff for this project |
+| --- | --- |
+| [Nmap scripting engine](https://nmap.org/book/nse.html) | Reuses subprocess execution and XML processing. Script outputs need normalization. Command arguments may enter audit records. |
+| [Native Python SNMP library](https://docs.lextudio.com/pysnmp/v7.1/) | Provides a structured API. A live client adds dependency, credential management and network lifecycle responsibilities. |
+| Local monitoring export | Keeps credentials with the monitoring system and works across vendors. Depends on an existing export and trustworthy timestamps. |
 
 ---
 
@@ -639,6 +701,7 @@ ot-recon scan [OPTIONS] TARGET
 | `--profile <name>` | Scan pacing profile: `safe`, `standard`, `fast`. | From config (`safe`) |
 | `--dry-run` | Prints all commands that would execute without sending a single packet. | False |
 | `--verbose` | Shows detailed scan and CVE output. | False |
+| `--snmp-inventory FILE` | Attach a local SNMP monitoring export to existing scan hosts by IP. | Disabled |
 | `--udp` | Enables UDP port scanning (EtherNet/IP I/O, SNMP). Requires root/admin. | False |
 | `--workers <n>` | Concurrent fingerprinting workers. | From profile |
 | `--format <type>` | Output format: `table`, `json`, `csv`, `html`, or `all`. | From config (`table`) |

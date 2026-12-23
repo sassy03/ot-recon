@@ -78,6 +78,18 @@ a configured key from anonymous access and counts live, cached, failed and
 skipped lookups. Check each host for duplicate and firmware exclusions.
 See the [CVE source guide](docs/DOCUMENTATION.md#cve-correlation-architecture).
 
+### Read-only SNMP monitoring inventory
+
+The optional scan argument `--snmp-inventory FILE` reads a vendor-independent
+JSON export from an existing monitor. The GUI and web scan form accept the
+same local file. The import adds no device requests and requires no credentials,
+SNMP library or UDP scan. It does not perform live SNMP polling.
+
+Only IPs already in the scan results receive a record. Check its timestamp
+before relying on it, especially after address reuse. See the
+[SNMP inventory format](docs/DOCUMENTATION.md#36-snmp-monitoring-inventory)
+for the accepted fields and an example.
+
 ### Protocol identity evidence
 
 Inspect **Protocol identity evidence** in the web workspace or expand a
