@@ -145,7 +145,10 @@ Comparisons flag differences in acquisition mode, scope and assessment settings.
 When neither snapshot has scan metadata, legacy comparison rules apply.
 See [comparison semantics](docs/DOCUMENTATION.md#9-historical-tracking--delta-engine-scan-diffs)
 for the event contract and limitations. `--fail-on-drift` and `--fail-on` exit **3**
-when the configured threshold is reached.
+when the configured threshold is reached. In **Workflows & jobs**, select
+**Drift threshold** for a drift review or enter a comparison baseline for
+a scan or capture. Reaching the threshold leaves the web job completed,
+with the assessment outcome, limitations and saved files available.
 
 Push those deltas somewhere a human will see them instead of leaving them in a
 log file:
@@ -336,6 +339,11 @@ The workflow menu covers `scan`, `tags`, `passive`, `history`, `diff`, `drift`,
 `assets`, `review`, `evidence`, `report` and `demo`. **Recent jobs on this server**
 reopens a running or completed job after a page refresh. The lab harness
 and some advanced CLI options remain outside the web UI.
+
+Expand **Workflow options** for help from the shared command definitions.
+**Settings > Optional Python packages** shows which integrations the server
+can locate. See [command parity and job outcomes](docs/DOCUMENTATION.md#command-parity-and-job-outcomes)
+for the API contract and developer checks.
 
 ### Controller Tags and Blocks (read-only)
 

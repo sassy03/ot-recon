@@ -706,7 +706,7 @@ ot-recon scan [OPTIONS] TARGET
 | `--workers <n>` | Concurrent fingerprinting workers. | From profile |
 | `--format <type>` | Output format: `table`, `json`, `csv`, `html`, or `all`. | From config (`table`) |
 | `--report-name <name>` | Custom filename stem for exported files. | Timestamped |
-| `--outfile <path>` | Base path for exported files (wins over `--report-name`). | Auto-generated |
+| `--outfile <path>` | Base path for exported files. An explicit `--report-name` takes precedence. | Auto-generated |
 | `--config <path>` | Site config YAML layered over `data/config.yaml`. | None |
 | `--no-history` | Do not save a history snapshot. | False |
 | `--compare <snapshot>` | Report changes against a saved snapshot and feed the HTML delta view. | None |
@@ -1296,8 +1296,58 @@ holds workspace preferences only.
   or an `approved:name` baseline with an optional newer file. Review limitations
   before interpreting missing observations as removals.
 
-The web menu covers the main collection, review and reporting workflows.
-Advanced CLI switches and the lab harness are outside this interface.
+#### Command parity and job outcomes
+
+**Workflow options** shows help for the selected form. The sidebar shows
+the application version. **Settings > Optional Python packages** checks
+whether Flask, requests, pycomm3 and Gooey are discoverable in the server's
+interpreter. This check does not import them or test connectivity.
+
+**Drift threshold** is available for drift and for scan or capture jobs
+with a comparison baseline. The default is `none`. Selecting a severity
+uses the existing CLI comparison rules. Equality reaches the threshold.
+A dry run only previews the plan. Automatic HTML comparisons do not enable
+the threshold. Both inventory export paths preserve the existing precedence
+of `--report-name` over `--outfile`.
+
+The job API retains its existing status values. Terminal job information,
+events and results also include an `outcome` object. Before completion it
+can be null. The CLI retains its existing JSON and CSV payloads.
+
+| Job status | Outcome state | Meaning |
+|---|---|---|
+| `done` | `completed` | Completed without an explicit drift verdict |
+| `done` | `no_changes`, `changes` | No events, or events without a threshold hit |
+| `done` | `threshold_met` | CLI exit code 3. Assessment data and artifacts remain available |
+| `done` | `not_evaluated` | A requested inventory comparison could not be evaluated, or a threshold lacked an explicit baseline |
+| `failed` | `failed` | Execution error. See the job error and diagnostic code |
+| `cancelled` | `cancelled` | Operator cancellation. No exit code |
+
+Check `outcome.limitations` and `outcome.coverage_gaps` when present.
+An exit code of zero alone does not establish complete observation. A drift
+verdict also records `threshold`, `worst` and the event count in `events`.
+Legacy CLI diagnostics for unavailable diff/report snapshots are unchanged.
+
+The CLI and desktop use `register_commands` in `ot_recon/main.py`. The web
+policy in `ot_recon/webapp/commands.py` explicitly classifies form fields,
+existing API-only options and excluded commands. The lab harness stays
+outside the web API. Authenticated `GET /api/commands` returns form metadata,
+version and package availability, with no configuration values.
+
+After changing the command definitions, classify each new destination,
+update the form and conditional controls as needed, then run
+
+```bash
+python -m ot_recon.webapp.commands
+python -m pytest -q tests/test_command_parity.py
+node tests/web_form.cjs
+node tests/web_dashboard.cjs
+```
+
+Commit the regenerated `static/commands.js`. Tests check for stale metadata
+and unclassified options. With Flask and Node installed, pytest also runs
+`tests/web_parity.cjs` and replays the resulting arguments through both
+parsers without submitting any jobs.
 
 ---
 
