@@ -214,3 +214,47 @@ h3 { margin-top:8px }
   .bar-row { grid-template-columns:6rem 1fr auto; gap:6px; font-size:.75rem }
   main { padding-top:18px }
 }
+
+#site-editor { margin:0 0 22px }
+#site-editor fieldset {
+  min-width:0; margin:18px 0 12px; padding:16px; border-radius:9px;
+  border:1px solid var(--edge); display:grid; gap:14px;
+  grid-template-columns:repeat(auto-fit,minmax(min(14rem,100%),1fr))
+}
+#site-editor legend { padding:0 6px; font-weight:650 }
+#site-editor [aria-pressed="true"] { color:var(--page); background:var(--accent) }
+#site-message { color:var(--accent); overflow-wrap:anywhere }
+#site-diff .removed { color:var(--warning) }
+#site-diff .added { color:var(--accent) }
+#site-editor .policy-switch { flex-direction:row; align-items:center; margin:20px 0 8px }
+.policy-row { display:flex; align-items:end; flex-wrap:wrap; gap:10px; margin-bottom:12px }
+#yaml-panel { margin:18px 0 }
+.code-editor {
+  display:grid; grid-template-columns:auto minmax(0,1fr); background:var(--page);
+  border:1px solid var(--edge); border-radius:8px; margin-top:6px
+}
+#site-yaml, #line-numbers {
+  font: .9rem/1.55 ui-monospace,Consolas,monospace; tab-size:2; padding:12px;
+  height:22rem; max-height:none; border:none; margin:0; box-sizing:border-box
+}
+#line-numbers { overflow:hidden; text-align:right; color:var(--sub); user-select:none }
+#site-yaml { resize:none; color:var(--ink); background:transparent; white-space:pre }
+#effective-table td:first-child { min-width:12rem }
+#site-editor summary { padding:6px 0 }
+#site-editor .hint { margin:8px 0 16px }
+
+#managed-preview { grid-column:1/-1; min-width:0; margin:0 }
+#site-yaml, #yaml-highlight { grid-area:1/2; min-width:0 }
+#yaml-highlight {
+  font:.9rem/1.55 ui-monospace,Consolas,monospace; tab-size:2; padding:12px;
+  height:22rem; border:none; margin:0; white-space:pre; overflow:hidden; pointer-events:none
+}
+#yaml-highlight .key { color:var(--accent) }
+#yaml-highlight .comment { color:var(--sub) }
+#yaml-highlight .literal { color:var(--warning) }
+#site-yaml { position:relative; color:transparent; caret-color:var(--ink) }
+#site-yaml::selection { color:white; background:#096557 }
+@media(forced-colors:active) {
+  #site-yaml { color:CanvasText }
+  #yaml-highlight { visibility:hidden }
+}

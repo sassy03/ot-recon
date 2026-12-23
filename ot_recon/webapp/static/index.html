@@ -82,6 +82,69 @@
     </section>
   </div>
   <div id="settings" hidden>
+    <section id="site-editor">
+      <header><h2>Site configurations</h2>
+        <div class="actions">
+          <button id="site-new">New</button>
+          <button id="site-copy">Duplicate</button>
+          <button id="site-import">Import YAML</button>
+          <input id="site-file" type="file" accept=".yaml,.yml" hidden>
+          <button id="site-export">Export YAML</button>
+        </div>
+      </header>
+      <div class="filters">
+        <label>Saved configuration<select id="site-list"><option value="">New configuration</option></select></label>
+        <button id="site-open">Load</button>
+        <label>Site name<input id="site-name" maxlength="64" autocomplete="off" placeholder="Example plant"></label>
+        <button id="site-use">Use in workflow</button>
+      </div>
+      <p id="site-version" class="hint"></p>
+      <p class="hint">Only site overrides are saved. Leave fields blank to inherit. Never paste secrets into YAML or notes. Base policy, probe settings and credentials are read-only.</p>
+      <div class="actions">
+        <button id="visual-tab" aria-pressed="true">Structured</button>
+        <button id="yaml-tab" aria-pressed="false">YAML</button>
+      </div>
+      <div id="visual-panel">
+        <fieldset><legend>Scope restrictions</legend>
+          <label>Allowed IPv4 networks<input id="edit-allowed" placeholder="Comma-separated CIDRs"></label>
+          <label>Excluded addresses and networks<input id="edit-exclude" placeholder="Include base exclusions"></label>
+          <label>Maximum addresses<input id="edit-max" type="number" min="1"></label>
+        </fieldset>
+        <fieldset><legend>Reports and storage</legend>
+          <label>Output format<select id="edit-format"><option value="">Inherit</option><option>table</option><option>html</option><option>csv</option><option>json</option><option>all</option></select></label>
+          <label>Export base name<input id="edit-filename" placeholder="No extension or folders"></label>
+          <label>Snapshots to retain<input id="edit-keep" type="number" min="1"></label>
+        </fieldset>
+        <p class="hint">Retention can prune older snapshots in shared history when a job writes a new snapshot.</p>
+        <fieldset><legend>CVE and NVD</legend>
+          <label>Online lookup<select id="edit-live"><option value="">Inherit</option><option value="false">Off</option><option value="true">On (sends vendor and model)</option></select></label>
+          <label>Cache lifetime (days)<input id="edit-ttl" type="number" min="0"></label>
+          <label>Request timeout (seconds)<input id="edit-timeout" type="number" min="0.01" step="any"></label>
+        </fieldset>
+        <details><summary>Zones, conduits and exceptions</summary>
+          <p>Zones merge by name. Conduit and exception lists replace inherited lists. Empty ports permit any port.</p>
+          <div id="policy-rows"></div>
+        </details>
+        <p class="hint">Structured changes regenerate YAML formatting and may remove comments. Review the diff before saving. Use YAML mode to preserve comments.</p>
+      </div>
+      <div id="yaml-panel" hidden>
+        <label for="site-yaml">Site overrides (UTF-8, up to 128 KiB)</label>
+        <div class="code-editor"><pre id="line-numbers" aria-hidden="true"></pre><pre id="yaml-highlight" aria-hidden="true"></pre><textarea id="site-yaml" rows="15" wrap="off" spellcheck="false" autocomplete="off"></textarea></div>
+      </div>
+      <div class="filters">
+        <button id="site-check">Validate and preview</button>
+        <label>Change reason<input id="site-reason" maxlength="500" autocomplete="off" placeholder="Required for each revision"></label>
+        <button id="site-save" disabled>Save revision</button>
+      </div>
+      <p id="site-message" role="status"></p>
+      <details id="site-preview" hidden open><summary>Review changes</summary><pre id="site-diff"></pre></details>
+      <details id="site-effective" hidden><summary>Effective configuration and value sources</summary>
+        <p>Before per-run overrides. Tags use scope and audit settings. Passive analysis uses the allowed networks.</p>
+        <p id="credential"></p><div id="effective-table"></div>
+      </details>
+      <details id="site-history"><summary>Revision history and restore</summary><div id="revision-table"></div></details>
+      <details id="site-diagnostics"><summary>NVD cache and recent results</summary><p id="nvd-status"></p></details>
+    </section>
     <form id="preferences">
       <h2>Workspace preferences</h2>
       <p class="hint">Saved in this browser for this server address. Site YAML and operational controls stay unchanged.</p>
@@ -131,7 +194,10 @@
     <label id="pcap-row" hidden>Capture file
       <input id="pcap" placeholder="path/to/capture.pcap">
     </label>
-    <label id="config-row" hidden>Site configuration
+    <label id="managed-row" hidden>Managed site
+      <select id="managed-site"><option value="">Base or file</option></select>
+    </label>
+    <label id="config-row" hidden>Site configuration file
       <input id="config" placeholder="Optional YAML path">
     </label>
     <label id="scope-row" hidden>Restrict scope
@@ -303,6 +369,10 @@
     </label>
     <label id="nodiff-row" hidden><input type="checkbox" id="nodiff"> Skip changes section</label>
     <label id="dry-run-row"><input type="checkbox" id="dry-run"> Preview only (dry run)</label>
+    <details id="managed-preview" hidden>
+      <summary>Review managed settings and run overrides</summary>
+      <div id="run-settings"></div>
+    </details>
     <div class="submit-bar">
     <button type="submit" id="start">Start</button>
     <button type="button" id="cancel" class="secondary" disabled>Cancel</button>
@@ -336,5 +406,6 @@
 <script src="/static/app.js"></script>
 <script src="/static/workspace.js"></script>
 <script src="/static/dashboard.js"></script>
+<script src="/static/settings.js"></script>
 </body>
 </html>

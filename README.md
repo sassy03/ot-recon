@@ -309,6 +309,14 @@ startup page, history window and table size. **Workflows & jobs** retains
 the command forms, logs and current results. Browsing the dashboard
 does not launch collection jobs.
 
+Under **Settings > Site configurations**, create or import a YAML override.
+Use the structured fields or YAML editor, then **Validate and preview**.
+Check the diff and effective settings, enter a reason, and **Save revision**.
+**Use in workflow** selects the saved revision without starting a job.
+You can also duplicate, rename, export or restore a site. The web editor
+leaves `data/config.yaml` untouched. Credentials and probe settings stay
+outside the editable scope. See [managed site YAML](docs/DOCUMENTATION.md#managed-site-yaml).
+
 Use **Active scan** with **Preview only** to inspect a plan before running it.
 The profile and output format follow the site configuration unless selected.
 The Gooey profile dropdown also offers safe, standard and fast.

@@ -270,3 +270,17 @@ context.renderWorkspace("diff", {baseline_timestamp:"then", latest_timestamp:"no
 assert(find("p").some(p => p.textContent === "Partial coverage"));
 assert(find("td").some(td => td.children.includes("Unobserved")));
 assert(!find("td").some(td => td.children.includes("Removed")));
+
+fields.command.value = "passive";
+fields["managed-site"].value = "2/7";
+context.syncForm();
+assert(fields["config-row"].hidden && fields.config.disabled);
+assert(!fields["managed-preview"].hidden);
+assert(!context.buildArgs().includes("--config"));
+fields.command.value = "report";
+context.syncForm();
+assert(fields["managed-row"].hidden && fields["managed-preview"].hidden);
+fields.command.value = "passive";
+fields["managed-site"].value = "";
+context.syncForm();
+assert(context.buildArgs().includes("--config"));

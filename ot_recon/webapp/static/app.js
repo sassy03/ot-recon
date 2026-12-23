@@ -9,9 +9,9 @@ const FORMATS = {
 };
 
 const ROWS = {
-  scan: ["config-row", "scope-row", "exclude-row", "custom-profile-row", "dry-run-row", "outfile-row", "no-history-row", "target-row", "format-row", "profile-row", "deep-row", "snmp-row", "nvd-row", "baseline-row"],
-  tags: ["config-row", "scope-row", "outfile-row", "target-row", "format-row", "vendor-row", "values-row"],
-  passive: ["config-row", "outfile-row", "no-history-row", "pcap-row", "format-row", "nvd-row", "baseline-row"],
+  scan: ["managed-row", "config-row", "scope-row", "exclude-row", "custom-profile-row", "dry-run-row", "outfile-row", "no-history-row", "target-row", "format-row", "profile-row", "deep-row", "snmp-row", "nvd-row", "baseline-row"],
+  tags: ["managed-row", "config-row", "scope-row", "outfile-row", "target-row", "format-row", "vendor-row", "values-row"],
+  passive: ["managed-row", "config-row", "outfile-row", "no-history-row", "pcap-row", "format-row", "nvd-row", "baseline-row"],
   drift: ["baseline-row", "latest-row", "format-row"],
   diff: ["from-row", "to-row"],
   history: ["history-action-row", "limit-row", "migrate-row", "migration-out-row"],
@@ -81,6 +81,8 @@ function syncForm() {
   if (fields.includes("asset-format") && $("asset-format").value === "cmdb") fields.push("mapping");
   const visible = new Set(command === "review" || assets
     ? [assets ? "asset-action-row" : "action-row", ...fields.map(id => id + "-row")] : ROWS[command]);
+  $("managed-preview").hidden = !visible.has("managed-row") || !val("managed-site");
+  if (val("managed-site")) visible.delete("config-row");
   const custom = command === "scan" && val("profile") === "custom";
   $("custom-profile").required = custom;
   if (!custom) visible.delete("custom-profile-row");
@@ -198,7 +200,7 @@ function buildArgs() {
   }
 
   if (["scan", "tags", "passive"].includes(command)) {
-    opt(args, "--config", val("config"));
+    if (!val("managed-site")) opt(args, "--config", val("config"));
     if (val("format") !== "table") opt(args, command === "tags" ? "--out" : "--outfile", val("outfile"));
   }
   if (FORMATS[command]) {
@@ -394,6 +396,10 @@ $("job-form").addEventListener("submit", async (e) => {
   resetJob();
   try {
     const body = { command: $("command").value, args: buildArgs() };
+    if (["scan", "tags", "passive"].includes(body.command) && val("managed-site")) {
+      const [site, revision] = val("managed-site").split("/").map(Number);
+      body.managed = {site, revision};
+    }
     const started = await api("/api/jobs", { method: "POST", body: JSON.stringify(body) });
     currentJobId = started.id;
     $("job-id").textContent = started.id;
@@ -427,7 +433,7 @@ for (const id of ["command", "asset-action", "evidence-action"]) {
     syncForm();
   });
 }
-for (const id of ["asset-format", "format", "profile", "dry-run", "nodiff"]) {
+for (const id of ["asset-format", "format", "profile", "dry-run", "nodiff", "managed-site"]) {
   $(id).addEventListener("change", syncForm);
 }
 for (const id of ["from", "to"]) $(id).addEventListener("input", syncForm);

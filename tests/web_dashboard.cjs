@@ -12,6 +12,10 @@ class Item {
     this.value = "";
   }
   get options() { return this.children; }
+  set id(value) { fields[value] = this; }
+  prepend(item) { this.children.unshift(item); }
+  addEventListener() {}
+  scrollIntoView() {}
   append(...items) {
     if (!this.children.length && items[0]?.tag === "option") this.value = items[0].value;
     this.children.push(...items);
@@ -110,4 +114,57 @@ async function test() {
   assert($("prepare-report").disabled);
   assert.equal(find("metrics","strong")[0].textContent, "-");
 }
-test().catch(err => { console.error(err); process.exitCode = 1; });
+async function settingsTest() {
+  context.navigate("settings");
+  let record;
+  context.syncForm = () => {};
+  context.confirm = () => true;
+  context.api = async (url, opts = {}) => {
+    const body = JSON.parse(opts.body || "{}");
+    if (url.endsWith("/preview")) return {
+      yaml:body.restore ? "{}" : body.structured ? JSON.stringify(body.structured) : body.yaml,
+      fields:[], overrides:body.structured || {}, credential:"Absent", changes:"draft"
+    };
+    if (url.endsWith("/sites") && opts.method === "POST") {
+      const id = (record?.revision || 0) + 1;
+      record = {site:1, name:body.name, revision:id, yaml:body.yaml,
+        history:[{id, name:body.name, reason:body.reason}, ...(record?.history || [])]};
+      return record;
+    }
+    if (url.endsWith("/sites/1")) return record;
+    return {sites:record ? [{id:1, name:record.name, revision:record.revision}] : []};
+  };
+  vm.runInNewContext(read("settings.js"), context);
+  await new Promise(resolve => setImmediate(resolve));
+  $("site-name").value = "Line 1";
+  $("site-name").oninput();
+  $("edit-format").value = "html";
+  $("visual-panel").oninput();
+  assert($("site-save").disabled);
+  await $("site-check").onclick();
+  assert.equal($("site-save").disabled, false);
+  $("site-reason").value = "First";
+  await $("site-save").onclick();
+  assert.equal(JSON.parse(record.yaml).output.format, "html");
+  await $("yaml-tab").onclick();
+  $("site-yaml").value = "# <script>\n{}";
+  $("site-yaml").oninput();
+  assert.equal(find("yaml-highlight", "script").length, 0);
+  await $("site-check").onclick();
+  $("site-reason").value = "Reset";
+  await $("site-save").onclick();
+  assert.equal(record.revision, 2);
+  await find("revision-table","button").find(b => b.textContent === "Review").onclick();
+  assert.equal($("site-save").textContent, "Restore as new revision");
+  $("site-reason").value = "Restore";
+  await $("site-save").onclick();
+  $("site-use").onclick();
+  assert.equal($("managed-site").value, "1/3");
+  assert.equal($("workflows").hidden, false);
+  $("managed-preview").open = true;
+  $("managed-preview").hidden = false;
+  await $("managed-preview").ontoggle();
+  assert(find("run-settings", "p")[0].textContent.includes("revision 3"));
+}
+
+test().then(settingsTest).catch(err => { console.error(err); process.exitCode = 1; });

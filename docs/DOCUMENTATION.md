@@ -1209,6 +1209,70 @@ the machine running OT-Recon.
   With storage disabled, changes last until reload. These preferences do
   not store tokens or inventory, edit YAML or change snapshot retention.
 
+#### Managed site YAML
+
+**Settings > Site configurations** stores named YAML overrides independently
+of browser preferences. The base `data/config.yaml` stays on disk. The CLI,
+Gooey and the existing **Site configuration file** field keep their normal
+file-based behavior.
+
+1. Choose **New**, **Import YAML**, or select a saved configuration and
+   click **Load**. Imports start a new draft. **Duplicate** copies the
+   current draft to a new site. Edit the name on a loaded site to rename it.
+2. Use **Structured** for fields and policy rows or **YAML** for direct edits.
+   Enter only overrides. An empty mapping `{}` inherits everything. Switching
+   views validates the draft first. Structured changes can reformat YAML
+   and remove comments. Stay in YAML mode to preserve submitted text.
+3. Select **Validate and preview**. Review the diff and expand **Effective
+   configuration and value sources**. Values come from built-in defaults,
+   base YAML and the draft, in that order. Maps merge recursively and
+   lists replace inherited lists. The editor shows credentials by source
+   only. Never put secrets in names, YAML comments, policy fields or notes.
+4. Enter a change reason and select **Save revision**. Use **Revision
+   history and restore** to review an older version, enter a reason and
+   restore its YAML as a new revision under the current name. A concurrent
+   edit prevents a stale save. Export a draft before reloading if needed.
+5. **Use in workflow** or choose **Managed site** in Active scan, Analyze
+   capture or Tag inventory. This replaces the optional file selection.
+   Expand **Review managed settings and run overrides** before starting.
+   Job submission rechecks the current revision against the current base
+   and freezes the result for the job. If the revision changed, refresh
+   and reselect it. A saved revision alone does not freeze the base YAML.
+
+Example site override
+
+```yaml
+output:
+  format: html
+cve:
+  live_lookup: false
+  cache_ttl_days: 7
+```
+
+| Managed section | Rules |
+|---|---|
+| `scope` | Use aligned IPv4 CIDRs or addresses. The site can narrow the base allowlist, retain or expand exclusions and lower the address limit. |
+| `output` | Format, simple export base name and snapshot retention. Managed base names resolve under the output root. A smaller retention count can prune shared snapshot history on the next write. |
+| `cve` | Live lookup, cache lifetime and HTTP timeout. Live lookup can send vendor and model to NVD. Use `NVD_API_KEY` in the server environment for credentials. |
+| `zones`, `conduits` | Zones merge by name. Every conduit references two known zones. Empty port lists permit all ports between those zones. |
+| `segmentation_exceptions` | Supply the finding ID, ticket, approver and quoted ISO start and end times with offsets. |
+
+Use UTF-8 YAML up to 128 KiB. Duplicate keys, aliases, unknown fields and
+changes to audit, probe, profile, fingerprint or lab configuration are
+rejected. Import a partial override instead of the whole base file.
+Only fields consumed by a workflow apply. Tags use scope and audit settings,
+and passive filtering uses the allowlist. **NVD cache and recent results**
+reads local cache timestamps and the latest live-enabled snapshot among the
+last ten files. A cached success time is not a live connectivity test.
+
+The store is `site-configs.sqlite3` under the output root (including
+`OT_RECON_OUTPUT_ROOT`). Transactions store the original YAML and revision
+metadata together. The operator is the OS account running the server.
+Protect this database and its backups like other site evidence. **Export
+YAML** downloads the validated override without the history. Back up the
+database with the server stopped to retain all revisions. Browser storage
+holds workspace preferences only.
+
 #### Workflows and jobs
 
 - **Active scan** defaults to the configured profile (normally safe). Select
