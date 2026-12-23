@@ -475,15 +475,18 @@ def assess_risk(data, cve_config=None, verbose=False):
                 rule_id="risk.ssh",
             ))
 
-        if "SNMP" in open_by_protocol:
+        snmp_ports = [p["port"] for p in ot_ports if p.get("protocol") == "SNMP"
+                      and p.get("state") == "open" and p["port"] != 162]
+        if snmp_ports:
             findings.append(_finding(
-                "SNMP open (potential info disclosure, check for default community strings)",
+                "Possible SNMP service (access controls unverified)",
                 "Medium",
                 impact="Medium",
-                likelihood="High",
-                recommendation="Upgrade to SNMPv3 with authPriv encryption; change default community strings and disable write access.",
+                likelihood="Unknown",
+                recommendation="Verify the management service, permitted monitoring clients and read-only access policy.",
                 remediation_priority="P3",
-                related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "SNMP" and p.get("state") == "open"],
+                related_ports=snmp_ports,
+                detection="port_only",
                 rule_id="risk.snmp",
             ))
 
