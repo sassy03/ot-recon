@@ -9,9 +9,9 @@ const FORMATS = {
 };
 
 const ROWS = {
-  scan: ["target-row", "format-row", "profile-row", "deep-row", "snmp-row", "nvd-row", "baseline-row"],
-  tags: ["target-row", "format-row", "vendor-row", "values-row"],
-  passive: ["pcap-row", "format-row", "nvd-row", "baseline-row"],
+  scan: ["config-row", "scope-row", "exclude-row", "custom-profile-row", "dry-run-row", "outfile-row", "no-history-row", "target-row", "format-row", "profile-row", "deep-row", "snmp-row", "nvd-row", "baseline-row"],
+  tags: ["config-row", "scope-row", "outfile-row", "target-row", "format-row", "vendor-row", "values-row"],
+  passive: ["config-row", "outfile-row", "no-history-row", "pcap-row", "format-row", "nvd-row", "baseline-row"],
   drift: ["baseline-row", "latest-row", "format-row"],
   diff: ["from-row", "to-row"],
   history: ["history-action-row", "limit-row", "migrate-row", "migration-out-row"],
@@ -47,14 +47,30 @@ const ASSET_FIELDS = {
   unlink: ["asset-id", "observation", "note"],
 };
 
+const savedOutput = new Map();
+let previousCommand;
+
 function syncForm() {
   const command = $("command").value;
   const formats = FORMATS[command];
 
-  if (formats) {
-    $("format").innerHTML = formats
-      .map((f) => `<option value="${f}">${f}</option>`)
-      .join("");
+  const assessment = command === "scan" || command === "passive";
+  if (command !== previousCommand) {
+    if (FORMATS[previousCommand]) {
+      savedOutput.set(previousCommand, {
+        format: val("format"), path: val("outfile"), skip: $("no-history").checked
+      });
+    }
+    if (formats) {
+      const choices = assessment ? ["", ...formats] : formats;
+      $("format").innerHTML = choices.map(f =>
+        `<option value="${f}">${f || "Use configuration"}</option>`).join("");
+      const output = savedOutput.get(command);
+      $("format").value = output?.format ?? choices[0];
+      $("outfile").value = output?.path ?? "";
+      $("no-history").checked = output?.skip ?? false;
+    }
+    previousCommand = command;
   }
 
   const action = $("action").value;
@@ -65,6 +81,11 @@ function syncForm() {
   if (fields.includes("asset-format") && $("asset-format").value === "cmdb") fields.push("mapping");
   const visible = new Set(command === "review" || assets
     ? [assets ? "asset-action-row" : "action-row", ...fields.map(id => id + "-row")] : ROWS[command]);
+  const custom = command === "scan" && val("profile") === "custom";
+  $("custom-profile").required = custom;
+  if (!custom) visible.delete("custom-profile-row");
+  if (val("format") === "table") visible.delete("outfile-row");
+  if (command === "report" && $("nodiff").checked) visible.delete("baseline-row");
   const pack = command === "evidence" && $("evidence-action").value === "pack";
 
 
@@ -84,21 +105,27 @@ function syncForm() {
     if (!migrate) visible.delete(id + "-row");
     $(id).required = migrate;
   }
-  for (const id of ["site", "until", ...Object.values(ASSET_FIELDS).flat(), ...Object.values(REVIEW_FIELDS).flat()]) {
-    $(id).required = fields.includes(id) && !["ip", "kind", "out", "keep"].includes(id);
+  for (const id of ["site", "until", "mapping", ...Object.values(ASSET_FIELDS).flat(), ...Object.values(REVIEW_FIELDS).flat()]) {
+    $(id).required = fields.includes(id) && !["ip", "kind", "out", "keep", "mapping"].includes(id);
   }
   $("bundle").required = fields.includes("bundle") || (command === "evidence" && !pack);
   $("out").required = pack || fields.includes("asset-format");
   if (fields.includes("asset-format")) $("out").placeholder = "New export file";
   $("snapshot").placeholder = command === "review" || assets || pack ? "Explicit snapshot path or name" : "optional: default newest";
   $("start").textContent = command === "review"
-    ? $("action").selectedOptions[0].textContent : "Start";
+    ? $("action").selectedOptions[0].textContent
+    : command === "scan" && $("dry-run").checked ? "Preview plan" : "Start " + command;
   for (const row of ALL_ROWS) {
-    $(row).hidden = !visible.has(row);
+    const label = $(row);
+    label.hidden = !visible.has(row);
+    for (const control of label.querySelectorAll("input, select")) control.disabled = label.hidden;
   }
 
   $("target").required = command === "scan" || command === "tags";
   $("pcap").required = command === "passive";
+  // A single file path otherwise silently falls back to the latest pair.
+  $("from").required = command === "diff" && !!val("to");
+  $("to").required = command === "diff" && !!val("from") && !val("from").startsWith("approved:");
 }
 
 const val = (id) => $(id).value.trim();
@@ -140,11 +167,13 @@ function buildArgs() {
   }
   if (command === "scan" || command === "passive") {
     opt(args, "--compare", val("baseline"));
+    if ($("no-history").checked) args.push("--no-history");
     if (val("nvd") === "live") args.push("--cve-live");
     if (val("nvd") === "refresh") args.push("--cve-refresh");
   }
   if (command === "scan" || command === "tags") {
     args.push(val("target"));
+    opt(args, "--scope", val("scope"));
   } else if (command === "passive") {
     args.push("--pcap", val("pcap"));
   } else if (command === "history") {
@@ -168,14 +197,20 @@ function buildArgs() {
     opt(args, "--out", val("out"));
   }
 
+  if (["scan", "tags", "passive"].includes(command)) {
+    opt(args, "--config", val("config"));
+    if (val("format") !== "table") opt(args, command === "tags" ? "--out" : "--outfile", val("outfile"));
+  }
   if (FORMATS[command]) {
     const format = $("format").value;
-    const defaultFormat = command === "drift" ? "text" : "table";
+    const defaultFormat = command === "drift" ? "text" : command === "tags" ? "table" : "";
     if (format && format !== defaultFormat) args.push("--format", format);
   }
 
   if (command === "scan") {
-    args.push("--profile", $("profile").value);
+    opt(args, "--profile", val("profile") === "custom" ? val("custom-profile") : val("profile"));
+    opt(args, "--exclude", val("exclude"));
+    if ($("dry-run").checked) args.push("--dry-run");
     opt(args, "--snmp-inventory", val("snmp-inventory"));
     if ($("deep").checked) args.push("--deep");
   } else if (command === "tags") {
@@ -240,12 +275,49 @@ function appendLog(text) {
   $("log").scrollTop = $("log").scrollHeight;
 }
 
+function setBusy(busy) {
+  $("start").disabled = busy;
+  $("open-job").disabled = busy || !val("jobs");
+  $("cancel").disabled = !busy || !currentJobId;
+}
+
+async function refreshJobs() {
+  const picker = $("jobs");
+  try {
+    const {jobs} = await api("/api/jobs");
+    const selected = picker.value;
+    picker.replaceChildren();
+    for (const job of jobs.reverse()) {
+      const option = document.createElement("option");
+      option.value = job.id;
+      option.textContent = [job.command, job.status, job.id].join(" / ");
+      option.selected = job.id === selected;
+      picker.append(option);
+    }
+    $("jobs-message").textContent = jobs.length ? "" : "No jobs in this server session.";
+    $("open-job").disabled = $("start").disabled || !jobs.length;
+  } catch (err) {
+    $("jobs-message").textContent = err.message;
+  }
+}
+
+$("recent").addEventListener("toggle", () => {
+  if ($("recent").open) refreshJobs();
+});
+$("refresh-jobs").addEventListener("click", refreshJobs);
+$("open-job").addEventListener("click", () => {
+  const id = val("jobs");
+  if (!id || $("start").disabled) return;
+  resetJob(id);
+  poll(id).catch(showError);
+});
+
 function showError(err) {
   $("status-box").hidden = false;
   $("job-status").textContent = "error";
   appendLog("ERROR: " + (err.message || err));
-  $("start").disabled = false;
-  $("cancel").disabled = true;
+  currentJobId = null;
+  setBusy(false);
 }
 
 async function poll(jobId) {
@@ -272,14 +344,13 @@ async function poll(jobId) {
   if (["done", "failed", "cancelled"].includes(data.status)) {
     clearTimeout(timer);
     currentJobId = null;
-    $("start").disabled = false;
     $("cancel").disabled = true;
     const result = await api(`/api/jobs/${jobId}/result`);
     $("result-box").hidden = false;
     if (result.result) {
       if (result.result.command === "review") $("note").value = "";
       showReview(result.result.data, result.result.artifacts);
-      renderWorkspace(result.result.command, result.result.data);
+      renderWorkspace(result.result.command, result.result.data, result.result.artifacts);
       const text = JSON.stringify(result.result.data, null, 2) ?? "null";
       $("result").textContent = text.length > 20000 ? text.slice(0, 20000) + "\n..." : text;
     } else if (result.status === "cancelled") {
@@ -287,17 +358,20 @@ async function poll(jobId) {
     } else {
       $("result").textContent = result.error || `Job ended with status: ${result.status}`;
     }
+    setBusy(false);
+    if ($("recent").open) refreshJobs();
   } else {
     timer = setTimeout(() => poll(jobId).catch(showError), 500);
   }
 }
 
-$("job-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
+function resetJob(id = null) {
   clearTimeout(timer);
-  $("start").disabled = true;
-  $("cancel").disabled = true;
-  currentJobId = null;
+  currentJobId = id;
+  setBusy(true);
+  $("job-id").textContent = id || "";
+  $("result-heading").textContent = "Result";
+  $("result").textContent = "";
   $("log").textContent = "";
   $("logs").open = true;
   $("raw").open = true;
@@ -311,7 +385,12 @@ $("job-form").addEventListener("submit", async (e) => {
   $("progress").value = 0;
   $("progress").max = 1;
   lastSeq = 0;
+}
 
+$("job-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if ($("start").disabled) return;
+  resetJob();
   try {
     const body = { command: $("command").value, args: buildArgs() };
     const started = await api("/api/jobs", { method: "POST", body: JSON.stringify(body) });
@@ -327,11 +406,14 @@ $("job-form").addEventListener("submit", async (e) => {
 
 $("cancel").addEventListener("click", async () => {
   if (!currentJobId) return;
+  const id = currentJobId;
   $("cancel").disabled = true;
   try {
-    await api(`/api/jobs/${currentJobId}/cancel`, { method: "POST" });
-    $("job-status").textContent = "cancelling";
+    await api(`/api/jobs/${id}/cancel`, { method: "POST" });
+    if (id === currentJobId) $("job-status").textContent = "cancelling";
   } catch (err) {
+    if (id !== currentJobId) return;
+    $("cancel").disabled = false;
     appendLog("ERROR: " + (err.message || err));
   }
 });
@@ -340,10 +422,14 @@ for (const id of ["command", "asset-action", "evidence-action"]) {
   $(id).addEventListener("change", () => {
     $("note").value = "";
     $("capture").value = "";
+    $("out").value = "";
     syncForm();
   });
 }
-$("asset-format").addEventListener("change", syncForm);
+for (const id of ["asset-format", "format", "profile", "dry-run", "nodiff"]) {
+  $(id).addEventListener("change", syncForm);
+}
+for (const id of ["from", "to"]) $(id).addEventListener("input", syncForm);
 $("state").addEventListener("change", syncForm);
 $("history-action").addEventListener("change", syncForm);
 $("action").addEventListener("change", () => {

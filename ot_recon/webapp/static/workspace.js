@@ -25,6 +25,17 @@ $("archive").onclick = () => prepare("history", {"history-action": "list"});
 $("approvals").onclick = () => prepare("review", {action: "list"});
 $("verify").onclick = () => prepare("evidence", {"evidence-action": "verify"});
 
+function snapshotActions(path) {
+  return buttons({
+    Report: () => {
+      $("nodiff").checked = false;
+      prepare("report", {snapshot: path, baseline: ""});
+    },
+    Reconcile: () => prepare("assets", {"asset-action": "reconcile", snapshot: path}),
+    Package: () => prepare("evidence", {"evidence-action": "pack", snapshot: path})
+  });
+}
+
 function buttons(actions) {
   const box = element("div", undefined, "actions");
   for (const [title, handler] of Object.entries(actions)) {
@@ -93,7 +104,7 @@ function compareRows(rows) {
   $("workspace").append(element("h3", "Compare observations"), box);
 }
 
-function renderWorkspace(command, data) {
+function renderWorkspace(command, data, artifacts = []) {
   const box = $("workspace");
   box.replaceChildren();
   $("logs").open = false;
@@ -106,20 +117,37 @@ function renderWorkspace(command, data) {
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   };
+  if (artifacts.length) {
+    const files = element("ul", undefined, "files");
+    for (const file of artifacts) {
+      const item = element("li");
+      item.append(element("strong", file.kind), element("code", file.path));
+      if (file.kind === "snapshot") item.append(snapshotActions(file.path));
+      files.append(item);
+    }
+    box.append(element("h3", "Local files"), files);
+  }
   if (!data) return;
+  if (data.plan) box.append(element("h3", "Dry run / no scan executed"), element("pre", data.plan));
+  if (Array.isArray(data.hosts)) {
+    table("Host inventory", ["Address", "Type", "Vendor", "Model", "Firmware", "Priority", "Evidence"],
+      data.hosts, h => [h.ip, h.type, h.vendor, h.model, h.firmware,
+        [h.risk_severity, h.risk_score].filter(v => v != null).join(" / ") || "-",
+        details("Inspect", h)]);
+  }
   const asset = (action, id, extra = {}) => prepare("assets", {
     site: data.site, "asset-action": action, "asset-id": id, ...extra
   });
-  if (data.sites) table("Sites", ["Site", "Runs", "Active", "Retired", "Pending", "Actions"], data.sites,
+  if (Array.isArray(data.sites)) table("Sites", ["Site", "Runs", "Active", "Retired", "Pending", "Actions"], data.sites,
     r => [r.site, r.runs, r.active, r.retired, r.pending, buttons({
       Assets: () => asset("list", "", {site: r.site}), Archive: () => asset("runs", "", {site: r.site}),
       Baselines: () => asset("baselines", "", {site: r.site})
     })]);
-  if (data.runs) table("Site archive", ["Run", "Time", "Source", "Storage", "Actions"], data.runs,
+  if (Array.isArray(data.runs)) table("Site archive", ["Run", "Time", "Source", "Storage", "Actions"], data.runs,
     r => [r.run, r.stamp, r.source, r.compressed == null ? "Replay required" : r.compressed ? "Compressed" : "Raw",
       buttons({Approve: () => asset("approve", "", {run: r.run, name: ""}),
         Compare: () => asset("compare", "", {run: r.run, name: ""})})]);
-  if (data.assets) table("Assets", ["ID", "Status", "Address", "Observations", "Investigate"], data.assets,
+  if (Array.isArray(data.assets)) table("Assets", ["ID", "Status", "Address", "Observations", "Investigate"], data.assets,
     r => [r.id, r.status, r.latest_ip, r.observations, buttons({
       Timeline: () => asset("timeline", r.id), Risks: () => asset("risks", r.id),
       Criticality: () => asset("criticality", r.id)
@@ -131,7 +159,7 @@ function renderWorkspace(command, data) {
           buttons({Associate: () => asset("confirm", "", {observation: r.observation}),
             Separate: () => asset("separate", "", {observation: r.observation})})]);
   }
-  if (data.timeline) {
+  if (Array.isArray(data.timeline)) {
     compareRows(data.timeline);
     table("Lifecycle", ["Observation", "Address", "Score", "Model", "Transitions", "Source"], data.timeline,
       r => [r.observation, r.ip, r.score, r.score_model || "unversioned", r.events.map(e => e.kind + " " + (e.field || "")).join(", "),
@@ -139,7 +167,7 @@ function renderWorkspace(command, data) {
     table("Decision journal", ["When", "Operator", "Action", "Details"], data.journal,
       r => [r.recorded, r.operator, r.kind, details("Record", r)]);
   }
-  if (data.findings && command === "assets") {
+  if (Array.isArray(data.findings) && command === "assets") {
     box.append(element("p", "Operational criticality / " + (data.criticality || "Unassigned")),
       details("Score and coverage", {score: data.score, coverage: data.coverage}));
     table("Risk register", ["Finding", "Severity", "State", "Evidence", "Action"], data.findings,
@@ -147,12 +175,10 @@ function renderWorkspace(command, data) {
         buttons({Decide: () => asset("disposition", data.id, {observation: data.observation,
           state: "reviewed", finding: r.finding, owner: r.decision?.owner || "", until: ""})})]);
   }
-  if (data.snapshots) table("Snapshots", ["Time", "Hosts", "High or critical", "Actions"], data.snapshots,
-    r => [r.timestamp, r.hosts, r.high_severity, buttons({
-      Reconcile: () => prepare("assets", {"asset-action": "reconcile", snapshot: r.path}),
-      Package: () => prepare("evidence", {"evidence-action": "pack", snapshot: r.path})
-    })]);
-  if (data.baselines) table("Baselines", ["Name", "Status", "Actions"], data.baselines,
+  if (Array.isArray(data.snapshots)) table("Snapshots", ["Time", "Hosts", "High or critical", "Actions"], data.snapshots,
+    r => [r.timestamp, r.hosts, r.high_severity, snapshotActions(r.path)]);
+  if (data.errors?.length) box.append(details("Errors (" + data.errors.length + ")", data.errors));
+  if (Array.isArray(data.baselines)) table("Baselines", ["Name", "Status", "Actions"], data.baselines,
     r => [r.name, r.revoked ? "Revoked" : "Approved", command === "assets" ? buttons({
       Compare: () => asset("compare", "", {name:r.name, run:""}),
       Revoke: () => asset("revoke", "", {name:r.name})
@@ -160,6 +186,20 @@ function renderWorkspace(command, data) {
       History: () => prepare("review", {action: "show", name: r.name}),
       Compare: () => prepare("drift", {baseline: "approved:" + r.name, latest: ""})
     })]);
+  if (command === "diff") {
+    box.append(element("p", data.baseline_timestamp + " to " + data.latest_timestamp));
+    for (const limit of data.limitations || []) box.append(element("p", limit));
+    const changes = [];
+    for (const [label, ips] of [["New", data.new_hosts], ["Removed", data.removed_hosts],
+                               ["Unobserved", data.unobserved_hosts]]) {
+      for (const ip of ips || []) changes.push({ip, label});
+    }
+    for (const [ip, change] of Object.entries(data.host_changes || {})) {
+      changes.push({ip, label: "Changed", change});
+    }
+    table("Snapshot differences", ["Address", "Observation", "Details"], changes,
+      r => [r.ip, r.label, r.change ? details("Compare", r.change) : "-"]);
+  }
   const events = data.drift?.events || data.reviewed_drift?.events || data.scan?.change_review?.events;
   if (events) table("Changes", ["Address", "Severity", "Change", "Maintenance", "Evidence"], events,
     r => [r.ip, r.severity, r.summary, r.maintenance, details("Review", r)]);

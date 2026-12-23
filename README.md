@@ -301,7 +301,10 @@ python -m ot_recon.webapp.server
 
 ### Local Web UI
 
-The offline workspace provides searchable asset, change and risk tables.
+The web workspace provides searchable host, asset, change and risk tables.
+Use **Active scan** with **Preview only** to inspect a plan before running it.
+The profile and output format follow the site configuration unless selected.
+The Gooey profile dropdown also offers safe, standard and fast.
 Choose an asset timeline to compare two observations side by side. Shortcuts
 prepare commands for explicit submission. **Save result JSON** downloads the
 full local result, including sensitive evidence and any operator notes.
@@ -314,9 +317,10 @@ double-click `run-web.bat` on Windows. It prints a link with a random
 token and opens the browser. Use `--port 8765` to change the port and
 `--no-browser` to skip opening the browser.
 
-The page offers `scan`, `tags`, `passive`, `history`, `diff`, `drift`,
-`review`, `report` and `demo`. It shows live logs, a progress bar, a Cancel button
-and the result. The `poc` lab harness is CLI only.
+The workflow menu covers `scan`, `tags`, `passive`, `history`, `diff`, `drift`,
+`assets`, `review`, `evidence`, `report` and `demo`. **Recent jobs on this server**
+reopens a running or completed job after a page refresh. The lab harness
+and some advanced CLI options remain outside the web UI.
 
 ### Controller Tags and Blocks (read-only)
 

@@ -21,19 +21,25 @@
     <button type="button" id="verify">Verify package</button>
   </nav>
   <form id="job-form">
-    <label>Command
+    <label>Workflow
       <select id="command">
-        <option value="scan">scan</option>
-        <option value="tags">tags</option>
-        <option value="passive">passive</option>
-        <option value="history">history</option>
-        <option value="diff">diff</option>
-        <option value="drift">drift</option>
-        <option value="evidence">evidence</option>
-        <option value="assets">assets</option>
-        <option value="review">review</option>
-        <option value="report">report</option>
-        <option value="demo">demo</option>
+        <optgroup label="Collect">
+          <option value="scan">Active scan</option>
+          <option value="passive">Analyze capture</option>
+          <option value="tags">Tag inventory</option>
+        </optgroup>
+        <optgroup label="Investigate">
+          <option value="history">Snapshot history</option>
+          <option value="diff">Compare snapshots</option>
+          <option value="drift">Review drift</option>
+          <option value="assets">Assets and risks</option>
+          <option value="review">Baseline decisions</option>
+        </optgroup>
+        <optgroup label="Deliver">
+          <option value="evidence">Evidence packages</option>
+          <option value="report">HTML report</option>
+          <option value="demo">Demo report</option>
+        </optgroup>
       </select>
     </label>
     <label id="target-row">Target
@@ -42,16 +48,34 @@
     <label id="pcap-row" hidden>Capture file
       <input id="pcap" placeholder="path/to/capture.pcap">
     </label>
-    <label id="format-row">Format
+    <label id="config-row" hidden>Site configuration
+      <input id="config" placeholder="Optional YAML path">
+    </label>
+    <label id="scope-row" hidden>Restrict scope
+      <input id="scope" placeholder="Comma-separated networks">
+    </label>
+    <label id="exclude-row" hidden>Additional exclusions
+      <input id="exclude" placeholder="IPs or networks, comma-separated">
+    </label>
+    <label id="format-row">Output format
       <select id="format"></select>
     </label>
     <label id="profile-row">Profile
       <select id="profile">
+        <option value="">Use configuration (default safe)</option>
         <option value="safe">safe</option>
         <option value="standard">standard</option>
         <option value="fast">fast</option>
+        <option value="custom">Named site profile</option>
       </select>
     </label>
+    <label id="custom-profile-row" hidden>Site profile name
+      <input id="custom-profile" placeholder="Name in site YAML" pattern=".*\S.*">
+    </label>
+    <label id="outfile-row" hidden>Export base path
+      <input id="outfile" placeholder="Optional path without extension">
+    </label>
+    <label id="no-history-row" hidden><input type="checkbox" id="no-history"> Skip snapshot storage</label>
     <label id="nvd-row">NVD enrichment (online queries send vendor and model)
       <select id="nvd">
         <option value="">Use configuration (default off)</option>
@@ -168,10 +192,10 @@
       <input id="latest" placeholder="optional: default newest">
     </label>
     <label id="from-row" hidden>From snapshot
-      <input id="from" placeholder="optional: older snapshot">
+      <input id="from" placeholder="Older file or approved:name">
     </label>
     <label id="to-row" hidden>To snapshot
-      <input id="to" placeholder="optional: newer snapshot">
+      <input id="to" placeholder="Newer file (leave both blank for latest pair)">
     </label>
     <label id="history-action-row" hidden>History action
       <select id="history-action">
@@ -195,12 +219,24 @@
       <input id="out" placeholder="optional: default under output/">
     </label>
     <label id="nodiff-row" hidden><input type="checkbox" id="nodiff"> Skip changes section</label>
+    <label id="dry-run-row"><input type="checkbox" id="dry-run"> Preview only (dry run)</label>
+    <div class="submit-bar">
     <button type="submit" id="start">Start</button>
     <button type="button" id="cancel" class="secondary" disabled>Cancel</button>
+    </div>
   </form>
 
+  <details id="recent">
+    <summary>Recent jobs on this server</summary>
+    <div class="actions">
+      <button type="button" id="refresh-jobs">Refresh</button>
+      <select id="jobs" aria-label="Recent job"></select>
+      <button type="button" id="open-job" disabled>View job</button>
+    </div>
+    <p id="jobs-message" role="status"></p>
+  </details>
   <section id="status-box" hidden>
-    <p>Job <code id="job-id"></code>: <strong id="job-status">starting</strong></p>
+    <p role="status">Job <code id="job-id"></code>: <strong id="job-status">starting</strong></p>
     <progress id="progress" max="1" value="0"></progress>
     <details id="logs" open><summary>Job log</summary><pre id="log"></pre></details>
   </section>

@@ -4,7 +4,10 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const read = name => fs.readFileSync(__dirname + "/../ot_recon/webapp/static/" + name, "utf8");
 const fields = Object.fromEntries([...read("index.html").matchAll(/id="([^"]+)"/g)]
-  .map(([, id]) => [id, {value: "", addEventListener() {}}]));
+  .map(([, id]) => [id, {value: "", addEventListener() {}, querySelectorAll() { return []; }}]));
+for (const [, row, id] of read("index.html").matchAll(/<label id="([^"]+)"[^>]*>[^<]*<(?:input|select)[^>]*? id="([^"]+)"/g)) {
+  fields[row].querySelectorAll = () => [fields[id]];
+}
 fields.command.value = "history";
 fields["history-action"].value = "list";
 const context = {document: {getElementById: id => fields[id]}, URLSearchParams, location: {search: ""}};
@@ -133,6 +136,7 @@ fields["asset-format"].value = "cmdb";
 fields.mapping.value = "profile.json";
 context.syncForm();
 assert(fields.out.required);
+assert.equal(fields.mapping.required, false);
 assert(context.buildArgs().includes("--mapping=profile.json"));
 fields["asset-format"].value = "stix";
 context.syncForm();
@@ -179,3 +183,90 @@ fields.command.value = "passive";
 context.syncForm();
 assert.equal(fields["snmp-row"].hidden, true);
 assert(!context.buildArgs().includes("--snmp-inventory"));
+
+fields.command.value = "scan";
+fields.target.value = "192.0.2.1";
+fields["snmp-inventory"].value = "";
+context.syncForm();
+assert.deepEqual([...context.buildArgs()], ["192.0.2.1"]);
+assert.equal(fields.limit.disabled, true);
+fields.config.value = "site config.yaml";
+fields.profile.value = "custom";
+fields["custom-profile"].value = "line1";
+fields.scope.value = "192.0.2.0/24";
+fields.exclude.value = "192.0.2.2";
+fields["dry-run"].checked = true;
+fields["no-history"].checked = true;
+fields.format.value = "html";
+fields.outfile.value = "reports/line one";
+context.syncForm();
+assert.equal(fields["custom-profile"].required, true);
+assert.deepEqual([...context.buildArgs()], ["--no-history", "192.0.2.1", "--scope", "192.0.2.0/24",
+  "--config", "site config.yaml", "--outfile", "reports/line one", "--format", "html",
+  "--profile", "line1", "--exclude", "192.0.2.2", "--dry-run"]);
+fields.command.value = "passive";
+fields.pcap.value = "example.pcap";
+context.syncForm();
+assert.equal(fields["custom-profile"].disabled, true);
+assert.deepEqual([...context.buildArgs()], ["--pcap", "example.pcap", "--config", "site config.yaml"]);
+fields.format.value = "table";
+context.syncForm();
+assert.equal(fields.outfile.disabled, true);
+assert(context.buildArgs().includes("table"));
+fields.command.value = "scan";
+fields.profile.value = "standard";
+context.syncForm();
+assert.equal(fields.format.value, "html");
+assert.equal(fields.outfile.value, "reports/line one");
+assert(context.buildArgs().includes("standard"));
+context.renderWorkspace("scan", {plan:"Example plan"});
+assert.equal(find("pre")[0].textContent, "Example plan");
+context.renderWorkspace("passive", {hosts:[{ip:"192.0.2.1", vendor:"<img>", risk_score:0}]},
+  [{kind:"snapshot", path:"snapshot one.json"}]);
+assert(find("td").some(td => td.children.includes("0")));
+assert.equal(find("img").length, 0);
+fields.nodiff.checked = true;
+fields.baseline.value = "old";
+find("button").find(b => b.textContent === "Report").onclick();
+assert.deepEqual([...context.buildArgs()], ["--snapshot", "snapshot one.json"]);
+fields.nodiff.checked = true;
+context.syncForm();
+assert(fields.baseline.disabled);
+
+async function checkJobs() {
+  fields.jobs = new Element("select");
+  fields["review-events"] = new Element("div");
+  const requests = [];
+  context.clearTimeout = () => {};
+  context.fetch = async path => {
+    requests.push(path);
+    const response = path === "/api/jobs" ? {jobs:[{command:"history", id:"abc", status:"done"}]}
+      : path.endsWith("/result") ? {status:"done", result:{command:"history", data:{snapshots:[]}}}
+      : {status:"done", events:[]};
+    return {ok:true, json:async () => response};
+  };
+  await context.refreshJobs();
+  assert.equal(fields.jobs.children[0].value, "abc");
+  fields.jobs.value = "abc";
+  context.resetJob("abc");
+  assert(fields.start.disabled && fields["open-job"].disabled);
+  await context.poll("abc");
+  assert.equal(fields.start.disabled, false);
+  assert.equal(fields["result-heading"].textContent, "history");
+  assert.deepEqual(requests, ["/api/jobs", "/api/jobs/abc/events?after=0", "/api/jobs/abc/result"]);
+}
+checkJobs().catch(error => { console.error(error); process.exitCode = 1; });
+
+fields.command.value = "diff";
+fields.from.value = "earlier.json";
+context.syncForm();
+assert(fields.to.required);
+fields.from.value = "approved:line1";
+context.syncForm();
+assert.equal(fields.to.required, false);
+context.renderWorkspace("diff", {baseline_timestamp:"then", latest_timestamp:"now",
+  unobserved_hosts:["192.0.2.2"], host_changes:{"192.0.2.3":{identity_unavailable:["model"]}},
+  limitations:["Partial coverage"]});
+assert(find("p").some(p => p.textContent === "Partial coverage"));
+assert(find("td").some(td => td.children.includes("Unobserved")));
+assert(!find("td").some(td => td.children.includes("Removed")));

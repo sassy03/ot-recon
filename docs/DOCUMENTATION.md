@@ -1178,6 +1178,38 @@ Launch the Gooey form with `ot-recon-gui`, `python -m ot_recon.gui`, or `run-gui
 
 ---
 
+### Local web workspace
+
+Start `ot-recon-web` with the `web` extra installed and use the token-bearing
+localhost link. Treat that link as private. File fields refer to paths on
+the machine running OT-Recon.
+
+- **Active scan** defaults to the configured profile (normally safe). Select
+  a built-in profile or choose **Named site profile** and enter its YAML key.
+  In Gooey, leave the dropdown unset to use `scan.profile` from the configuration.
+  Check the configured pacing before running. Previous web forms forced safe.
+- **Restrict scope** and **Additional exclusions** apply the CLI restrictions.
+  Select **Preview only** and submit to inspect a dry run. Clear it and submit
+  separately to execute. A preview does not guarantee a subsequent job will succeed.
+- **Analyze capture** and **Active scan** inherit the configured output format.
+  Choose a file format to write exports. Table output still saves a snapshot
+  unless **Skip snapshot storage** is selected. Output settings are remembered
+  separately per workflow while the page is open.
+- **Recent jobs on this server** retrieves retained jobs from the current server
+  process. **View job** resumes polling or displays saved results without
+  submitting another job. Restarting the server clears that list.
+- Filter **Host inventory** and expand **Inspect** to review evidence. A snapshot
+  in **Local files** or **Snapshot history** can prepare a report, reconciliation
+  or evidence package. Review the inputs and submit explicitly.
+- **Compare snapshots** accepts two paths, two empty fields for the latest pair,
+  or an `approved:name` baseline with an optional newer file. Review limitations
+  before interpreting missing observations as removals.
+
+The web menu covers the main collection, review and reporting workflows.
+Advanced CLI switches and the lab harness are outside this interface.
+
+---
+
 ### 10.9 `ot-recon poc`
 Lab-gated CVE applicability assessment and PoC development harness. It ships
 no exploit payloads; it scaffolds and runs **your own** read-only verification

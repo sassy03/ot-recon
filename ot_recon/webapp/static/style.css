@@ -126,3 +126,32 @@ td pre { min-width:14rem; max-width:36rem }
 .comparison > * { min-width:0 }
 meter { accent-color:var(--accent); width:8rem }
 @media(max-width:600px) { main { padding:15px 10px } form,section { padding:14px } nav { gap:6px } }
+
+#job-form {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr));
+  gap:18px;
+}
+#job-form label:has(input[type="checkbox"]) {
+  flex-direction:row;
+  align-items:center;
+  min-height:36px;
+  cursor:pointer;
+}
+input[type="checkbox"], progress { accent-color:var(--accent) }
+.submit-bar, .files li {
+  display:flex;
+  gap:12px;
+  flex-wrap:wrap;
+  align-items:center;
+  padding-top:14px;
+  border-top:1px solid var(--edge);
+}
+.submit-bar { grid-column:1/-1 }
+#recent .actions { margin-top:12px }
+#jobs { flex:1; min-width:0 }
+.files { padding:0 }
+.files li { padding-bottom:14px }
+.files code, #job-id { overflow-wrap:anywhere }
+.files code { flex:1 1 18rem }
+#job-status { color:var(--accent) }
