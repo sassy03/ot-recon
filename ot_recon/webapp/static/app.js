@@ -1,28 +1,17 @@
 const token = new URLSearchParams(location.search).get("token") || "";
 const $ = (id) => document.getElementById(id);
 
-const FORMATS = {
-  scan: ["table", "json", "csv", "html", "all"],
-  tags: ["table", "json", "csv", "all"],
-  passive: ["table", "json", "csv", "html", "all"],
-  drift: ["text", "json", "csv"],
-};
-
-const ROWS = {
-  scan: ["managed-row", "config-row", "scope-row", "exclude-row", "custom-profile-row", "dry-run-row", "outfile-row", "no-history-row", "target-row", "format-row", "profile-row", "deep-row", "snmp-row", "nvd-row", "baseline-row"],
-  tags: ["managed-row", "config-row", "scope-row", "outfile-row", "target-row", "format-row", "vendor-row", "values-row"],
-  passive: ["managed-row", "config-row", "outfile-row", "no-history-row", "pcap-row", "format-row", "nvd-row", "baseline-row"],
-  drift: ["baseline-row", "latest-row", "format-row"],
-  diff: ["from-row", "to-row"],
-  history: ["history-action-row", "limit-row", "migrate-row", "migration-out-row"],
-  report: ["snapshot-row", "out-row", "nodiff-row", "baseline-row"],
-  review: ["action-row", "name-row", "note-row", "event-row", "snapshot-row",
-           "window-id-row", "window-start-row", "window-end-row", "ip-row", "kind-row"],
-  evidence: ["evidence-action-row", "capture-row", "bundle-row", "sha256-row"],
-  assets: ["asset-format-row", "mapping-row", "run-row", "keep-row", "level-row", "finding-row", "state-row", "owner-row", "until-row", "asset-action-row", "asset-id-row", "site-row", "observation-row", "snapshot-row", "note-row"],
-  demo: ["out-row"],
-};
-
+const ROWS = {};
+const FORMATS = {};
+for (const [command, fields] of Object.entries(COMMAND_FIELDS)) {
+  const rows = new Set(fields.map(f => (f.id === "snmp-inventory" ? "snmp" : f.id) + "-row"));
+  if (rows.has("config-row")) rows.add("managed-row");
+  if (rows.has("profile-row")) rows.add("custom-profile-row");
+  if (command === "history") rows.add("history-action-row");
+  ROWS[command] = [...rows];
+  const format = fields.find(f => f.id === "format");
+  if (format) FORMATS[command] = format.choices;
+}
 const ALL_ROWS = [...new Set(Object.values(ROWS).flat())];
 
 const REVIEW_FIELDS = {
@@ -58,7 +47,8 @@ function syncForm() {
   if (command !== previousCommand) {
     if (FORMATS[previousCommand]) {
       savedOutput.set(previousCommand, {
-        format: val("format"), path: val("outfile"), skip: $("no-history").checked
+        format: val("format"), path: val("outfile"), skip: $("no-history").checked,
+        threshold: val("threshold")
       });
     }
     if (formats) {
@@ -69,8 +59,15 @@ function syncForm() {
       $("format").value = output?.format ?? choices[0];
       $("outfile").value = output?.path ?? "";
       $("no-history").checked = output?.skip ?? false;
+      const threshold = COMMAND_FIELDS[command].find(f => f.id === "threshold");
+      if (threshold) {
+        $("threshold").innerHTML = threshold.choices.map(t => `<option>${t}</option>`).join("");
+        $("threshold").value = output?.threshold || threshold.default;
+      }
     }
     previousCommand = command;
+    $("command-help").textContent = COMMAND_FIELDS[command]
+      .map(f => [f.flag || f.id, f.help].join("  ")).join("\n\n");
   }
 
   const action = $("action").value;
@@ -88,6 +85,9 @@ function syncForm() {
   if (!custom) visible.delete("custom-profile-row");
   if (val("format") === "table") visible.delete("outfile-row");
   if (command === "report" && $("nodiff").checked) visible.delete("baseline-row");
+  if (assessment && (!val("baseline") || (command === "scan" && $("dry-run").checked))) {
+    visible.delete("threshold-row");
+  }
   const pack = command === "evidence" && $("evidence-action").value === "pack";
 
 
@@ -99,7 +99,11 @@ function syncForm() {
       visible.delete("bundle-row");
       visible.delete("sha256-row");
       fields.push("snapshot");
-    } else visible.delete("capture-row");
+    } else {
+      visible.delete("capture-row");
+      visible.delete("snapshot-row");
+      visible.delete("out-row");
+    }
   }
   const migrate = command === "history" && $("history-action").value === "migrate";
   if (migrate) visible.delete("limit-row");
@@ -123,103 +127,56 @@ function syncForm() {
     for (const control of label.querySelectorAll("input, select")) control.disabled = label.hidden;
   }
 
-  $("target").required = command === "scan" || command === "tags";
-  $("pcap").required = command === "passive";
+  for (const id of ["target", "pcap"]) {
+    $(id).required = COMMAND_FIELDS[command].some(f => f.id === id && f.required);
+  }
   // A single file path otherwise silently falls back to the latest pair.
   $("from").required = command === "diff" && !!val("to");
   $("to").required = command === "diff" && !!val("from") && !val("from").startsWith("approved:");
 }
 
 const val = (id) => $(id).value.trim();
-const opt = (args, flag, value) => { if (value) args.push(flag, value); };
-
 function buildArgs() {
-  const command = $("command").value;
+  const command = val("command");
+  const fields = COMMAND_FIELDS[command];
   const args = [];
-
-  if (command === "evidence") {
-    const action = val("evidence-action");
+  if (["assets", "review", "evidence"].includes(command)) {
+    const action = val(fields[0].id);
     args.push(action);
-    for (const id of action === "pack" ? ["snapshot", "out", "capture"] : ["bundle", "sha256"]) {
-      if (val(id)) args.push("--" + id + "=" + val(id));
+    let inputs;
+    if (command === "assets") {
+      inputs = action === "fleet" ? [] : ["site", ...ASSET_FIELDS[action]];
+      if (action === "export" && val("asset-format") === "cmdb") inputs.push("mapping");
+      if (action === "disposition" && val("state") === "accepted") inputs.push("until");
+    } else if (command === "review") inputs = REVIEW_FIELDS[action];
+    else inputs = action === "pack" ? ["snapshot", "out", "capture"] : ["bundle", "sha256"];
+    for (const id of inputs) {
+      if (val(id)) args.push(fields.find(f => f.id === id).flag + "=" + val(id));
     }
     return args;
   }
-  if (command === "assets") {
-    const action = val("asset-action");
-    if (action === "fleet") return [action];
-    args.push(action, "--site=" + val("site"));
-    const fields = [...ASSET_FIELDS[action]];
-    if (action === "export" && val("asset-format") === "cmdb" && val("mapping")) fields.push("mapping");
-    if (action === "disposition" && val("state") === "accepted") fields.push("until");
-    for (const id of fields) {
-      if (["out", "keep"].includes(id) && !val(id)) continue;
-      args.push("--" + ({"asset-id": "id", "asset-format": "format"}[id] || id) + "=" + val(id));
-    }
-    return args;
-  }
-  if (command === "review") {
-    const action = val("action");
-    args.push(action);
-    for (const id of REVIEW_FIELDS[action]) {
-      const flag = {"window-start": "start", "window-end": "end"}[id] || id;
-      if (val(id)) args.push("--" + flag + "=" + val(id));
-    }
-    return args;
-  }
-  if (command === "scan" || command === "passive") {
-    opt(args, "--compare", val("baseline"));
-    if ($("no-history").checked) args.push("--no-history");
-    if (val("nvd") === "live") args.push("--cve-live");
-    if (val("nvd") === "refresh") args.push("--cve-refresh");
-  }
-  if (command === "scan" || command === "tags") {
-    args.push(val("target"));
-    opt(args, "--scope", val("scope"));
-  } else if (command === "passive") {
-    args.push("--pcap", val("pcap"));
-  } else if (command === "history") {
-    if (val("history-action") === "migrate") {
-      args.push("--migrate", val("migrate"), "--out", val("migration-out"));
-    } else {
-      args.push("--limit", val("limit") || "20");
-    }
-  } else if (command === "diff") {
-    opt(args, "--from", val("from"));
-    opt(args, "--to", val("to"));
-  } else if (command === "drift") {
-    opt(args, "--baseline", val("baseline"));
-    opt(args, "--latest", val("latest"));
-  } else if (command === "report") {
-    opt(args, "--snapshot", val("snapshot"));
-    opt(args, "--out", val("out"));
-    if ($("nodiff").checked) args.push("--no-diff");
-    else opt(args, "--baseline", val("baseline"));
-  } else if (command === "demo") {
-    opt(args, "--out", val("out"));
-  }
 
-  if (["scan", "tags", "passive"].includes(command)) {
-    if (!val("managed-site")) opt(args, "--config", val("config"));
-    if (val("format") !== "table") opt(args, command === "tags" ? "--out" : "--outfile", val("outfile"));
+  for (const field of fields) {
+    const {id, flag} = field;
+    if ($(id).disabled) continue;
+    if (!flag) {
+      args.push(val(id));
+      continue;
+    }
+    if (id === "nvd") {
+      if (flag === "--cve-" + val(id)) args.push(flag);
+      continue;
+    }
+    if (field.switch) {
+      if ($(id).checked) args.push(flag);
+      continue;
+    }
+    let value = val(id);
+    if (id === "profile" && value === "custom") value = val("custom-profile");
+    if (id === "limit" && !value) value = String(field.default);
+    if (["format", "threshold"].includes(id) && value === field.default) continue;
+    if (value) args.push(flag, value);
   }
-  if (FORMATS[command]) {
-    const format = $("format").value;
-    const defaultFormat = command === "drift" ? "text" : command === "tags" ? "table" : "";
-    if (format && format !== defaultFormat) args.push("--format", format);
-  }
-
-  if (command === "scan") {
-    opt(args, "--profile", val("profile") === "custom" ? val("custom-profile") : val("profile"));
-    opt(args, "--exclude", val("exclude"));
-    if ($("dry-run").checked) args.push("--dry-run");
-    opt(args, "--snmp-inventory", val("snmp-inventory"));
-    if ($("deep").checked) args.push("--deep");
-  } else if (command === "tags") {
-    args.push("--vendor", $("vendor").value);
-    if ($("values").checked) args.push("--values");
-  }
-
   return args;
 }
 
@@ -292,7 +249,8 @@ async function refreshJobs() {
     for (const job of jobs.reverse()) {
       const option = document.createElement("option");
       option.value = job.id;
-      option.textContent = [job.command, job.status, job.id].join(" / ");
+      option.textContent = [job.command, job.status, job.outcome?.state === "threshold_met" && "threshold met", job.id]
+        .filter(Boolean).join(" / ");
       option.selected = job.id === selected;
       picker.append(option);
     }
@@ -322,6 +280,22 @@ function showError(err) {
   setBusy(false);
 }
 
+function showOutcome(outcome) {
+  const box = $("outcome");
+  box.hidden = !outcome;
+  if (!outcome) return;
+  const messages = {completed:"Completed", threshold_met:"Drift threshold reached",
+    changes:"Changes observed", no_changes:"No changes observed", not_evaluated:"Drift not evaluated",
+    failed:"Execution failed", cancelled:"Cancelled"};
+  const notes = [...(outcome.limitations || []), ...(outcome.coverage_gaps || [])];
+  const summary = [messages[outcome.state] || outcome.state];
+  if (outcome.threshold && outcome.threshold !== "none") summary.push("Threshold " + outcome.threshold);
+  if (outcome.worst) summary.push("Highest severity " + outcome.worst);
+  if (outcome.exit_code != null) summary.push("Exit code " + outcome.exit_code);
+  box.className = notes.length || outcome.exit_code ? "attention" : "";
+  box.textContent = [summary.join(" / "), ...notes].join("\n");
+}
+
 async function poll(jobId) {
   const data = await api(`/api/jobs/${jobId}/events?after=${lastSeq}`);
   for (const event of data.events) {
@@ -349,6 +323,7 @@ async function poll(jobId) {
     $("cancel").disabled = true;
     const result = await api(`/api/jobs/${jobId}/result`);
     $("result-box").hidden = false;
+    showOutcome(result.outcome || result.result?.outcome);
     if (result.result) {
       if (result.result.command === "review") $("note").value = "";
       showReview(result.result.data, result.result.artifacts);
@@ -385,6 +360,7 @@ function resetJob(id = null) {
   $("review-events").replaceChildren();
   $("status-box").hidden = false;
   $("job-status").textContent = "starting";
+  $("outcome").hidden = true;
   $("progress").value = 0;
   $("progress").max = 1;
   lastSeq = 0;
@@ -436,7 +412,16 @@ for (const id of ["command", "asset-action", "evidence-action"]) {
 for (const id of ["asset-format", "format", "profile", "dry-run", "nodiff", "managed-site"]) {
   $(id).addEventListener("change", syncForm);
 }
-for (const id of ["from", "to"]) $(id).addEventListener("input", syncForm);
+for (const id of ["from", "to", "baseline"]) $(id).addEventListener("input", syncForm);
+$("app-version").textContent = "v" + APP_VERSION;
+$("system-info").ontoggle = async () => {
+  if (!$("system-info").open) return;
+  try {
+    const info = await api("/api/commands");
+    $("packages").textContent = Object.entries(info.packages)
+      .map(([name, installed]) => name + (installed ? " available" : " missing")).join(" / ");
+  } catch (err) { $("packages").textContent = err.message; }
+};
 $("state").addEventListener("change", syncForm);
 $("history-action").addEventListener("change", syncForm);
 $("action").addEventListener("change", () => {

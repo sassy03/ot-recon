@@ -53,8 +53,8 @@ def add_review_parser(subparsers, **kwargs):
     parser.add_argument("--event", help="Event ID for ack or reopen")
 
 
-def build_parser():
-    parser = argparse.ArgumentParser(
+def build_parser(*, parser_class=argparse.ArgumentParser):
+    parser = parser_class(
         prog="ot-recon",
         description="OT Network Recon Tool (Safe & OT-aware)",
         epilog=f"Author: Abhinav | Version: v{__version__}"
@@ -62,6 +62,9 @@ def build_parser():
     parser.add_argument("--version", action="version", version=f"ot-recon v{__version__}")
 
     return register_commands(parser)
+
+
+DRIFT_THRESHOLDS = ("none", "low", "medium", "high", "critical")
 
 
 def register_commands(parser):
@@ -111,7 +114,7 @@ def register_commands(parser):
     )
     scan_p.add_argument(
         "--fail-on-drift", type=str, default="none",
-        choices=["none", "low", "medium", "high", "critical"],
+        choices=DRIFT_THRESHOLDS,
         help="Exit 3 when drift against --compare reaches this severity (for scheduled runs)."
     )
     scan_p.add_argument(
@@ -234,7 +237,7 @@ def register_commands(parser):
     )
     passive_p.add_argument(
         "--fail-on-drift", type=str, default="none",
-        choices=["none", "low", "medium", "high", "critical"],
+        choices=DRIFT_THRESHOLDS,
         help="Exit 3 when drift against --compare reaches this severity (for scheduled runs)."
     )
     passive_p.add_argument(
@@ -296,7 +299,7 @@ def register_commands(parser):
     )
     drift_p.add_argument(
         "--fail-on", type=str, default="none",
-        choices=["none", "low", "medium", "high", "critical"],
+        choices=DRIFT_THRESHOLDS,
         help="Exit 3 when drift reaches this severity (for scheduled runs / CI gates)."
     )
     drift_p.add_argument(

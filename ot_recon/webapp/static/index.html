@@ -17,7 +17,7 @@
     <a href="#workflows">Workflows &amp; jobs</a>
     <a href="#settings">Settings</a>
   </nav>
-  <small>Local workspace</small>
+  <small>Local workspace <span id="app-version"></span></small>
 </aside>
 <main>
   <header>
@@ -145,6 +145,7 @@
       <details id="site-history"><summary>Revision history and restore</summary><div id="revision-table"></div></details>
       <details id="site-diagnostics"><summary>NVD cache and recent results</summary><p id="nvd-status"></p></details>
     </section>
+    <details id="system-info"><summary>Optional Python packages</summary><p id="packages" role="status"></p></details>
     <form id="preferences">
       <h2>Workspace preferences</h2>
       <p class="hint">Saved in this browser for this server address. Site YAML and operational controls stay unchanged.</p>
@@ -337,6 +338,9 @@
     <label id="baseline-row" hidden>Baseline snapshot
       <input id="baseline" placeholder="File, timestamp or approved:line1">
     </label>
+    <label id="threshold-row" hidden>Drift threshold
+      <select id="threshold"></select>
+    </label>
     <label id="latest-row" hidden>Latest snapshot
       <input id="latest" placeholder="optional: default newest">
     </label>
@@ -373,6 +377,7 @@
       <summary>Review managed settings and run overrides</summary>
       <div id="run-settings"></div>
     </details>
+    <details id="workflow-help"><summary>Workflow options</summary><pre id="command-help"></pre></details>
     <div class="submit-bar">
     <button type="submit" id="start">Start</button>
     <button type="button" id="cancel" class="secondary" disabled>Cancel</button>
@@ -390,6 +395,7 @@
   </details>
   <section id="status-box" hidden>
     <p role="status">Job <code id="job-id"></code>: <strong id="job-status">starting</strong></p>
+    <p role="status" id="outcome" hidden></p>
     <progress id="progress" max="1" value="0"></progress>
     <details id="logs" open><summary>Job log</summary><pre id="log"></pre></details>
   </section>
@@ -403,6 +409,7 @@
   </section>
   </div>
 </main>
+<script src="/static/commands.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/workspace.js"></script>
 <script src="/static/dashboard.js"></script>

@@ -258,3 +258,7 @@ h3 { margin-top:8px }
   #site-yaml { color:CanvasText }
   #yaml-highlight { visibility:hidden }
 }
+
+#workflow-help { grid-column:1/-1; min-width:0; margin:0 }
+#outcome { white-space:pre-wrap; overflow-wrap:anywhere; color:var(--accent) }
+#outcome.attention { color:var(--warning) }

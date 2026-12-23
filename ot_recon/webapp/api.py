@@ -11,8 +11,8 @@
 # Security: the caller must supply the random token printed at startup.
 # The server itself always binds to 127.0.0.1 (see server.py).
 
-import contextlib
-import io
+import argparse
+from importlib.util import find_spec
 import secrets
 import sqlite3
 from pathlib import Path
@@ -20,14 +20,23 @@ from pathlib import Path
 from flask import Flask, jsonify, request, send_from_directory
 
 from ot_recon.core import engine, jobs
+from ot_recon import __version__
 from ot_recon.main import build_parser
+from ot_recon.webapp.commands import COMMANDS, actions, manifest, parsers
 from ot_recon.webapp.dashboard import dashboard
 from ot_recon.webapp.settings import settings, bind_site
 from ot_recon.core.config_store import Conflict
 
 STATIC_DIR = Path(__file__).with_name("static")
 
-COMMANDS = ("evidence", "assets", "scan", "tags", "passive", "drift", "review", "diff", "history", "report", "demo")
+
+class _WebParser(argparse.ArgumentParser):
+    # Request parsing can overlap a running job that owns stdout and stderr.
+    def error(self, message):
+        raise ValueError(message)
+
+    def print_help(self, file=None):
+        raise ValueError("Use the workflow help panel for command options.")
 
 
 def _engine_job(command):
@@ -44,15 +53,11 @@ def parse_command_args(command, args):
     if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
         raise ValueError("args must be a list of strings")
 
-    parser = build_parser()
-    err = io.StringIO()
-
-    try:
-        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
-            ns = parser.parse_args([command] + args)
-    except SystemExit:
-        message = err.getvalue().strip() or "invalid arguments"
-        raise ValueError(message)
+    if command not in COMMANDS:
+        raise ValueError("Unsupported web command.")
+    parser = build_parser(parser_class=_WebParser)
+    actions(parsers(parser)[command], command)
+    ns = parser.parse_args([command] + args)
 
     if ns.command != command:
         raise ValueError(f"unexpected command: {ns.command}")
@@ -89,14 +94,22 @@ def create_app(token, manager=None):
     def health():
         return jsonify({"status": "ok"})
 
+    @app.get("/api/commands")
+    def command_info():
+        packages = ("flask", "requests", "pycomm3", "gooey")
+        return jsonify(version=__version__, commands=manifest(),
+                       packages={name: find_spec(name) is not None for name in packages})
+
     @app.post("/api/jobs")
     def start_job():
-        body = request.get_json(silent=True) or {}
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify(error="Expected a JSON object."), 400
         command = body.get("command")
         if command not in COMMANDS:
             return jsonify({"error": "command must be one of: " + ", ".join(COMMANDS)}), 400
 
-        raw_args = body.get("args") or []
+        raw_args = body.get("args", [])
         try:
             ns = parse_command_args(command, raw_args)
             if "managed" in body:
