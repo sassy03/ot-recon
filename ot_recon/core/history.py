@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from ot_recon.core import assurance
 from ot_recon.core.identity import normalized
+from ot_recon.core.protocol_evidence import same_modbus_product
 from ot_recon.core.paths import OUTPUT_DIR
 from ot_recon.core.snapshot_schema import (
     LEGACY_SCHEMA_VERSION, SCHEMA_VERSION, SnapshotError, migrate_snapshot, source_version,
@@ -267,6 +268,8 @@ def diff_snapshots(old_hosts, new_hosts, *, detailed=False):
             old_val = old_host.get(field)
             new_val = new_host.get(field)
 
+            if field == "model" and old_val != new_val and same_modbus_product(old_host, new_host):
+                continue
             if old_val != new_val:
                 change[f"{field}_change"] = (old_val, new_val)
 

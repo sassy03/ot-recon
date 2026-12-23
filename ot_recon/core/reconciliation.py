@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 
 from ot_recon.core.identity import normalized
+from ot_recon.core.protocol_evidence import same_modbus_product
 
 
 def identifiers(row):
@@ -40,7 +41,7 @@ def reconcile(previous, inventory):
     latest = {}
     for asset, ip, evidence in previous:
         fields = identifiers(evidence)
-        latest[asset] = ip, fields
+        latest[asset] = ip, fields, evidence
         index["ip", ip].add(asset)
         for key in ("serial_number", "mac"):
             if fields[key]:
@@ -63,9 +64,11 @@ def reconcile(previous, inventory):
             reason = "multiple_candidates"
         else:
             asset = candidates[0]
-            prior_ip, old = latest[asset]
+            prior_ip, old, prior = latest[asset]
             changed = any(row[k] and old[k] and row[k] != old[k]
-                          for k in ("vendor", "serial_number", "mac", "model"))
+                          for k in ("vendor", "serial_number", "mac"))
+            if row["model"] and old["model"] and row["model"] != old["model"]:
+                changed = changed or not same_modbus_product(prior, inventory[ip])
             if old.get("conflict"):
                 reason = "conflicting_history"
             elif changed:

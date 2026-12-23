@@ -78,7 +78,7 @@ def inventory(snapshot):
         ip = str(ipaddress.ip_address(address))
         if ip in rows:
             raise ValueError("Duplicate host IP in snapshot.")
-        fields = (*FIELDS, "identity_evidence", "identity_conflicts", "first_seen", "last_seen")
+        fields = (*FIELDS, "identity_evidence", "identity_conflicts", "protocol_evidence", "first_seen", "last_seen")
         rows[ip] = {key: host[key] for key in fields if key in host}
     return rows
 

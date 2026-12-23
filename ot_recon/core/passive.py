@@ -22,7 +22,8 @@ from contextlib import closing
 from ot_recon.core import pcap
 from ot_recon.core.identity import Observations, capture_time_ns
 from ot_recon.core.enricher import load_port_map
-from ot_recon.core.protocols import cip
+from ot_recon.core.protocols import cip, modbus
+from ot_recon.core import protocol_evidence as metadata
 
 
 # Nmap-style service names, so enricher.SERVICE_MAP resolves them to the same
@@ -54,16 +55,6 @@ _PROTOCOL_BY_SERVICE = {
 }
 
 _PRIVILEGED_MAX = 1023
-
-_MODBUS_DEVICE_ID_OBJECTS = {
-    0x00: "vendor",
-    0x01: "product_code",
-    0x02: "firmware",
-    0x04: "product_name",
-    0x05: "model",
-    0x06: "application",
-}
-
 
 def read_capture(path, scope=None, check_cancelled=None):
     """Stream the same file-wide diagnostics to CLI and job callers."""
@@ -159,6 +150,13 @@ def capture(packets, scope=None):
             flow["packets"] += 1
 
         observed = _infer(packet)
+        if observed.get("diagnostic"):
+            protocol, outcome = observed["diagnostic"]
+            metadata.note(host, protocol, outcome)
+        elif not observed.get("identity") and port in (102, 502, 44818):
+            # Transport traffic alone cannot establish an identity.
+            protocol = {102: "S7", 502: "Modbus", 44818: "CIP"}[port]
+            metadata.note(host, protocol, "absent")
 
         if observed["protocol"] and observed["protocol"] not in host["passive_protocols"]:
             host["passive_protocols"].append(observed["protocol"])
@@ -171,6 +169,9 @@ def capture(packets, scope=None):
             source = f"passive:{observed['protocol']}:{port}/{transport}"
             host["_identity"].record(source, {**identity, "component_name": identity.get("product_name")},
                                      capture_time_ns(timestamp), interface=interface)
+            protocol = "CIP" if observed["protocol"] == "EtherNet/IP" else "Modbus"
+            metadata.record(host, protocol, identity.get("reported_fields", identity), source,
+                            timestamp=capture_time_ns(timestamp), interface=interface)
             _apply_identity(host, identity)
 
         # A reply or a well-known/privileged source port means the host offers
@@ -225,8 +226,8 @@ def _infer(packet):
     payload = packet.get("payload") or b""
     port = packet["sport"]
 
-    if packet["transport"] == "udp" and len(payload) >= 26 and payload[0:2] == b"\x63\x00":
-        identity = _enip_identity(payload)
+    if packet["transport"] == "udp" and payload[0:2] == b"\x63\x00":
+        identity = _decode_enip(payload)
         if identity:
             return {
                 "service": "enip",
@@ -236,8 +237,11 @@ def _infer(packet):
                 "note": _identity_note("EtherNet/IP ListIdentity reply", identity),
             }
 
-    if port == 502 and len(payload) >= 10 and payload[2:4] == b"\x00\x00":
-        identity = _modbus_device_id(payload)
+        return {"service": None, "protocol": None, "identity": None, "reply": False,
+                "note": None, "diagnostic": ("CIP", identity.reason)}
+
+    if port == 502 and len(payload) >= 8 and payload[2:4] == b"\x00\x00":
+        identity = _decode_modbus(payload)
         if identity:
             return {
                 "service": "mbap",
@@ -249,6 +253,7 @@ def _infer(packet):
         return {
             "service": "mbap",
             "protocol": "Modbus",
+            "diagnostic": ("Modbus", identity.reason if payload[7] == 0x2B else "absent"),
             "identity": None,
             "reply": False,
             "note": None,
@@ -277,66 +282,44 @@ def _infer(packet):
 
 
 def _enip_identity(payload):
-    """Parse an EtherNet/IP ListIdentity reply into identity attributes."""
+    return _decode_enip(payload) or None
 
-    # Only attribute an unambiguous, completely captured identity item.
-    if len(payload) < 30 or payload[:2] != b"\x63\x00":
-        return None
-    if int.from_bytes(payload[2:4], "little") != len(payload) - 24 or any(payload[8:12]):
-        return None
-    if int.from_bytes(payload[24:26], "little") != 1:
-        return None
-    item_type = int.from_bytes(payload[26:28], "little")
-    item_len = int.from_bytes(payload[28:30], "little")
-    if item_type != 0x000C or item_len != len(payload) - 30:
-        return None
 
+def _decode_enip(payload):
+    reject = metadata.Rejected
+    if len(payload) < 26:
+        return reject("incomplete")
+    if payload[:2] != b"\x63\x00" or any(payload[8:12]):
+        return reject("unsupported")
+    if int.from_bytes(payload[2:4], "little") != len(payload) - 24:
+        return reject("incomplete")
+    count = int.from_bytes(payload[24:26], "little")
+    if count != 1:
+        return reject("unsupported" if count else "absent")
+    if len(payload) < 30 or int.from_bytes(payload[28:30], "little") != len(payload) - 30:
+        return reject("incomplete")
+    if int.from_bytes(payload[26:28], "little") != 0x000C:
+        return reject("unsupported")
     value = payload[30:]
-    # The counted product name must fit before the final state byte.
     name_offset = 18 + 14
     if len(value) <= name_offset or name_offset + 2 + value[name_offset] != len(value):
-        return None
-
-    try:
-        return cip.parse_identity_item(value, has_encap_header=True)
-    except (IndexError, ValueError):
-        return None
+        return reject("incomplete")
+    return cip.parse_identity_item(value, has_encap_header=True)
 
 
 def _modbus_device_id(payload):
-    """Parse a Modbus/TCP Read Device Identification (0x2B / 0x0E) reply."""
+    return _decode_modbus(payload) or None
 
-    if len(payload) < 14 or payload[2:4] != b"\x00\x00" or payload[7:9] != b"\x2b\x0e":
-        return None
-    # Bound reads to the first ADU. A following TCP message cannot supply
-    # missing bytes of a truncated object in this one.
-    end = 6 + int.from_bytes(payload[4:6], "big")
-    if not 14 <= end <= len(payload):
-        return None
-    offset = 14
-    fields = {}
-    seen = set()
-    for _ in range(payload[13]):
-        if offset + 2 > end:
-            return None
-        object_id, length = payload[offset:offset + 2]
-        offset += 2
-        if object_id in seen or offset + length > end:
-            return None
-        seen.add(object_id)
-        name = _MODBUS_DEVICE_ID_OBJECTS.get(object_id)
-        if name:
-            value = payload[offset:offset + length].decode("latin-1").strip()
-            if value:
-                fields[name] = value
-        offset += length
-    if offset != end:
-        return None
 
+def _decode_modbus(payload):
+    fields = modbus.decode_device_id(payload)
     if not fields:
-        return None
-
+        return fields
+    public = {k: fields[k] for k in metadata.FIELDS["Modbus"] if k in fields}
+    if not public:
+        return metadata.Rejected("unsupported")
     return {
+        "reported_fields": public,
         "vendor": fields.get("vendor"),
         "model": fields.get("model") or fields.get("product_name") or fields.get("product_code"),
         "product_name": fields.get("product_name"),
@@ -450,6 +433,8 @@ def _finish(host):
         "discovery": "passive",
     }
 
+    if "protocol_evidence" in host:
+        finished["protocol_evidence"] = host["protocol_evidence"]
     host["_identity"].attach(finished)
     return finished
 

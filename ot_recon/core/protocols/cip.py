@@ -17,6 +17,8 @@ import socket
 import struct
 import time
 
+from ot_recon.core.protocol_evidence import Rejected
+
 # Encapsulation commands
 CMD_LIST_IDENTITY = 0x0063
 CMD_REGISTER_SESSION = 0x0065
@@ -100,21 +102,20 @@ def parse_identity_item(data: bytes, has_encap_header: bool = False) -> dict:
     so this must never be guessed from the bytes."""
 
     offset = 18 if has_encap_header else 0
-    if len(data) < offset + 14:
-        return {}
+    if len(data) < offset + 15:
+        return Rejected("incomplete")
 
     vendor_id, device_type_id, product_code, rev_maj, rev_min, status, serial = struct.unpack_from(
         "<HHHBBHI", data, offset
     )
     offset += 14
 
-    product_name = ""
-    if len(data) > offset:
-        name_len = data[offset]
-        offset += 1
-        if len(data) >= offset + name_len:
-            product_name = data[offset: offset + name_len].decode("utf-8", errors="replace").strip()
-            offset += name_len
+    name_len = data[offset]
+    offset += 1
+    if len(data) < offset + name_len:
+        return Rejected("incomplete")
+    product_name = data[offset: offset + name_len].decode("utf-8", errors="replace").strip()
+    offset += name_len
 
     state = data[offset] if len(data) > offset else None
 
@@ -265,7 +266,8 @@ def _parse_identity_reply(cip_reply):
     service, _, general_status, add_words = cip_reply[0], cip_reply[1], cip_reply[2], cip_reply[3]
     if service != (SVC_GET_ATTRIBUTES_ALL | REPLY_BIT) or general_status != 0:
         return {}, general_status
-    return parse_identity_item(cip_reply[4 + 2 * add_words:], has_encap_header=False), 0
+    parsed = parse_identity_item(cip_reply[4 + 2 * add_words:], has_encap_header=False)
+    return parsed, 0 if parsed else None
 
 
 # --------------------------------------------------------------------------
@@ -287,25 +289,31 @@ def query_cip_identity(ip: str, port: int = 44818, timeout: float = 3.0) -> dict
         return {}
 
     h = _encap_header(resp)
-    if h is None or h[0] != CMD_LIST_IDENTITY or h[3] != 0 or len(resp) < 26:
+    if not resp:
         return {}
+    if h is None or len(resp) < 26:
+        return Rejected("incomplete")
+    if h[0] != CMD_LIST_IDENTITY or h[3] != 0:
+        return Rejected("unsupported")
 
     item_count = struct.unpack_from("<H", resp, 24)[0]
     offset = 26
     for _ in range(item_count):
         if len(resp) < offset + 4:
-            break
+            return Rejected("incomplete")
         item_type, item_len = struct.unpack_from("<HH", resp, offset)
         offset += 4
+        if offset + item_len > len(resp):
+            return Rejected("incomplete")
         if item_type == ITEM_IDENTITY:
             parsed = parse_identity_item(resp[offset: offset + item_len], has_encap_header=True)
             if parsed:
                 parsed["requests"] = 1
                 parsed["duration_s"] = round(time.monotonic() - started, 3)
-                return parsed
+            return parsed
         offset += item_len
 
-    return {}
+    return Rejected("unsupported" if item_count else "absent")
 
 
 def walk_backplane(ip: str, port: int = 44818, max_slots: int = DEFAULT_MAX_SLOTS,

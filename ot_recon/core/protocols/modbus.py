@@ -7,6 +7,8 @@
 import socket
 import struct
 
+from ot_recon.core.protocol_evidence import Rejected
+
 OBJECT_NAMES = {
     0x00: "vendor",
     0x01: "product_code",
@@ -36,40 +38,51 @@ def query_modbus_device_id(ip: str, port: int = 502, unit_id: int = 1, timeout: 
     except (socket.timeout, ConnectionRefusedError, OSError):
         return {}
 
-    if len(resp) < 14:
-        return {}
-
-    # Check MBAP header and function code
-    _, proto, length, r_unit = struct.unpack_from(">HHHB", resp, 0)
-    if proto != 0 or len(resp) < 6 + length:
-        return {}
-
-    fc, mei_type = struct.unpack_from(">BB", resp, 7)
-    if fc != 0x2B or mei_type != 0x0E:
-        return {}
-
-    read_dev_id, conformity, more, next_obj, num_objects = struct.unpack_from(">BBBBB", resp, 9)
-    offset = 14
-
-    info = {
-        "type": "Field Device",
-    }
-
-    for _ in range(num_objects):
-        if len(resp) < offset + 2:
-            break
-        obj_id, obj_len = struct.unpack_from(">BB", resp, offset)
-        offset += 2
-        if len(resp) < offset + obj_len:
-            break
-        val = resp[offset : offset + obj_len].decode("latin-1", errors="replace").strip()
-        offset += obj_len
-
-        field_key = OBJECT_NAMES.get(obj_id)
-        if field_key:
-            info[field_key] = val
-
+    info = decode_device_id(resp)
+    if not info:
+        return info
     if "product_name" in info and "model" not in info:
         info["model"] = info["product_name"]
+        info["model_from_product_name"] = True
+    if not (info.get("vendor") or info.get("model")):
+        return Rejected("unsupported")
+    info["type"] = "Field Device"
+    return info
 
-    return info if (info.get("vendor") or info.get("model")) else {}
+
+def decode_device_id(payload):
+    """Validate the complete first response before returning any fields."""
+    if not payload:
+        return Rejected("absent")
+    if len(payload) < 9:
+        return Rejected("incomplete")
+    if payload[2:4] != b"\x00\x00" or payload[7:9] != b"\x2b\x0e":
+        return Rejected("unsupported")
+    end = 6 + int.from_bytes(payload[4:6], "big")
+    if not 14 <= end <= len(payload):
+        return Rejected("incomplete")
+    if payload[11]:
+        # A continuation is outstanding. This client does not assemble pages.
+        return Rejected("incomplete")
+    offset = 14
+    fields = {}
+    seen = set()
+    for _ in range(payload[13]):
+        if offset + 2 > end:
+            return Rejected("incomplete")
+        object_id, length = payload[offset:offset + 2]
+        offset += 2
+        if object_id in seen:
+            return Rejected("conflicting")
+        if offset + length > end:
+            return Rejected("incomplete")
+        seen.add(object_id)
+        name = OBJECT_NAMES.get(object_id)
+        if name:
+            value = payload[offset:offset + length].decode("latin-1").strip()
+            if value:
+                fields[name] = value
+        offset += length
+    if offset != end:
+        return Rejected("incomplete")
+    return fields or Rejected("unsupported")
