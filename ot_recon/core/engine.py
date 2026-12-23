@@ -96,13 +96,22 @@ def open_audit(config, prefix="scan", audit_dir=None):
     return path
 
 
+def _job_config(args, job):
+    managed = getattr(args, "_site_config", None)
+    if managed is None:
+        return load_config(getattr(args, "config", None))
+    site = args._site_revision
+    job.log(f"[+] Managed site {site['name']} / revision {site['revision']}")
+    return managed
+
+
 def tags_job(args, job):
     """Read controller tags/blocks with read-only requests."""
 
     import ipaddress
 
     job.check_cancelled()
-    config = load_config(getattr(args, "config", None))
+    config = _job_config(args, job)
 
     try:
         addr = ipaddress.IPv4Address(str(args.target).strip())
@@ -171,6 +180,8 @@ def tags_job(args, job):
     finally:
         runner.reset()
 
+    if getattr(args, "_site_revision", None):
+        result["site_configuration"] = args._site_revision
     out_fmt = args.format
     if args.out and out_fmt == "table":
         out_fmt = "json"
@@ -521,6 +532,8 @@ def _assess_inventory(data, cve_config, args, job):
 
 def _finish_inventory(data, scan_ctx, config, args, job, on_report, *, flows=None):
     """Apply coverage and zone policy, then render and export exactly once."""
+    if getattr(args, "_site_revision", None):
+        scan_ctx["site_configuration"] = args._site_revision
     coverage.annotate(data, scan_ctx)
     policy = zones.load_policy(config)
     if policy:
@@ -563,7 +576,7 @@ def scan_job(args, job, on_report=None):
     """
 
     job.check_cancelled()
-    config = load_config(args.config)
+    config = _job_config(args, job)
 
     # --- scan profile (CLI > explicit config value > profile) ---
     try:
@@ -729,7 +742,7 @@ def scan_job(args, job, on_report=None):
 def passive_job(args, job, on_report=None):
     """Analyse a capture with the shared assessment and reporting pipeline."""
     job.check_cancelled()
-    config = load_config(args.config)
+    config = _job_config(args, job)
     cve_config = _cve_config(config, args)
     scope = config.get("scope", {}).get("allowed") or None
 

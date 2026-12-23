@@ -14,6 +14,7 @@
 import contextlib
 import io
 import secrets
+import sqlite3
 from pathlib import Path
 
 from flask import Flask, jsonify, request, send_from_directory
@@ -21,6 +22,8 @@ from flask import Flask, jsonify, request, send_from_directory
 from ot_recon.core import engine, jobs
 from ot_recon.main import build_parser
 from ot_recon.webapp.dashboard import dashboard
+from ot_recon.webapp.settings import settings, bind_site
+from ot_recon.core.config_store import Conflict
 
 STATIC_DIR = Path(__file__).with_name("static")
 
@@ -61,6 +64,7 @@ def create_app(token, manager=None):
     app = Flask(__name__, static_folder=str(STATIC_DIR), static_url_path="/static")
     app.json.default = str
     app.register_blueprint(dashboard)
+    app.register_blueprint(settings)
     manager = manager or jobs.JobManager()
     app.config["OT_TOKEN"] = token
     app.config["OT_MANAGER"] = manager
@@ -95,6 +99,12 @@ def create_app(token, manager=None):
         raw_args = body.get("args") or []
         try:
             ns = parse_command_args(command, raw_args)
+            if "managed" in body:
+                bind_site(ns, body["managed"])
+        except Conflict as e:
+            return jsonify(error=str(e)), 409
+        except (OSError, sqlite3.Error):
+            return jsonify(error="Managed configuration unavailable."), 503
         except ValueError as e:
             return jsonify({"error": str(e)}), 400
 
