@@ -1184,6 +1184,28 @@ Start `ot-recon-web` with the `web` extra installed and use the token-bearing
 localhost link. Treat that link as private. File fields refer to paths on
 the machine running OT-Recon.
 
+#### Restarting the local web UI
+
+On Windows, launch `run-web.bat` and keep its terminal window open.
+Closing a browser tab leaves the server running. Reopen the link printed
+in that terminal to resume the same session. Press Ctrl+C in the terminal
+to stop the server when jobs have finished.
+
+If you accidentally close the terminal, run the launcher again. It opens
+a new session with a fresh token after the server starts listening. Use
+the newly printed URL if the browser does not open automatically. An old
+bookmark may fail authentication. Keep the token private.
+
+By default the server tries `127.0.0.1:8765`. If that port is busy, it
+announces a separate session on an available loopback port. It leaves
+the previous listener alone. A previous instance may still be running
+jobs. Check before resubmitting work. In-memory job history belongs to
+each server, and browser preferences are specific to the port.
+
+Use `run-web.bat --port 8765` to require the exact port, or
+`run-web.bat --port 0 --no-browser` to select an available port and
+print the private link without opening a browser.
+
 #### Dashboard
 
 - **Overview** reads the newest 30 JSON files in the history directory by

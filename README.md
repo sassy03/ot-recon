@@ -346,9 +346,12 @@ full local result, including sensitive evidence and any operator notes.
 The web UI runs on this machine only (`127.0.0.1`) and needs Flask.
 Install it once with `python -m pip install -e ".[web]"`, then start it
 with `python -m ot_recon.webapp.server` (or `ot-recon-web`), or
-double-click `run-web.bat` on Windows. It prints a link with a random
-token and opens the browser. Use `--port 8765` to change the port and
-`--no-browser` to skip opening the browser.
+double-click `run-web.bat` on Windows. Keep the terminal open while using
+the UI. Press Ctrl+C there to stop it. If the window closes accidentally,
+run the launcher again and use the new private link. It prefers port 8765
+and selects a free local port if that one is busy. Check for existing jobs
+before repeating work. Use `--port 8765` to require that exact port,
+`--port 0` for any free port, or `--no-browser` to print the link only.
 
 The workflow menu covers `scan`, `tags`, `passive`, `history`, `diff`, `drift`,
 `assets`, `review`, `evidence`, `report` and `demo`. **Recent jobs on this server**
