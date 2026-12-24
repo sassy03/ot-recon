@@ -67,6 +67,7 @@ const context = {
 vm.runInNewContext(read("workspace.js"), context);
 context.prepare = (command,args) => { prepared = {command,args}; };
 vm.runInNewContext(read("registry.js"), context);
+vm.runInNewContext(read("governance.js"), context);
 vm.runInNewContext(read("dashboard.js"), context);
 const find = (id, tag) => [...$(id).walk()].filter(el => el.tag === tag);
 async function test() {
@@ -97,6 +98,7 @@ async function test() {
   await pending;
   assert.equal(find("explore-result","tbody")[0].children.length, 2);
   await registryTest();
+  await governanceTest();
   context.navigate("reports");
   await context.loadArtifacts();
   $("prepare-report").onclick();
@@ -155,6 +157,67 @@ async function test() {
   assert($("prepare-report").disabled);
   assert.equal(find("metrics","strong")[0].textContent, "-");
 }
+async function governanceTest() {
+  const api = context.api;
+  const {windowOnDay} = context;
+  const day = "2026-06-02";
+  const window = {id:8, start:"2026-06-01T09:00:00+00:00", end:day+"T00:00:00+00:00"};
+  assert(!windowOnDay(window,day));
+  assert(windowOnDay({...window,end:day+"T00:00:00.000000001+00:00"},day));
+  const event = {event_id:"e1", summary:"<img>", ip:"test", maintenance:"inside"};
+  const comparison = {host_changes:{test:{firmware_change:["01","02"]}},
+    reviewed_drift:{review:{pending:1,acknowledged:1},events:[event,{...event,event_id:"e2",acknowledgement:{}}]}};
+  const state = {name:"line", history:[], approval:{source:"old.json"}, windows:[window]};
+  const finding = {asset:"ASSET-000001", detail:{finding:"<img>"}, finding:"abc", observation:9,
+    last_observed:2, owner:"ops", state:"accepted", expiring:true};
+  const button = (id,name) => find("gov-"+id,"button").find(b => b.textContent === name);
+  let stale;
+  context.api = async url => {
+    if (url === "/api/registry") return {sites:[{site:"west"}]};
+    if (url.endsWith("/reviews")) return {baselines:[state]};
+    if (url.endsWith("?name=line")) return state;
+    if (url.endsWith("snapshot=2.json")) return {...state,comparison};
+    if (url.endsWith("snapshot=1.json")) return new Promise(resolve => { stale = resolve; });
+    assert.equal(url,"/api/governance/remediation?site=west");
+    return {findings:[finding,{...finding,owner:"qa",expiring:false,verification_supported:true}],
+      journal:[],unassessed:[]};
+  };
+  await context.loadGovernance(sample.snapshots);
+  button("calendar","Cancel").onclick();
+  assert.equal(prepared.args["window-id"],8);
+  const snapshot = $("gov-snapshot");
+  snapshot.value = "1.json";
+  const delayed = snapshot.onchange();
+  snapshot.value = "2.json";
+  await snapshot.onchange();
+  stale(state);
+  await delayed;
+  assert.equal(find("gov-comparison","img").length,0);
+  button("comparison","Acknowledge").onclick();
+  assert.equal(prepared.args.event,"e1");
+  assert.equal(prepared.args.snapshot,"files/2.json");
+  const queue = find("gov-comparison","select")[0];
+  queue.value = "ack";
+  queue.onchange();
+  button("comparison","Reopen").onclick();
+  assert.equal(prepared.args.action,"reopen");
+  assert.equal(prepared.args.event,"e2");
+  button("risks","Verify").onclick();
+  assert.equal(prepared.args.state,"verified");
+  assert.equal(prepared.args.observation,9);
+  assert.equal(prepared.args.site,"west");
+  $("gov-filter").value = "expiring";
+  $("gov-filter").onchange();
+  assert(!button("risks","Verify"));
+  button("risks","Accept").onclick();
+  assert.equal(prepared.args.owner,"ops");
+  assert.equal(prepared.args.until,"");
+  $("gov-owner").value = "qa";
+  $("gov-owner").onchange();
+  assert(!button("risks","Assign"));
+  context.api = api;
+}
+
 async function registryTest() {
   const api = context.api;
   const id = "ASSET-000004";

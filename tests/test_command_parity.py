@@ -54,3 +54,9 @@ def test_browser_arguments_parse_like_cli():
     for case in cases:
         command, args = case["command"], case["args"]
         assert vars(parse_command_args(command, args)) == vars(parser.parse_args([command, *args]))
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required for offline Web UI checks")
+@pytest.mark.parametrize("script", ["web_form.cjs", "web_dashboard.cjs"])
+def test_browser_workflows(script):
+    subprocess.run([shutil.which("node"), str(Path(__file__).with_name(script))], check=True, timeout=30)

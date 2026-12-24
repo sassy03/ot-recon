@@ -267,3 +267,10 @@ h3 { margin-top:8px }
 #registry-detail:not(:empty) { margin-top:20px; border-top:1px solid var(--edge); padding:12px 0 }
 #registry-detail .actions { margin:12px 0 }
 #registry-detail select { max-width:100% }
+
+.maintenance-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; margin:14px 0; text-align:center }
+.maintenance-grid button { background:var(--surface); color:var(--ink); padding:8px 2px; border:1px solid var(--edge); overflow-wrap:anywhere }
+.maintenance-grid .scheduled { background:var(--accent); color:var(--page) }
+#governance .filters label { min-width:0; max-width:100% }
+#governance select { max-width:100% }
+#gov-comparison, #gov-calendar, #gov-journal, #gov-decisions { margin-top:1.5rem }

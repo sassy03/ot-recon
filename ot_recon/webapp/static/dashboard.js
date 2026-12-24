@@ -82,6 +82,7 @@ function invalidateDashboard() {
 async function loadDashboard() {
   const current = ++revision;
   resetRegistry();
+  resetGovernance();
   $("link-snapshot").disabled = true;
   requestId++;
   $("dashboard-status").textContent = "Reading local history...";
@@ -144,6 +145,7 @@ function paintPage() {
     }
   } else if (page === "explorer") showExplorer(!$("persistent-assets").hidden);
   else if (page === "trends") paintTrends();
+  else if (page === "governance") loadGovernance(snapshots);
   else if (page === "reports") loadArtifacts(reports);
 }
 

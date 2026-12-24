@@ -13,6 +13,7 @@
     <a href="#overview">Overview</a>
     <a href="#explorer">Asset explorer</a>
     <a href="#trends">Historical trends</a>
+    <a href="#governance">Change review</a>
     <a href="#reports">Reports &amp; evidence</a>
     <a href="#workflows">Workflows &amp; jobs</a>
     <a href="#settings">Settings</a>
@@ -39,6 +40,7 @@
       <div id="latest-actions"></div>
       <div class="actions">
         <a href="#explorer">Explore assets</a>
+        <a href="#governance">Change review</a>
         <a href="#reports">Manage reports</a>
         <a href="#workflows">Open workflows</a>
       </div>
@@ -72,6 +74,38 @@
       </div>
       <p class="hint">Observations belong to one snapshot. Reconcile a saved snapshot to add observations to a registry site.</p>
       <div id="explore-result"></div>
+    </section>
+  </div>
+  <div id="governance" hidden>
+    <section>
+      <h2>Change review and remediation</h2>
+      <p class="hint">Review saved evidence here. Decision buttons prepare workflows for explicit submission with a fresh note.</p>
+      <div class="filters">
+        <label>Approved baseline<select id="gov-baseline"></select></label>
+        <label>Saved snapshot<select id="gov-snapshot"></select></label>
+        <button id="gov-approve">Approve as new baseline</button>
+      </div>
+      <p id="gov-status" role="status"></p>
+      <div id="gov-actions"></div>
+      <div id="gov-comparison"></div>
+      <div id="gov-calendar"></div>
+      <div id="gov-journal"></div>
+    </section>
+    <section>
+      <h2>Remediation and risk acceptance</h2>
+      <div class="filters">
+        <label>Registry site<select id="gov-site"></select></label>
+        <label>Owner<select id="gov-owner"></select></label>
+        <label>Queue<select id="gov-filter">
+          <option value="all">All findings</option><option value="unowned">Unassigned</option>
+          <option value="expiring">Expiring within 30 days</option><option value="expired">Expired</option>
+          <option value="ready">Verification supported</option><option value="verified">Verified</option>
+          <option value="reopened">Reopened</option>
+        </select></label>
+      </div>
+      <p id="gov-risk-status" role="status"></p>
+      <div id="gov-risks"></div>
+      <div id="gov-decisions"></div>
     </section>
   </div>
   <div id="trends" hidden>
@@ -462,6 +496,7 @@
 <script src="/static/app.js"></script>
 <script src="/static/workspace.js"></script>
 <script src="/static/registry.js"></script>
+<script src="/static/governance.js"></script>
 <script src="/static/dashboard.js"></script>
 <script src="/static/settings.js"></script>
 </body>
