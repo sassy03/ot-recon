@@ -26,6 +26,7 @@ from ot_recon.webapp.commands import COMMANDS, actions, manifest, parsers
 from ot_recon.webapp.dashboard import dashboard
 from ot_recon.webapp.artifacts import center
 from ot_recon.webapp.registry import registry
+from ot_recon.webapp.governance import governance
 from ot_recon.webapp import notifications
 from ot_recon.webapp.settings import settings, bind_site
 from ot_recon.core.config_store import Conflict
@@ -74,6 +75,7 @@ def create_app(token, manager=None):
     app.register_blueprint(dashboard)
     app.register_blueprint(center)
     app.register_blueprint(registry)
+    app.register_blueprint(governance)
     app.register_blueprint(settings)
     try:
         routes = notifications.destinations()

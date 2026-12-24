@@ -56,7 +56,7 @@ def verifiable(previous, latest, finding):
     return finding in changes.get("resolved_findings", [])
 
 
-def register(db, site, asset):
+def register(db, site, asset, *, as_of=None):
     rows = db.execute("""SELECT o.id,a.evidence FROM observations o
         LEFT JOIN assessments a ON a.observation=o.id
         WHERE o.asset=? ORDER BY o.run""", (asset,)).fetchall()
@@ -87,7 +87,7 @@ def register(db, site, asset):
         state = decision["state"] if decision else "observed"
         if state == "verified" and obs > decision["observation"]:
             state = "reopened"
-        elif state == "accepted" and instants.parse(decision["until"]) <= instants.parse(now()):
+        elif state == "accepted" and instants.parse(decision["until"]) <= instants.parse(as_of or now()):
             state = "expired"
         ready = bool(latest and obs != current and verifiable(prior, latest, item))
         findings.append({"finding": identifier, "state": state, "last_observed": obs,
