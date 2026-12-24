@@ -498,7 +498,7 @@ def _console_job(command, args, **options):
     """Translate engine outcomes to the existing CLI and desktop conventions."""
     job = jobs.Job(command) if command == "diff" else jobs.ConsoleJob(command)
     try:
-        result = getattr(engine, f"{command}_job")(args, job, **options)
+        result = engine.run_indexed(getattr(engine, f"{command}_job"), args, job, **options)
     except engine.ExitCode as exc:
         raise SystemExit(exc.code) from exc
     except engine.EngineError as exc:

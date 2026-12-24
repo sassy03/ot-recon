@@ -24,6 +24,7 @@ from ot_recon import __version__
 from ot_recon.main import build_parser
 from ot_recon.webapp.commands import COMMANDS, actions, manifest, parsers
 from ot_recon.webapp.dashboard import dashboard
+from ot_recon.webapp.artifacts import center
 from ot_recon.webapp import notifications
 from ot_recon.webapp.settings import settings, bind_site
 from ot_recon.core.config_store import Conflict
@@ -70,6 +71,7 @@ def create_app(token, manager=None):
     app = Flask(__name__, static_folder=str(STATIC_DIR), static_url_path="/static")
     app.json.default = str
     app.register_blueprint(dashboard)
+    app.register_blueprint(center)
     app.register_blueprint(settings)
     try:
         routes = notifications.destinations()
@@ -135,7 +137,7 @@ def create_app(token, manager=None):
         work = _engine_job(command)
         try:
             job = manager.submit(
-                command, {"args": [] if getattr(ns, "webhook", None) else raw_args}, lambda j: work(ns, j),
+                command, {"args": [] if getattr(ns, "webhook", None) else raw_args}, lambda j: engine.run_indexed(work, ns, j),
             )
         except RuntimeError as e:
             return jsonify({"error": str(e)}), 409

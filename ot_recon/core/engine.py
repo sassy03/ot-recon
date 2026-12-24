@@ -62,6 +62,19 @@ class ExitCode(Exception):
         self.code = code
 
 
+def run_indexed(work, args, job, **options):
+    """Keep catalog failures separate from the original command outcome."""
+    result = work(args, job, **options)
+    if getattr(result, "artifacts", None):
+        from . import artifacts
+        import sqlite3
+        try:
+            artifacts.record(OUTPUT_DIR, result, args)
+        except (OSError, sqlite3.Error, ValueError, TypeError, AttributeError) as exc:
+            _log(job, f"Artifact indexing unavailable: {exc}", level="stderr")
+    return result
+
+
 def _log(job, text, level="info"):
     """Send a line to the job. Without a job (legacy callers) print it."""
 
