@@ -80,3 +80,25 @@ def test_delivery_preserves_threshold_and_redacts_url(app, monkeypatch, delivery
     else:
         assert opener.open.call_args.args[0].full_url == URL
         assert opener.open.call_args.kwargs["timeout"] == 4.5
+
+
+@pytest.mark.parametrize("fmt,extension", [("json", "json"), ("csv", "csv"), ("text", "txt")])
+def test_saved_drift_export_uses_original_job(app, fmt, extension):
+    for version in ("1", "2"):
+        engine.history.save_snapshot([{"ip":"192.0.2.1", "firmware":version}])
+    client = app.test_client()
+    response = client.post("/api/jobs", headers=HEADERS, json={"command":"drift",
+        "args":["--format", fmt, "--fail-on", "high"]})
+    path = "/api/jobs/" + response.json["id"] + "/drift-export"
+    assert client.get(path).status_code == 401
+    result = client.get(path, headers=HEADERS)
+    assert result.status_code == 200 and result.cache_control.no_store
+    assert result.headers["Content-Disposition"].endswith('.' + extension + '"')
+    assert b"192.0.2.1" in result.data and b"[+] Baseline" not in result.data
+    if fmt == "json":
+        assert result.json["worst"] == "high"
+    elif fmt == "csv":
+        assert result.data.startswith(b"severity,kind,ip,summary")
+    engine.history.save_snapshot([])
+    assert result.data == client.get(path, headers=HEADERS).data
+    assert len(app.config["OT_MANAGER"].jobs()) == 1

@@ -941,6 +941,16 @@ def diff_job(args, job):
     return JobResult(command="diff", data=data, output_format="json")
 
 
+def drift_export_lines(result, fmt):
+    """Render only the requested drift payload, independent of job logs."""
+    if fmt == "json":
+        yield json.dumps(result, indent=2, default=str)
+    elif fmt == "csv":
+        yield alerting.events_csv(result["events"], result.get("review")).rstrip("\r\n")
+    else:
+        yield from drift.format_lines(result)
+
+
 def drift_job(args, job):
     """Prioritised changes between two snapshots (default: two most recent)."""
 
@@ -965,16 +975,11 @@ def drift_job(args, job):
     job.log(f"[+] Baseline: {baseline_ts}", level=context)
     job.log(f"[+] Latest:   {latest_ts} ({len(new_hosts)} host(s))", level=context)
 
-    if args.format == "json":
-        job.log(json.dumps(result, indent=2, default=str))
-    elif args.format == "csv":
+    if args.format == "csv":
         for reason in result.get("limitations", []):
             job.log(f"[i] Limited comparison: {reason}", level="stderr")
-        csv_text = alerting.events_csv(result["events"], result.get("review"))
-        job.log(csv_text.rstrip("\r\n"))
-    else:
-        for line in drift.format_lines(result):
-            job.log(line)
+    for line in drift_export_lines(result, args.format):
+        job.log(line)
 
     notification = deliver_drift_alert(result, args, baseline_ts=baseline_ts,
                                        host_count=len(new_hosts), job=job)

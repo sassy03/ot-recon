@@ -17,7 +17,7 @@ import secrets
 import sqlite3
 from pathlib import Path
 
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, Response, jsonify, request, send_from_directory
 
 from ot_recon.core import engine, jobs
 from ot_recon import __version__
@@ -188,6 +188,22 @@ def create_app(token, manager=None):
             "status": job.status,
             "error": job.error, "outcome": job.outcome,
             "result": job.result.to_dict() if job.result is not None else None,
+        })
+
+    @app.get("/api/jobs/<job_id>/drift-export")
+    def drift_export(job_id):
+        job, error = _lookup(job_id)
+        if error:
+            return error
+        if job.status != "done" or job.command != "drift" or not job.result:
+            return jsonify(error="A completed drift job is required."), 409
+        fmt = job.result.output_format
+        extension, mime = {"text": ("txt", "text/plain"), "csv": ("csv", "text/csv"),
+                           "json": ("json", "application/json")}[fmt]
+        lines = engine.drift_export_lines(job.result.data["drift"], fmt)
+        return Response("\n".join(lines) + "\n", mimetype=mime, headers={
+            "Content-Disposition": f'attachment; filename="drift-{job.id}.{extension}"',
+            "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
         })
 
     @app.post("/api/jobs/<job_id>/cancel")
