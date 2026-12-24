@@ -1190,9 +1190,9 @@ the machine running OT-Recon.
   default, ordered by filename. Unreadable entries are named and skipped.
   Latest counts come from the newest readable entry in that window.
   **Refresh data** reloads files written by other processes.
-- **Asset explorer** shows one snapshot at a time. Search the projected
-  inventory by address, vendor, model or other displayed details and narrow
-  by severity. **Open site registry** prepares the persistent asset list.
+- **Asset explorer** opens one snapshot at a time. Search the projected
+  inventory and narrow by severity, or switch to the
+  [persistent asset workspace](#persistent-asset-workspace) for site history.
   Reconciliation is explicit. An address alone does not establish identity.
 - **Historical trends** plots each run from oldest to newest. The first
   count is observed hosts and the second counts hosts rated High or Critical.
@@ -1206,6 +1206,49 @@ the machine running OT-Recon.
   files) and table page size in browser storage for the current origin.
   With storage disabled, changes last until reload. These preferences do
   not store tokens or inventory, edit YAML or change snapshot retention.
+
+#### Persistent asset workspace
+
+In **Asset explorer**, select **Persistent assets** and choose a registry
+site. The site list comes from imported runs, independently of YAML site
+configurations. To populate it, open **Snapshot inventory**, select a saved
+snapshot and choose **Prepare reconciliation**. Check the destination site
+in Workflows before submitting. Use **Refresh data** after external changes.
+
+- **All assets** includes active, retired and unlinked identities. Search
+  by asset ID, latest address, serial, vendor, model, firmware or recorded
+  protocol. Use **Inspect** to open one identity. An unlinked asset has
+  no current observation and can still have journal entries.
+- **Identity** shows the latest linked observation in import order.
+  **Observed protocols** shows retained protocol records. Missing records
+  cannot establish that a protocol was absent. **Firmware history** shows
+  disputed values and transitions. **Evidence provenance** includes source
+  records, digests and side-by-side observation comparison.
+- **Risk register** uses the CLI register and its existing decision rules.
+  **Decide** prepares a disposition against the current observation, even
+  when the finding was last seen earlier. **Lifecycle timeline** shows
+  linked transitions and score models. **Operator decisions** shows the
+  asset journal. Review model changes before comparing scores.
+- **Identity conflicts** includes original matching disputes such as
+  duplicate identifiers and possible replacements. Linked rows retain
+  that history. **Unresolved observations** includes every unlinked
+  observation, including cases with insufficient identity evidence.
+  Choose **Review** to inspect candidates, select an existing asset for
+  **Associate**, or prepare **Create separate asset**. No candidate is
+  selected automatically.
+
+Actions prepare existing workflows. Verify the site, asset and observation
+before submitting. Supply a fresh operator note for decisions. The registry
+rechecks links and rejects incompatible decisions. **Unlink** returns the
+observation to review. **Retire** applies to the whole asset. **Export
+timeline** requires a new HTML output path to write a file.
+
+Authenticated `GET /api/registry` returns site counts. Add `?site=SITE`
+for inventory, pending rows and conflict history, or add both `site` and
+`id` for a linked timeline, journal and risk register in one read transaction.
+Browsing does not create or migrate the SQLite registry. Older databases
+without assessments return a null register. The workspace reads retained
+observations independently of snapshot retention and does not contact devices.
 
 #### Report and Evidence Center
 

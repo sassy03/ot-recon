@@ -312,6 +312,13 @@ startup page, history window and table size. **Workflows & jobs** retains
 the command forms, logs and current results. Browsing the dashboard
 does not launch collection jobs.
 
+Under **Asset explorer > Persistent assets**, choose a registry site and
+inspect linked identities, firmware, protocol evidence, risk findings and
+the decision journal. Review unresolved observations and historical
+conflicts separately. If the registry is empty, select a saved snapshot
+and choose **Prepare reconciliation**. Review the site and submit the
+workflow explicitly. See the [persistent asset workspace](docs/DOCUMENTATION.md#persistent-asset-workspace).
+
 The **Report and Evidence Center** indexes files directly in the output
 folder. Use a dedicated output directory because existing exports there
 are visible to authenticated users. Expand a filename for provenance and
