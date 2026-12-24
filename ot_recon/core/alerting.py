@@ -42,7 +42,12 @@ def drift_payload(result, baseline_ts=None, host_count=None):
     return payload
 
 
-def post_json(url, payload, timeout=5.0):
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def post_json(url, payload, timeout=5.0, *, approved=False):
     """POST payload as JSON; return (ok, detail). Never raises."""
 
     url = str(url or "").strip()
@@ -58,7 +63,8 @@ def post_json(url, payload, timeout=5.0):
     )
 
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        send = urllib.request.build_opener(_NoRedirect()).open if approved else urllib.request.urlopen
+        with send(request, timeout=timeout) as response:
             status = getattr(response, "status", None) or response.getcode()
             if 200 <= status < 300:
                 return True, f"HTTP {status}"
@@ -66,11 +72,13 @@ def post_json(url, payload, timeout=5.0):
     except urllib.error.HTTPError as e:
         return False, f"HTTP {e.code} from webhook"
     except (urllib.error.URLError, TimeoutError, OSError) as e:
+        if approved:
+            return False, "delivery unavailable"
         reason = getattr(e, "reason", None) or e
         return False, str(reason)
 
 
-def deliver_drift(url, result, baseline_ts=None, host_count=None, timeout=5.0):
+def deliver_drift(url, result, baseline_ts=None, host_count=None, timeout=5.0, *, approved=False):
     """Post a drift verdict, but only when there is something to say.
 
     Returns (sent, detail); (False, reason) when there were no events, so the
@@ -82,7 +90,7 @@ def deliver_drift(url, result, baseline_ts=None, host_count=None, timeout=5.0):
     if not events:
         return False, "no drift events"
 
-    return post_json(url, drift_payload(result, baseline_ts, host_count), timeout=timeout)
+    return post_json(url, drift_payload(result, baseline_ts, host_count), timeout=timeout, approved=approved)
 
 
 def events_csv(events, review=None):

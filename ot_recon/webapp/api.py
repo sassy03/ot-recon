@@ -24,6 +24,7 @@ from ot_recon import __version__
 from ot_recon.main import build_parser
 from ot_recon.webapp.commands import COMMANDS, actions, manifest, parsers
 from ot_recon.webapp.dashboard import dashboard
+from ot_recon.webapp import notifications
 from ot_recon.webapp.settings import settings, bind_site
 from ot_recon.core.config_store import Conflict
 
@@ -70,6 +71,11 @@ def create_app(token, manager=None):
     app.json.default = str
     app.register_blueprint(dashboard)
     app.register_blueprint(settings)
+    try:
+        routes = notifications.destinations()
+        policy_error = None
+    except ValueError as exc:
+        routes, policy_error = {}, str(exc)
     manager = manager or jobs.JobManager()
     app.config["OT_TOKEN"] = token
     app.config["OT_MANAGER"] = manager
@@ -100,6 +106,10 @@ def create_app(token, manager=None):
         return jsonify(version=__version__, commands=manifest(),
                        packages={name: find_spec(name) is not None for name in packages})
 
+    @app.get("/api/notifications")
+    def notification_names():
+        return jsonify(names=sorted(routes or {}), error=policy_error, restricted=routes is not None)
+
     @app.post("/api/jobs")
     def start_job():
         body = request.get_json(silent=True)
@@ -112,6 +122,7 @@ def create_app(token, manager=None):
         raw_args = body.get("args", [])
         try:
             ns = parse_command_args(command, raw_args)
+            notifications.bind(ns, routes)
             if "managed" in body:
                 bind_site(ns, body["managed"])
         except Conflict as e:
@@ -124,7 +135,7 @@ def create_app(token, manager=None):
         work = _engine_job(command)
         try:
             job = manager.submit(
-                command, {"args": raw_args}, lambda j: work(ns, j),
+                command, {"args": [] if getattr(ns, "webhook", None) else raw_args}, lambda j: work(ns, j),
             )
         except RuntimeError as e:
             return jsonify({"error": str(e)}), 409

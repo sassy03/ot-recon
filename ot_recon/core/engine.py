@@ -13,6 +13,7 @@
 # functions and render the JobResult itself.
 
 import json
+from http.client import HTTPException
 import sqlite3
 import zipfile
 import sys
@@ -393,10 +394,14 @@ def deliver_drift_alert(result, args, baseline_ts=None, host_count=None, job=Non
     if not url:
         return
 
-    sent, detail = alerting.deliver_drift(
-        url, result, baseline_ts=baseline_ts, host_count=host_count,
-        timeout=getattr(args, "webhook_timeout", 5),
-    )
+    approved = getattr(args, "_notification_url", None)
+    try:
+        sent, detail = alerting.deliver_drift(
+            approved or url, result, baseline_ts=baseline_ts, host_count=host_count,
+            timeout=getattr(args, "webhook_timeout", 5), approved=bool(approved),
+        )
+    except (OSError, ValueError, OverflowError, HTTPException):
+        sent, detail = False, "delivery unavailable"
 
     # Keep stdout byte-clean for json/csv consumers; the confirmation is context.
     context_level = (
@@ -409,14 +414,16 @@ def deliver_drift_alert(result, args, baseline_ts=None, host_count=None, job=Non
         _log(job, "[i] No drift events this run: webhook not sent.", level=context_level)
     else:
         _log(job, f"[-] Drift webhook failed: {detail}", level="stderr")
+    return "sent" if sent else "skipped" if detail == "no drift events" else "failed"
 
 
-def _drift_outcome(result, threshold):
+def _drift_outcome(result, threshold, notification=None):
     """An assessment verdict is independent of successful job execution."""
     met = drift.at_least(result, threshold)
     return {
         "state": "threshold_met" if met else "changes" if result["events"] else "no_changes",
         "exit_code": 3 if met else 0,
+        **({"notification": notification} if notification else {}),
         "threshold": threshold, "worst": result["worst"], "events": len(result["events"]),
         "limitations": list(result.get("limitations", [])),
     }
@@ -431,9 +438,9 @@ def _report_drift(baseline_path, baseline_ts, diff, data, args, job=None):
     for line in drift.format_lines(result):
         _log(job, line)
 
-    deliver_drift_alert(result, args, baseline_ts=baseline_ts, host_count=len(data), job=job)
+    notification = deliver_drift_alert(result, args, baseline_ts=baseline_ts, host_count=len(data), job=job)
 
-    return _drift_outcome(result, getattr(args, "fail_on_drift", "none"))
+    return _drift_outcome(result, getattr(args, "fail_on_drift", "none"), notification)
 
 
 def export_outputs(data, scan_ctx, out_format, args, outfile=None, keep_snapshots=None,
@@ -969,14 +976,14 @@ def drift_job(args, job):
         for line in drift.format_lines(result):
             job.log(line)
 
-    deliver_drift_alert(result, args, baseline_ts=baseline_ts,
-                        host_count=len(new_hosts), job=job)
+    notification = deliver_drift_alert(result, args, baseline_ts=baseline_ts,
+                                       host_count=len(new_hosts), job=job)
 
     data = {"baseline": baseline_ts, "latest": latest_ts, "drift": result}
     if result.get("review"):
         data["latest_file"] = str(latest_path)
     return JobResult(command="drift", data=data, output_format=args.format,
-                     outcome=_drift_outcome(result, getattr(args, "fail_on", "none")))
+                     outcome=_drift_outcome(result, getattr(args, "fail_on", "none"), notification))
 
 
 def report_comparison(args, snap):
