@@ -187,8 +187,6 @@ def summary(asset, rows):
 
 
 def inspect(site, action, identifier=None):
-    from ot_recon.core.lifecycle import transitions
-
     with registry(site) as db:
         result = {"site": site}
         if action == "conflicts":
@@ -200,26 +198,35 @@ def inspect(site, action, identifier=None):
                                   (asset["id"],)).fetchall()
                 result["assets"].append(summary(asset, rows))
         elif action in ("show", "timeline"):
-            asset = lookup(db, site, identifier)
-            rows = observations(db, site, "o.asset=?", asset["id"])
-            result.update(summary(asset, rows))
-            result["latest"] = rows[-1] if rows else None
-            if action == "timeline":
-                scores = {}
-                for obs, raw in db.execute("""SELECT o.id, a.evidence FROM observations o
-                        JOIN assessments a ON a.observation=o.id WHERE o.asset=?""", (asset["id"],)):
-                    host = json.loads(raw)["hosts"][0]
-                    model = (host.get("score_explanation") or {}).get("model", "unversioned")
-                    scores[obs] = {"score": host.get("risk_score"), "score_model": model}
-                result["timeline"] = [dict(row, **scores.get(row["observation"], {"score": None}))
-                                      for row in transitions(rows)]
-                result["journal"] = [
-                    dict(row, detail=json.loads(row["detail"])) for row in db.execute(
-                        """SELECT id,observation,kind,detail,operator,recorded FROM journal
-                           WHERE site=? AND asset=? ORDER BY id""", (site, asset["id"]))]
+            return asset_detail(db, site, lookup(db, site, identifier), timeline=action == "timeline")
         else:
             raise ValueError("Unknown asset action.")
         return result
+
+
+def asset_detail(db, site, asset, *, timeline=True, with_scores=True):
+    """Project one registry row within the caller's transaction."""
+    from ot_recon.core.lifecycle import transitions
+
+    result = {"site": site}
+    rows = observations(db, site, "o.asset=?", asset["id"])
+    result.update(summary(asset, rows))
+    result["latest"] = rows[-1] if rows else None
+    if timeline:
+        scores = {}
+        query = """SELECT o.id, a.evidence FROM observations o
+                   JOIN assessments a ON a.observation=o.id WHERE o.asset=?"""
+        for obs, raw in db.execute(query, (asset["id"],)) if with_scores else ():
+            host = json.loads(raw)["hosts"][0]
+            model = (host.get("score_explanation") or {}).get("model", "unversioned")
+            scores[obs] = {"score": host.get("risk_score"), "score_model": model}
+        result["timeline"] = [dict(row, **scores.get(row["observation"], {"score": None}))
+                              for row in transitions(rows)]
+        result["journal"] = [
+            dict(row, detail=json.loads(row["detail"])) for row in db.execute(
+                """SELECT id,observation,kind,detail,operator,recorded FROM journal
+                   WHERE site=? AND asset=? ORDER BY id""", (site, asset["id"]))]
+    return result
 
 
 def decide(site, action, identifier=None, observation=None, note=None):
