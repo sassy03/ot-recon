@@ -1200,14 +1200,65 @@ the machine running OT-Recon.
   inspect its hosts. Filter by mode and target before using **Compare**,
   which prepares a diff against the preceding run in the selected series.
   Identical targets can still have different coverage or scoring rules.
-- **Reports** lists direct HTML files in the configured output root, including
-  demo files. Downloads are attachments. Custom destinations elsewhere are
-  available via the paths recorded in job results. Choose a source and
-  **Prepare report** to review options before starting the job.
+- **Reports & evidence** opens the [Report and Evidence Center](#report-and-evidence-center).
+  Existing HTML report links and the `#reports` route remain available.
 - **Settings** saves the theme, startup view, history window (10, 30 or 90
   files) and table page size in browser storage for the current origin.
   With storage disabled, changes last until reload. These preferences do
   not store tokens or inventory, edit YAML or change snapshot retention.
+
+#### Report and Evidence Center
+
+Use a dedicated output root (`OT_RECON_OUTPUT_ROOT`). Authenticated users
+can download existing HTML, CSV, JSON and ZIP files directly in that folder,
+including files created outside OT-Recon. The center skips dotfiles,
+`cve_cache.json`, nested directories, links and Windows reparse points.
+Downloads are attachments. Custom destinations elsewhere remain available
+through job results. Treat the files and index as sensitive.
+
+Filter by collection, format and integrity. Search the selected rows by
+filename, site, target, command, snapshot, date or digest. Expand a filename
+to see recorded metadata. Site, revision, target and source depend on the
+job. Legacy files have no inferred provenance. **Regenerate** prepares an
+HTML report from an associated history snapshot whose file metadata still
+matches. Review the baseline and output options in Workflows before running.
+A regenerated report may differ after configuration or software changes.
+**Prepare report** also works independently of source associations.
+
+CLI and Web jobs record SHA-256 and metadata in `.artifacts.sqlite3` after
+writing supported outputs. A new job writing the same name replaces the
+entry. Index failures leave the job result intact. Listing uses file stats.
+Click **Verify** to read the current bytes and optionally enter an independent
+64-digit hexadecimal SHA-256. For ZIPs this also checks the evidence manifest
+and member digests without extracting files. Ordinary ZIP archives are
+unsupported.
+
+| State | Interpretation |
+| --- | --- |
+| unchecked | No integrity reference or check yet. |
+| recorded | A job or first local check established a reference digest. |
+| verified | The last check matched an existing reference or supplied digest. |
+| changed | File metadata changed since recording or checking. Verify again. |
+| mismatch | The bytes disagree with a supplied or recorded digest. The recorded digest is preserved. |
+| invalid | The ZIP failed evidence validation. |
+
+A local match cannot establish origin or detect an attacker who replaces
+both file and index. Keep independent digests separately. A displayed
+result reflects the last check. Verify again before relying on a file.
+
+Storage totals include archived files and exclude history and the index.
+**Archive** moves an entry to the Archived view after confirmation. **Restore**
+returns it to Active. Neither moves the file or protects it from overwrite.
+There is no automatic report purge. Snapshot retention can remove a source
+independently. For permanent deletion, archive a job-generated output,
+verify it, click **Delete** and type its exact filename. The server checks
+the file version and digest again. Legacy files cannot be deleted here.
+
+The authenticated API lists files at `GET /api/artifacts`. Use the returned
+`name` and `version` as query parameters for `GET /api/artifacts/download`
+or JSON fields for `POST /api/artifacts` with `action` set to `verify`
+(optional `expected`), `archive`, `restore` or `delete` (required `confirmation`).
+Refresh after a version conflict (HTTP 409).
 
 #### Managed site YAML
 

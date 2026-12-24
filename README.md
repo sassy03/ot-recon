@@ -306,11 +306,19 @@ python -m ot_recon.webapp.server
 
 The dashboard opens on **Overview** with the latest saved host counts and
 recent history. Select a bar to inspect that snapshot in **Asset explorer**.
-Use **Historical trends** to filter by source and target, **Reports** to
-prepare or download HTML files, and **Settings** to choose the theme,
+Use **Historical trends** to filter by source and target, **Reports & evidence** to
+search, verify and download HTML, JSON, CSV and evidence ZIP files, and **Settings** to choose the theme,
 startup page, history window and table size. **Workflows & jobs** retains
 the command forms, logs and current results. Browsing the dashboard
 does not launch collection jobs.
+
+The **Report and Evidence Center** indexes files directly in the output
+folder. Use a dedicated output directory because existing exports there
+are visible to authenticated users. Expand a filename for provenance and
+SHA-256 details. **Verify** accepts an independent digest. Without one,
+the first check on a legacy file records a local reference. **Archive**
+keeps the file on disk. See the [operator guide](docs/DOCUMENTATION.md#report-and-evidence-center)
+for verification limits, regeneration and deletion.
 
 Under **Settings > Site configurations**, create or import a YAML override.
 Use the structured fields or YAML editor, then **Validate and preview**.
