@@ -45,13 +45,32 @@
     </section>
   </div>
   <div id="explorer" hidden>
-    <section>
-      <header><h2>Snapshot inventory</h2><button id="registry">Open site registry</button></header>
+    <div class="actions">
+      <button id="show-snapshot">Snapshot inventory</button>
+      <button id="show-registry">Persistent assets</button>
+    </div>
+    <section id="persistent-assets" hidden>
+      <header><h2>Persistent assets</h2><button id="registry">Prepare registry workflow</button></header>
+      <div class="filters">
+        <label>Registry site<select id="registry-site"></select></label>
+        <label>View<select id="registry-view">
+          <option value="all">All assets</option><option value="active">Active assets</option>
+          <option value="retired">Retired assets</option><option value="unlinked">Unlinked assets</option>
+          <option value="conflicts">Identity conflicts</option>
+          <option value="pending">Unresolved observations</option>
+        </select></label>
+      </div>
+      <p id="registry-status" role="status"></p>
+      <div id="registry-list"></div>
+      <div id="registry-detail" tabindex="-1"></div>
+    </section>
+    <section id="snapshot-assets">
+      <header><h2>Snapshot inventory</h2><button id="link-snapshot">Prepare reconciliation</button></header>
       <div class="filters">
         <label>Snapshot<select id="explore-source"></select></label>
         <label>Severity<select id="severity"><option value="">All severities</option></select></label>
       </div>
-      <p class="hint">Observations belong to one snapshot. Use the site registry for persistent identities and timelines.</p>
+      <p class="hint">Observations belong to one snapshot. Reconcile a saved snapshot to add observations to a registry site.</p>
       <div id="explore-result"></div>
     </section>
   </div>
@@ -442,6 +461,7 @@
 <script src="/static/commands.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/workspace.js"></script>
+<script src="/static/registry.js"></script>
 <script src="/static/dashboard.js"></script>
 <script src="/static/settings.js"></script>
 </body>

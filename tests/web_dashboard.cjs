@@ -66,6 +66,7 @@ const context = {
 };
 vm.runInNewContext(read("workspace.js"), context);
 context.prepare = (command,args) => { prepared = {command,args}; };
+vm.runInNewContext(read("registry.js"), context);
 vm.runInNewContext(read("dashboard.js"), context);
 const find = (id, tag) => [...$(id).walk()].filter(el => el.tag === tag);
 async function test() {
@@ -95,6 +96,7 @@ async function test() {
   resume({hosts:[]});
   await pending;
   assert.equal(find("explore-result","tbody")[0].children.length, 2);
+  await registryTest();
   context.navigate("reports");
   await context.loadArtifacts();
   $("prepare-report").onclick();
@@ -152,6 +154,61 @@ async function test() {
   await context.loadDashboard();
   assert($("prepare-report").disabled);
   assert.equal(find("metrics","strong")[0].textContent, "-");
+}
+async function registryTest() {
+  const api = context.api;
+  const id = "ASSET-000004";
+  const row = {observation:12, ip:"<img>", candidates:[id], events:[{kind:"observed"}],
+    evidence:{firmware:"01", protocol_evidence:{s7:{}}}};
+  const data = {site:"a", assets:[{id, status:"retired", protocols:["s7"]}], pending:[row], conflicts:[row]};
+  const detail = {site:"a", id, latest:row, timeline:[row,{...row, observation:15}], journal:[],
+    register:{observation:15, findings:[{detail:{finding:"<img>"}, finding:"key", last_observed:12}]}};
+  const button = (name, parent="registry-detail") => find(parent,"button").find(b => b.textContent === name);
+  const view = name => { $("registry-view").value = name; $("registry-view").onchange(); };
+  let stale;
+  context.api = async url => {
+    if (url === "/api/registry") return {sites:[{site:"a", runs:2},{site:"b", runs:1}]};
+    if (url === "/api/registry?site=b") return {...data, site:"b", assets:[], conflicts:[], pending:[]};
+    if (url.endsWith("&id=" + id)) return stale ? new Promise(resolve => { stale = resolve; }) : detail;
+    assert.equal(url, "/api/registry?site=a");
+    return data;
+  };
+  await $("show-registry").onclick();
+  view("active");
+  assert(!button("Inspect","registry-list"));
+  view("retired");
+  await button("Inspect","registry-list").onclick();
+  for (const title of ["Observed protocols","Firmware history","Evidence provenance","Operator decisions",
+                       "Lifecycle timeline","Identity","Risk register"]) button(title).onclick();
+  assert(!find("registry-detail","img").length);
+  button("Decide").onclick();
+  assert.equal(prepared.args.observation,15);
+  assert.equal(prepared.args.finding,"key");
+  assert.equal(prepared.args["asset-id"],id);
+  view("conflicts");
+  button("Review","registry-list").onclick();
+  const picker = find("registry-detail","select")[0];
+  assert(button("Associate").disabled);
+  picker.value = id;
+  picker.onchange();
+  button("Associate").onclick();
+  assert.equal(prepared.args["asset-action"],"confirm");
+  assert.equal(prepared.args.observation,12);
+  assert.equal(prepared.args.site,"a");
+  view("pending");
+  button("Review","registry-list").onclick();
+  button("Create separate asset").onclick();
+  assert.equal(prepared.args["asset-id"],"");
+  view("all");
+  stale = true;
+  const pending = button("Inspect","registry-list").onclick();
+  $("registry-site").value = "b";
+  await $("registry-site").onchange();
+  stale(detail);
+  await pending;
+  assert(!$("registry-detail").children.length);
+  context.api = api;
+  await $("show-snapshot").onclick();
 }
 async function settingsTest() {
   context.navigate("settings");

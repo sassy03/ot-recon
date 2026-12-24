@@ -85,7 +85,7 @@ function table(title, columns, rows, cells, container = $("workspace")) {
   container.append(heading, label, scroll, more);
 }
 
-function compareRows(rows) {
+function compareRows(rows, container = $("workspace")) {
   if (rows.length < 2) return;
   const box = element("div", undefined, "comparison");
   for (const [label, index] of [["Earlier", 0], ["Later", rows.length - 1]]) {
@@ -103,7 +103,7 @@ function compareRows(rows) {
     panel.append(picker, view);
     box.append(panel);
   }
-  $("workspace").append(element("h3", "Compare observations"), box);
+  container.append(element("h3", "Compare observations"), box);
 }
 
 function renderWorkspace(command, data, artifacts = []) {

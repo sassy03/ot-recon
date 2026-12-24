@@ -81,6 +81,8 @@ function invalidateDashboard() {
 
 async function loadDashboard() {
   const current = ++revision;
+  resetRegistry();
+  $("link-snapshot").disabled = true;
   requestId++;
   $("dashboard-status").textContent = "Reading local history...";
   for (const id of ["metrics","recent-chart","latest-actions","chart","trend-table","report-table","explore-result"]) {
@@ -104,7 +106,7 @@ async function loadDashboard() {
       if (snapshots.some(r => r.name === previous)) select.value = previous;
       select.disabled = !snapshots.length;
     }
-    $("prepare-report").disabled = !snapshots.length;
+    $("link-snapshot").disabled = $("prepare-report").disabled = !snapshots.length;
     const series = $("series");
     const selected = series.value;
     series.replaceChildren();
@@ -140,7 +142,7 @@ function paintPage() {
       if (latest.unrated) $("latest-actions").append(element("p", "Hosts without a recognized severity: " + latest.unrated));
       $("latest-actions").append(snapshotActions(latest.path));
     }
-  } else if (page === "explorer") loadInventory();
+  } else if (page === "explorer") showExplorer(!$("persistent-assets").hidden);
   else if (page === "trends") paintTrends();
   else if (page === "reports") loadArtifacts(reports);
 }
@@ -212,6 +214,7 @@ function chart(box, rows) {
 }
 
 function explore(name) {
+  $("persistent-assets").hidden = true;
   $("explore-source").value = name;
   $("severity").value = "";
   navigate("explorer");
@@ -325,7 +328,10 @@ $("prepare-report").onclick = () => {
   }
 };
 $("prepare-demo").onclick = () => prepare("demo");
-$("registry").onclick = () => prepare("assets", {"asset-action":"list"});
+$("link-snapshot").onclick = () => {
+  const row = catalog?.snapshots.find(r => r.name === val("explore-source"));
+  if (row) prepare("assets", {"asset-action":"reconcile", snapshot:row.path, keep:""});
+};
 $("explore-source").onchange = loadInventory;
 $("series").onchange = paintTrends;
 $("reload").onclick = invalidateDashboard;
