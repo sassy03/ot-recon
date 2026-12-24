@@ -13,7 +13,7 @@ function choices(id) {
   const select = html.split('<select id="' + id + '">')[1].split("</select>")[0];
   return [...select.matchAll(/<option(?: value="([^"]+)")?[^>]*>([^<]*)/g)].map(m => m[1] || m[2]);
 }
-const ctx = {document:{getElementById:id => controls[id]}, URLSearchParams, location:{search:""}};
+const ctx = {document: {addEventListener() {}, getElementById:id => controls[id]}, URLSearchParams, location:{search:""}};
 controls.command.value = "scan";
 vm.runInNewContext(read("commands.js"), ctx);
 vm.runInNewContext(read("app.js"), ctx);
@@ -40,6 +40,7 @@ for (const [command, fields] of Object.entries(spec)) {
         controls[f.id].checked = true;
         controls[f.id].value = f.choices?.at(-1) || "4";
       }
+      controls["report-name"].value = alternate ? "sample" : "";
       controls.nvd.value = alternate ? "refresh" : "live";
       controls["dry-run"].checked = alternate;
       controls.nodiff.checked = alternate;

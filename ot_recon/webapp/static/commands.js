@@ -17,6 +17,11 @@ const COMMAND_FIELDS = {
     {"id": "dry-run", "flag": "--dry-run", "default": false, "help": "Show exactly what would be run - no packets sent, no files written.", "switch": true},
     {"id": "snmp-inventory", "flag": "--snmp-inventory", "default": null, "help": "Attach existing SNMP monitoring records from local JSON by IP. No additional requests."},
     {"id": "deep", "flag": "--deep", "default": null, "help": "Enable deep active OT protocol inspection (CIP Backplane Chassis enumeration, Siemens S7comm keyswitch & SZL security levels, Modbus TCP MEI device identification). Default: from config (false by default for standard/gentle operation).", "switch": true},
+    {"id": "report-name", "flag": "--report-name", "default": null, "help": "Custom filename for exported report(s) without extension (saved under output/<name>.<ext>). Default: timestamped name (output/report_YYYYMMDD_HHMMSS.<ext>)."},
+    {"id": "verbose", "flag": "--verbose", "default": false, "help": "Show detailed scan output", "switch": true},
+    {"id": "cve-timeout", "flag": "--cve-timeout", "default": null, "help": "Per-request HTTP timeout in seconds for live NVD API lookups (default: from config, 30s)."},
+    {"id": "webhook", "flag": "--webhook", "default": null, "help": "Send changes only to a named server destination. Events can contain sensitive inventory data."},
+    {"id": "webhook-timeout", "flag": "--webhook-timeout", "default": 5.0, "help": "Timeout for the webhook POST (default: 5s)."},
   ],
   tags: [
     {"id": "target", "flag": null, "default": null, "help": "Single controller IPv4 address", "required": true},
@@ -37,6 +42,11 @@ const COMMAND_FIELDS = {
     {"id": "config", "flag": "--config", "default": null, "help": "Path to a site config.yaml overriding the bundled defaults."},
     {"id": "outfile", "flag": "--outfile", "default": null, "help": "Base output path for exports (extension is added per format)."},
     {"id": "format", "flag": "--format", "default": null, "help": "Export format. 'table' (default) prints to the console only.", "choices": ["table", "json", "csv", "html", "all"]},
+    {"id": "report-name", "flag": "--report-name", "default": null, "help": "Name the report run; written into the output directory unless a path is given."},
+    {"id": "verbose", "flag": "--verbose", "default": false, "help": "Show detailed CVE correlation output.", "switch": true},
+    {"id": "cve-timeout", "flag": "--cve-timeout", "default": null, "help": "Per-request HTTP timeout in seconds for live NVD API lookups (default: from config, 30s)."},
+    {"id": "webhook", "flag": "--webhook", "default": null, "help": "Send changes only to a named server destination. Events can contain sensitive inventory data."},
+    {"id": "webhook-timeout", "flag": "--webhook-timeout", "default": 5.0, "help": "Timeout for the webhook POST (default: 5s)."},
   ],
   history: [
     {"id": "limit", "flag": "--limit", "default": 20, "help": "Max number of snapshots to list, most recent first (default: 20)"},
@@ -52,6 +62,8 @@ const COMMAND_FIELDS = {
     {"id": "latest", "flag": "--latest", "default": null, "help": "Newer snapshot to compare to (default: most recent)"},
     {"id": "threshold", "flag": "--fail-on", "default": "none", "help": "Exit 3 when drift reaches this severity (for scheduled runs / CI gates).", "choices": ["none", "low", "medium", "high", "critical"]},
     {"id": "format", "flag": "--format", "default": "text", "help": "Output as text lines (default), JSON, or CSV event rows.", "choices": ["text", "json", "csv"]},
+    {"id": "webhook", "flag": "--webhook", "default": null, "help": "Send changes only to a named server destination. Events can contain sensitive inventory data."},
+    {"id": "webhook-timeout", "flag": "--webhook-timeout", "default": 5.0, "help": "Timeout for the webhook POST (default: 5s)."},
   ],
   assets: [
     {"id": "asset-action", "flag": null, "default": null, "help": "", "choices": ["list", "show", "timeline", "conflicts", "reconcile", "confirm", "separate", "unlink", "retire", "risks", "criticality", "disposition", "fleet", "runs", "import", "approve", "compare", "baselines", "revoke", "export"], "required": true},

@@ -1296,6 +1296,61 @@ holds workspace preferences only.
   or an `approved:name` baseline with an optional newer file. Review limitations
   before interpreting missing observations as removals.
 
+#### Report options
+
+**Active scan** and **Analyze capture** support a detailed job log and a
+per-request NVD timeout in whole seconds (1 to 3600). A blank field inherits
+the configured timeout. Setting a timeout alone does not enable online
+lookup. The two workflows remember these settings separately while the page
+is open. Review the selected configuration and run overrides before starting.
+
+For file exports, enter a **Report name** without an extension to save under
+the output root, or leave it blank to choose an export base path. An explicit
+name hides the path and takes precedence. Table format ignores both fields
+and still saves history unless disabled. When inheriting the format, the
+effective configuration determines whether export files are written.
+
+For **Review drift**, select text, CSV or JSON. **Save drift** renders the
+completed job's verdict in that format without rerunning the comparison or
+sending another notification. The full JSON result remains available.
+The authenticated endpoint `GET /api/jobs/<job_id>/drift-export` serves an
+attachment for completed drift jobs in the current server session. CSV
+includes event rows. Review comparison limitations in the job outcome.
+
+#### Web notifications
+
+Before starting the server, set `OT_RECON_WEBHOOKS` in its environment to a
+JSON object mapping destination names to approved HTTPS endpoints. Example
+with a placeholder destination
+
+```json
+{"operations":"https://alerts.example.invalid/drift"}
+```
+
+Restart the web server after changing this value. Names must start with an
+ASCII letter or digit and contain up to 64 letters, digits, hyphens or
+underscores. Keep real URLs and credentials outside site YAML and source
+control. URLs with embedded user information or fragments are rejected.
+The server does not follow redirects for named deliveries.
+
+- The selector defaults to off. For scan and capture jobs, provide an explicit
+  baseline. Dry runs do not send notifications. For drift, the usual default
+  comparison is available. Choose a destination for each job.
+- Delivery can include sensitive addresses and event details. Any drift
+  event is eligible regardless of the severity threshold. An empty event
+  list skips delivery. The outcome reports `sent`, `skipped` or `failed` when
+  delivery is evaluated. A delivery error does not change the verdict or
+  discard the assessment. Delivery timeout defaults to 5 seconds.
+- Authenticated `GET /api/notifications` returns names and policy status.
+  When the variable is set, web job requests must use a configured name
+  with `--webhook`. An empty object disables web delivery. Malformed settings
+  block delivery and show a configuration error. Leaving the variable
+  **unset** preserves legacy URL-based direct API requests and leaves the
+  browser selector empty. Set it explicitly to enforce an allowlist.
+  The CLI retains its existing direct URL behavior.
+- Web API timeouts must be positive and no greater than 3600 seconds.
+  The web service stores no raw argument list for jobs with webhooks.
+
 #### Command parity and job outcomes
 
 **Workflow options** shows help for the selected form. The sidebar shows

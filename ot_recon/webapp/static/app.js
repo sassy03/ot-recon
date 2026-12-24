@@ -48,9 +48,12 @@ function syncForm() {
     if (FORMATS[previousCommand]) {
       savedOutput.set(previousCommand, {
         format: val("format"), path: val("outfile"), skip: $("no-history").checked,
-        threshold: val("threshold")
+        threshold: val("threshold"), report: val("report-name"), verbose: $("verbose").checked,
+        timeout: val("cve-timeout"), nvd: val("nvd")
       });
     }
+    $("webhook").value = "";
+    $("webhook-timeout").value = "";
     if (formats) {
       const choices = assessment ? ["", ...formats] : formats;
       $("format").innerHTML = choices.map(f =>
@@ -58,6 +61,10 @@ function syncForm() {
       const output = savedOutput.get(command);
       $("format").value = output?.format ?? choices[0];
       $("outfile").value = output?.path ?? "";
+      $("report-name").value = output?.report ?? "";
+      $("verbose").checked = output?.verbose ?? false;
+      $("cve-timeout").value = output?.timeout ?? "";
+      $("nvd").value = output?.nvd ?? "";
       $("no-history").checked = output?.skip ?? false;
       const threshold = COMMAND_FIELDS[command].find(f => f.id === "threshold");
       if (threshold) {
@@ -83,11 +90,19 @@ function syncForm() {
   const custom = command === "scan" && val("profile") === "custom";
   $("custom-profile").required = custom;
   if (!custom) visible.delete("custom-profile-row");
-  if (val("format") === "table") visible.delete("outfile-row");
+  if (val("format") === "table") {
+    visible.delete("outfile-row");
+    visible.delete("report-name-row");
+  } else if (assessment && val("report-name")) {
+    visible.delete("outfile-row");
+  }
   if (command === "report" && $("nodiff").checked) visible.delete("baseline-row");
   if (assessment && (!val("baseline") || (command === "scan" && $("dry-run").checked))) {
     visible.delete("threshold-row");
+    visible.delete("webhook-row");
+    $("webhook").value = "";
   }
+  if (!val("webhook")) visible.delete("webhook-timeout-row");
   const pack = command === "evidence" && $("evidence-action").value === "pack";
 
 
@@ -290,6 +305,7 @@ function showOutcome(outcome) {
   const notes = [...(outcome.limitations || []), ...(outcome.coverage_gaps || [])];
   const summary = [messages[outcome.state] || outcome.state];
   if (outcome.threshold && outcome.threshold !== "none") summary.push("Threshold " + outcome.threshold);
+  if (outcome.notification) summary.push("Notification " + outcome.notification);
   if (outcome.worst) summary.push("Highest severity " + outcome.worst);
   if (outcome.exit_code != null) summary.push("Exit code " + outcome.exit_code);
   box.className = notes.length || outcome.exit_code ? "attention" : "";
@@ -326,6 +342,12 @@ async function poll(jobId) {
     showOutcome(result.outcome || result.result?.outcome);
     if (result.result) {
       if (result.result.command === "review") $("note").value = "";
+      if (result.result.command === "drift") {
+        const format = result.result.output_format;
+        $("drift-download").hidden = false;
+        $("drift-download").textContent = "Save drift " + format.toUpperCase();
+        $("drift-download").onclick = () => saveDrift(jobId, format);
+      }
       showReview(result.result.data, result.result.artifacts);
       renderWorkspace(result.result.command, result.result.data, result.result.artifacts);
       const text = JSON.stringify(result.result.data, null, 2) ?? "null";
@@ -354,6 +376,8 @@ function resetJob(id = null) {
   $("logs").open = true;
   $("raw").open = true;
   $("workspace").replaceChildren();
+  $("drift-download").hidden = true;
+  $("drift-download").onclick = null;
   $("download").hidden = true;
   $("download").onclick = null;
   $("result-box").hidden = true;
@@ -378,6 +402,10 @@ $("job-form").addEventListener("submit", async (e) => {
     }
     const started = await api("/api/jobs", { method: "POST", body: JSON.stringify(body) });
     currentJobId = started.id;
+    if (val("webhook")) {
+      $("webhook").value = "";
+      syncForm();
+    }
     $("job-id").textContent = started.id;
     $("job-status").textContent = started.status;
     $("cancel").disabled = false;
@@ -409,10 +437,10 @@ for (const id of ["command", "asset-action", "evidence-action"]) {
     syncForm();
   });
 }
-for (const id of ["asset-format", "format", "profile", "dry-run", "nodiff", "managed-site"]) {
+for (const id of ["asset-format", "format", "profile", "dry-run", "nodiff", "managed-site", "webhook"]) {
   $(id).addEventListener("change", syncForm);
 }
-for (const id of ["from", "to", "baseline"]) $(id).addEventListener("input", syncForm);
+for (const id of ["from", "to", "baseline", "report-name"]) $(id).addEventListener("input", syncForm);
 $("app-version").textContent = "v" + APP_VERSION;
 $("system-info").ontoggle = async () => {
   if (!$("system-info").open) return;
@@ -422,6 +450,40 @@ $("system-info").ontoggle = async () => {
       .map(([name, installed]) => name + (installed ? " available" : " missing")).join(" / ");
   } catch (err) { $("packages").textContent = err.message; }
 };
+async function loadDestinations() {
+  const picker = $("webhook");
+  try {
+    const {names, error} = await api("/api/notifications");
+    for (const name of names) {
+      const option = document.createElement("option");
+      option.value = name;
+      option.textContent = name;
+      picker.append(option);
+    }
+    $("notification-note").textContent = error || (names.length
+      ? "Sends drift events, including device details, regardless of threshold."
+      : "No named destinations configured.");
+  } catch {
+    $("notification-note").textContent = "Notification destinations unavailable.";
+  }
+}
+
+async function saveDrift(jobId, format) {
+  try {
+    const response = await fetch(`/api/jobs/${jobId}/drift-export`, {headers:{"X-OT-Token":token}});
+    if (!response.ok) throw new Error("Drift export unavailable.");
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(await response.blob());
+    link.download = "drift-" + jobId + "." + (format === "text" ? "txt" : format);
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  } catch (err) {
+    $("logs").open = true;
+    appendLog(err.message);
+  }
+}
+
+document.addEventListener("DOMContentLoaded", loadDestinations);
 $("state").addEventListener("change", syncForm);
 $("history-action").addEventListener("change", syncForm);
 $("action").addEventListener("change", () => {

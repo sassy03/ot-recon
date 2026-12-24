@@ -10,7 +10,7 @@ for (const [, row, id] of read("index.html").matchAll(/<label id="([^"]+)"[^>]*>
 }
 fields.command.value = "history";
 fields["history-action"].value = "list";
-const context = {document: {getElementById: id => fields[id]}, URLSearchParams, location: {search: ""}};
+const context = {document: {addEventListener() {}, getElementById: id => fields[id]}, URLSearchParams, location: {search: ""}};
 vm.runInNewContext(read("commands.js"), context);
 vm.runInNewContext(read("app.js"), context);
 assert.deepEqual([...context.buildArgs()], ["--limit", "20"]);
@@ -307,3 +307,30 @@ fields.command.value = "evidence";
 fields["evidence-action"].value = "verify";
 context.syncForm();
 assert(fields["snapshot-row"].hidden && fields["out-row"].hidden);
+
+fields.command.value = "passive";
+context.syncForm();
+fields.format.value = "all";
+fields["report-name"].value = "line one";
+fields["cve-timeout"].value = "12";
+fields.verbose.checked = true;
+fields.outfile.value = "stale";
+fields.baseline.value = "approved:line1";
+fields.webhook.value = "ops";
+fields["webhook-timeout"].value = "6";
+context.syncForm();
+const configured = [...context.buildArgs()];
+for (const arg of ["--report-name", "line one", "--verbose", "--cve-timeout", "12",
+                   "--webhook", "ops", "--webhook-timeout", "6"]) assert(configured.includes(arg));
+assert(!configured.includes("--outfile"));
+fields.baseline.value = "";
+fields.format.value = "table";
+context.syncForm();
+assert(!context.buildArgs().some(a => a.startsWith("--webhook") || a === "--report-name"));
+fields.command.value = "scan";
+context.syncForm();
+assert.equal(fields.verbose.checked, false);
+assert.equal(fields["cve-timeout"].value, "");
+assert.equal(fields.webhook.value, "");
+context.showOutcome({state:"threshold_met", exit_code:3, notification:"failed"});
+assert(fields.outcome.textContent.includes("Notification failed"));

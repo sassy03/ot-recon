@@ -333,6 +333,8 @@
       if (command !== "tags") {
         if (val("format")) overrides["output.format"] = val("format");
         if (val("format") !== "table" && val("outfile")) overrides["output.outfile"] = val("outfile");
+        if (!$("report-name").disabled && val("report-name")) overrides["output.outfile"] = val("report-name") + " (output folder)";
+        if (val("cve-timeout")) overrides["cve.request_timeout"] = Number(val("cve-timeout"));
         if (val("nvd")) overrides["cve.live_lookup"] = val("nvd") === "refresh" ? "On, refresh" : true;
       }
       if (command === "scan" && val("profile")) {
@@ -348,6 +350,9 @@
       box.replaceChildren(element("p", saved.name + " / revision " + revision));
       if (command !== "passive" && val("scope")) box.append(element("p", "Additional scope restriction: " + val("scope")));
       if (command === "scan" && val("exclude")) box.append(element("p", "Additional exclusions: " + val("exclude")));
+      if (!$("webhook").disabled && val("webhook")) {
+        box.append(element("p", "Drift destination: " + val("webhook") + " / " + (val("webhook-timeout") || "5") + " seconds"));
+      }
       if (command !== "tags" && $("no-history").checked) box.append(element("p", "Snapshot storage disabled for this run."));
       table("Run settings", ["Setting", "Value", "Source"], rows, r => {
         const value = overrides[r.field] ?? r.value;

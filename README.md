@@ -340,6 +340,13 @@ The workflow menu covers `scan`, `tags`, `passive`, `history`, `diff`, `drift`,
 reopens a running or completed job after a page refresh. The lab harness
 and some advanced CLI options remain outside the web UI.
 
+For scan and capture reports, choose a file format and enter a report name
+or an export path. Detailed logging and NVD timeouts can be set per workflow.
+Completed drift jobs offer the selected text, JSON or CSV download alongside
+the full result JSON. **Send drift events to** lists server-approved names.
+See [web notifications](docs/DOCUMENTATION.md#web-notifications) for
+`OT_RECON_WEBHOOKS`, delivery behavior and API compatibility.
+
 Expand **Workflow options** for help from the shared command definitions.
 **Settings > Optional Python packages** shows which integrations the server
 can locate. See [command parity and job outcomes](docs/DOCUMENTATION.md#command-parity-and-job-outcomes)

@@ -8,14 +8,16 @@ from ot_recon import __version__
 from ot_recon.main import build_parser
 
 # Ordered argparse destinations. New CLI switches require explicit classification.
+ALERT_FIELDS = "webhook webhook_timeout"
+REPORT_FIELDS = f"report_name verbose cve_timeout {ALERT_FIELDS}"
 FORM = {
     "scan": ("compare fail_on_drift no_history cve_live cve_refresh target scope config outfile "
-             "format profile exclude dry_run snmp_inventory deep_inspection"),
+             "format profile exclude dry_run snmp_inventory deep_inspection " + REPORT_FIELDS),
     "tags": "target scope config out format vendor values",
-    "passive": "compare fail_on_drift no_history cve_live cve_refresh pcap config outfile format",
+    "passive": "compare fail_on_drift no_history cve_live cve_refresh pcap config outfile format " + REPORT_FIELDS,
     "history": "limit migrate out",
     "diff": "from_snapshot to_snapshot",
-    "drift": "baseline latest fail_on format",
+    "drift": "baseline latest fail_on format " + ALERT_FIELDS,
     "assets": ("action site id snapshot observation out format mapping keep run name bundle sha256 "
                "level finding state owner until note"),
     "review": "action name snapshot note start end ip kind window_id event",
@@ -26,10 +28,8 @@ FORM = {
 COMMANDS = tuple(FORM)
 # Preserve pre-existing direct API clients without generating new browser controls.
 API_ONLY = {
-    "scan": "verbose udp workers report_name webhook webhook_timeout cve_timeout force include_self",
-    "passive": "report_name verbose cve_timeout webhook webhook_timeout",
+    "scan": "udp workers force include_self",
     "tags": "port slot program max_value_tags db no_blocks timeout force",
-    "drift": "webhook webhook_timeout",
 }
 CLI_ONLY = {"poc"}
 
@@ -70,6 +70,8 @@ def manifest():
             flag = arg.option_strings[0] if arg.option_strings else None
             control = CONTROLS.get(f"{name}.{arg.dest}", CONTROLS.get(arg.dest, (flag or arg.dest).lstrip("-")))
             field = {"id": control, "flag": flag, "default": arg.default, "help": arg.help or ""}
+            if arg.dest == "webhook":
+                field["help"] = "Send changes only to a named server destination. Events can contain sensitive inventory data."
             if arg.choices:
                 field["choices"] = list(arg.choices)
             if arg.nargs == 0:
