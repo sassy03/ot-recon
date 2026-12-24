@@ -142,7 +142,46 @@ function paintPage() {
     }
   } else if (page === "explorer") loadInventory();
   else if (page === "trends") paintTrends();
-  else if (page === "reports") {
+  else if (page === "reports") loadArtifacts(reports);
+}
+
+let libraryRequest = 0;
+async function loadArtifacts(reports = catalog.reports) {
+  const ticket = ++libraryRequest;
+  const current = revision;
+  const container = $("report-table");
+  const fields = ["collection", "format", "integrity"].map(key => $("artifact-" + key));
+  for (const field of fields) field.onchange = null;
+  container.replaceChildren();
+  $("artifact-storage").textContent = "Reading output files...";
+  try {
+    const data = await api("/api/artifacts");
+    if (ticket !== libraryRequest || current !== revision || page !== "reports") return;
+    const rows = data.artifacts;
+    if (!rows) throw new Error("Artifact API unavailable.");
+    const total = rows.reduce((sum, row) => sum + row.bytes, 0);
+    const archived = rows.filter(row => row.archived).length;
+    $("artifact-storage").textContent = rows.length + " files / " + total.toLocaleString() +
+      " B including " + archived + " archived. Archiving keeps files on disk. No automatic deletion.";
+    function render() {
+      const collection = val("artifact-collection") || "active";
+      const format = val("artifact-format"), integrity = val("artifact-integrity");
+      const selected = rows.filter(row =>
+        (collection === "all" || row.archived === (collection === "archived")) &&
+        (!format || row.format === format) && (!integrity || row.status === integrity));
+      container.replaceChildren();
+      table("Artifacts", ["File / metadata", "Source", "Modified (local)", "Size", "Integrity", "Actions"],
+        selected, row => [details(row.name, row),
+          [row.command, row.site, row.snapshot].filter(Boolean).join(" / ") || "Unknown",
+          new Date(row.modified).toLocaleString(), row.bytes.toLocaleString() + " B",
+          row.status + (row.archived ? " (archived)" : ""), artifactActions(row)], container);
+      if (!selected.length) container.append(element("p", "No files in this selection."));
+    }
+    for (const field of fields) field.onchange = render;
+    render();
+  } catch (err) {
+    if (ticket !== libraryRequest || current !== revision || page !== "reports") return;
+    $("artifact-storage").textContent = err.message + " Showing HTML downloads only.";
     const box = $("report-table");
     box.replaceChildren();
     table("Report library", ["File", "Modified (local)", "Size", "Action"], reports,
@@ -222,11 +261,51 @@ async function loadInventory() {
   }
 }
 
-async function downloadReport(name) {
+function artifactActions(row) {
+  const actions = {
+    Download: () => downloadReport(row.name, row.version),
+    Verify: () => changeArtifact(row, "verify"),
+  };
+  if (row.source_path) actions.Regenerate = () => {
+    $("nodiff").checked = false;
+    prepare("report", {snapshot:row.source_path, baseline:""});
+  };
+  if (row.archived) {
+    actions.Restore = () => changeArtifact(row, "restore");
+    if (row.generated && row.status === "verified") actions.Delete = () => changeArtifact(row, "delete");
+  } else actions.Archive = () => changeArtifact(row, "archive");
+  return buttons(actions);
+}
+
+async function changeArtifact(row, action) {
+  const status = $("download-status");
+  const body = {name:row.name, version:row.version, action};
+  if (action === "verify") {
+    const digest = prompt("Optional trusted SHA-256 for " + row.name + ". Leave blank for local checks.");
+    if (digest === null) return;
+    if (digest.trim()) body.expected = digest.trim();
+  } else if (action === "delete") {
+    body.confirmation = prompt("Permanently delete this file? Type its exact name: " + row.name);
+    if (body.confirmation !== row.name) return;
+  } else if (action === "archive" && !confirm("Archive " + row.name + " in the library?")) return;
+  status.textContent = "Processing " + row.name + "...";
+  try {
+    const result = await api("/api/artifacts", {method:"POST", body:JSON.stringify(body)});
+    status.textContent = row.name + " / " + (action === "archive" ? "archived" :
+      action === "restore" ? "restored" : result.status) +
+      (action === "verify" && result.manifest_valid ? " / ZIP manifest valid" : "");
+    if (action === "delete") invalidateDashboard();
+    else if (page === "reports" && catalog) await loadArtifacts();
+  } catch (err) { status.textContent = err.message; }
+}
+
+async function downloadReport(name, version) {
   const status = $("download-status");
   status.textContent = "Preparing download...";
   try {
-    const response = await fetch("/api/dashboard/report?name=" + encodeURIComponent(name),
+    const url = version ? "/api/artifacts/download?name=" + encodeURIComponent(name) +
+      "&version=" + encodeURIComponent(version) : "/api/dashboard/report?name=" + encodeURIComponent(name);
+    const response = await fetch(url,
       {headers:{"X-OT-Token":token}});
     if (!response.ok) throw new Error("Report unavailable. Refresh the dashboard.");
     const link = element("a");

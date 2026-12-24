@@ -13,7 +13,7 @@
     <a href="#overview">Overview</a>
     <a href="#explorer">Asset explorer</a>
     <a href="#trends">Historical trends</a>
-    <a href="#reports">Reports</a>
+    <a href="#reports">Reports &amp; evidence</a>
     <a href="#workflows">Workflows &amp; jobs</a>
     <a href="#settings">Settings</a>
   </nav>
@@ -76,7 +76,22 @@
       <p class="hint">Review output and baseline options in Workflows before starting.</p>
     </section>
     <section>
-      <p class="hint">HTML files directly in the output folder. Treat downloads as sensitive.</p>
+      <h2>Report and Evidence Center</h2>
+      <p id="artifact-storage"></p>
+      <div class="filters">
+        <label>Collection<select id="artifact-collection">
+          <option value="active">Active</option><option value="archived">Archived</option>
+          <option value="all">All files</option></select></label>
+        <label>Format<select id="artifact-format"><option value="">All formats</option>
+          <option value="html">HTML</option><option value="json">JSON</option>
+          <option value="csv">CSV</option><option value="zip">Evidence ZIP</option></select></label>
+        <label>Integrity<select id="artifact-integrity"><option value="">All states</option>
+          <option>unchecked</option><option>recorded</option><option>verified</option>
+          <option>changed</option><option>mismatch</option><option>invalid</option></select></label>
+      </div>
+      <p class="hint">Search file names, sites, snapshots and digests below. Verify checks ZIP members
+        and compares SHA-256. Without a known digest, the first check records one locally.
+        Treat downloads as sensitive.</p>
       <p id="download-status" role="status"></p>
       <div id="report-table"></div>
     </section>

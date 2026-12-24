@@ -96,12 +96,51 @@ async function test() {
   await pending;
   assert.equal(find("explore-result","tbody")[0].children.length, 2);
   context.navigate("reports");
+  await context.loadArtifacts();
   $("prepare-report").onclick();
   assert.equal(prepared.args.snapshot, "files/2.json");
   await find("report-table","button").find(b => b.textContent === "Download").onclick();
   assert.equal(download.url, "/api/dashboard/report?name=sample%20one.html");
   assert.equal(download.options.headers["X-OT-Token"], "test");
   assert(anchor.clicked);
+  let request;
+  const artifact = {name:"<test>.csv", format:"csv", version:"1", status:"unchecked",
+    archived:false, bytes:35, site:"North", source_path:"history/source.json"};
+  context.api = async (url, options) => {
+    assert.equal(url, "/api/artifacts");
+    if (options) {
+      request = JSON.parse(options.body);
+      return {status:"verified"};
+    }
+    return {artifacts:[artifact, {...artifact, archived:true}]};
+  };
+  await context.loadArtifacts();
+  const action = name => find("report-table","button").find(b => b.textContent === name);
+  assert.equal(find("report-table","summary")[0].textContent, artifact.name);
+  assert.equal(find("report-table","tbody")[0].children.length, 1);
+  const query = find("report-table","input")[0];
+  query.value = "other";
+  query.oninput();
+  assert(!action("Download"));
+  query.value = "north";
+  query.oninput();
+  await action("Download").onclick();
+  assert.equal(download.url, "/api/artifacts/download?name=%3Ctest%3E.csv&version=1");
+  action("Regenerate").onclick();
+  assert.equal(prepared.args.snapshot, artifact.source_path);
+  context.prompt = () => "a".repeat(64);
+  await action("Verify").onclick();
+  assert.equal(request.expected, "a".repeat(64));
+  assert.equal(request.version, "1");
+  assert($("download-status").textContent.includes("verified"));
+  $("artifact-format").value = "zip";
+  $("artifact-format").onchange();
+  assert(!action("Download"));
+  $("artifact-format").value = "";
+  $("artifact-collection").value = "archived";
+  $("artifact-collection").onchange();
+  assert(action("Restore"));
+  context.api = api;
   context.navigate("settings");
   $("pref-theme").value = "light";
   $("preferences").onsubmit({preventDefault() {}});
