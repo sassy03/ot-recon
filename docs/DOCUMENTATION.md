@@ -1222,6 +1222,8 @@ print the private link without opening a browser.
   inspect its hosts. Filter by mode and target before using **Compare**,
   which prepares a diff against the preceding run in the selected series.
   Identical targets can still have different coverage or scoring rules.
+- **Change review** opens the [Change Review and Remediation Center](#change-review-and-remediation-center)
+  for approved snapshot comparisons and site-level risk decisions.
 - **Reports & evidence** opens the [Report and Evidence Center](#report-and-evidence-center).
   Existing HTML report links and the `#reports` route remain available.
 - **Settings** saves the theme, startup view, history window (10, 30 or 90
@@ -1271,6 +1273,66 @@ for inventory, pending rows and conflict history, or add both `site` and
 Browsing does not create or migrate the SQLite registry. Older databases
 without assessments return a null register. The workspace reads retained
 observations independently of snapshot retention and does not contact devices.
+
+#### Change Review and Remediation Center
+
+Open **Change review** in the sidebar. The two sections use independent
+records. Approved baselines belong to the `review` command. Remediation
+uses persistent assets imported into a registry site. Selecting a baseline
+does not select or change a site. Site archive baselines remain in the
+`assets` workflows.
+
+**Review a change**
+
+1. Choose an approved baseline and a saved snapshot. The snapshot selector
+   uses the dashboard history limit. To create a baseline, choose a snapshot
+   and **Approve as new baseline**, then enter a unique name and reason.
+2. Check the comparison limitations and the side-by-side values. The queue
+   defaults to pending events for this exact pair. Select **Acknowledged**
+   or **All changes** to inspect prior decisions. Unobserved hosts and
+   unverified findings can reflect coverage gaps.
+3. Expand **Review** for observation times, window IDs and acknowledgement
+   evidence. **Acknowledge** or **Reopen** fills in the baseline, snapshot
+   path and event ID. Add a fresh operator note and submit in Workflows.
+   The backend recomputes the comparison and rejects stale event IDs.
+   Acknowledging an event preserves its severity and drift threshold effect.
+4. **Baseline decision history** retains approvals, cancellations, acknowledgements,
+   reopenings and revocations. Revoked baselines remain available for history only.
+
+**Maintenance calendar**
+
+Each day shows the number of uncancelled windows touching that UTC day.
+Select a day for its agenda or **All windows** for the complete list,
+including past windows. **Add window** accepts absolute times with explicit
+offsets and optional address and event-kind restrictions. The start is
+inclusive and the end exclusive. A window ending at exactly midnight does
+not count on the following day. **Cancel** prepares the selected window ID.
+Window changes can alter the current classification. The acknowledgement
+retains the classification recorded at decision time.
+
+**Remediation and risk acceptance**
+
+Select a registry site, then filter by owner and queue. Counts reflect the
+owner selection. **Assign** prepares a planned disposition. **Review**
+prepares a reviewed disposition. **Accept** requires an owner, a fresh
+reason and a future expiry with an explicit offset. The upcoming queue
+covers the next 30 days including its upper boundary. Acceptance expires
+at the exact deadline. These values use the server clock at refresh.
+Use **Refresh data** after external decisions or when a deadline passes.
+
+The queue includes linked retired assets and labels them. Expand a finding
+to compare its last observed number with the current register observation.
+**Verify** appears only for an unverified finding with supporting assessment
+evidence. Submission checks both the current observation and evidence again.
+Missing or incomplete observations alone cannot prove remediation.
+The site decision history shows criticality and disposition records,
+including the operator and original note. For linked observation history
+use **Asset explorer > Persistent assets**.
+
+Authenticated read-only endpoints are `GET /api/governance/reviews`
+(optional `name` and a direct history filename in `snapshot` when a name is
+provided) and `GET /api/governance/remediation?site=SITE`. Responses contain
+sensitive local evidence. All writes use the existing job API.
 
 #### Report and Evidence Center
 
@@ -1518,7 +1580,8 @@ node tests/web_dashboard.cjs
 Commit the regenerated `static/commands.js`. Tests check for stale metadata
 and unclassified options. With Flask and Node installed, pytest also runs
 `tests/web_parity.cjs` and replays the resulting arguments through both
-parsers without submitting any jobs.
+parsers without submitting any jobs. With Node installed, pytest also
+runs the offline form and dashboard harnesses.
 
 ---
 

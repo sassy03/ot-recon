@@ -319,6 +319,13 @@ conflicts separately. If the registry is empty, select a saved snapshot
 and choose **Prepare reconciliation**. Review the site and submit the
 workflow explicitly. See the [persistent asset workspace](docs/DOCUMENTATION.md#persistent-asset-workspace).
 
+Open **Change review** to compare an approved baseline with a saved
+snapshot, inspect maintenance windows in UTC, and acknowledge or reopen
+individual changes. The site remediation queue shows owners, expired
+acceptances, acceptances expiring within 30 days and findings with
+verification evidence. Decision buttons prepare workflows for review.
+See the [Change Review and Remediation Center](docs/DOCUMENTATION.md#change-review-and-remediation-center).
+
 The **Report and Evidence Center** indexes files directly in the output
 folder. Use a dedicated output directory because existing exports there
 are visible to authenticated users. Expand a filename for provenance and
