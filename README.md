@@ -375,9 +375,19 @@ before repeating work. Use `--port 8765` to require that exact port,
 `--port 0` for any free port, or `--no-browser` to print the link only.
 
 The workflow menu covers `scan`, `tags`, `passive`, `history`, `diff`, `drift`,
-`assets`, `review`, `evidence`, `report` and `demo`. **Recent jobs on this server**
-reopens a running or completed job after a page refresh. The lab harness
-and some advanced CLI options remain outside the web UI.
+`assets`, `review`, `evidence`, `report` and `demo`. The lab harness and
+some advanced CLI options remain outside the web UI.
+
+Open **Jobs** to follow progress, request cancellation or search persistent
+Web execution history. Launchers sharing the same output folder allow one
+Web job at a time. After a restart, reopen a retained result or follow a
+surviving worker. Check interrupted jobs for partial work before deciding
+whether to run them again. Recovery never resubmits work.
+
+Protect `output/jobs.sqlite3` like your reports. It retains job metadata,
+artifact paths and eligible result bodies independently of snapshot pruning.
+Raw logs, arguments, tag result bodies and results from runs with
+`--no-history` remain session-only. See the [Job Management Center](docs/DOCUMENTATION.md#job-management-center).
 
 For scan and capture reports, choose a file format and enter a report name
 or an export path. Detailed logging and NVD timeouts can be set per workflow.

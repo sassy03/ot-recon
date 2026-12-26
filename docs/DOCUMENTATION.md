@@ -1250,12 +1250,70 @@ bookmark may fail authentication. Keep the token private.
 By default the server tries `127.0.0.1:8765`. If that port is busy, it
 announces a separate session on an available loopback port. It leaves
 the previous listener alone. A previous instance may still be running
-jobs. Check before resubmitting work. In-memory job history belongs to
-each server, and browser preferences are specific to the port.
+jobs. Check **Jobs** before resubmitting work. Web servers sharing a local
+output root share execution history. Browser preferences remain specific
+to the port.
 
 Use `run-web.bat --port 8765` to require the exact port, or
 `run-web.bat --port 0 --no-browser` to select an available port and
 print the private link without opening a browser.
+
+#### Job Management Center
+
+Open **Jobs** in the sidebar. The center lists Web executions from this
+output folder, including previous launcher sessions. CLI and Gooey jobs
+are outside this history and its execution lock. Avoid concurrent CLI
+work that modifies the same files.
+
+- **Follow** opens the current workflow and polls for new events. The
+  progress bar measures the current stage. Some stages have no total.
+  The center refreshes while open. **Refresh data** requests an immediate
+  update.
+- **Cancel** in the center asks for confirmation and records a cooperative
+  request, including for a job owned by another local launcher. Wait for
+  the terminal status. Work can finish before the next checkpoint. Files
+  written, notifications sent and operator decisions made before a
+  cancellation or interruption can remain in effect.
+- Filter history by workflow or outcome. **Open result** displays retained
+  output. **Open record** shows execution information for a job without a
+  saved body. Expand the record to inspect timestamps, stage, verdict,
+  diagnostic code and artifact paths. Paths are historical references.
+  A file might since have moved, changed or been deleted.
+- If the server closes, launch it again with the same output root. On
+  history access or submission, a free execution lock allows recovery to
+  mark abandoned queued or running jobs **Interrupted**. Inspect partial
+  artifacts and the relevant decision history before manually preparing
+  any new job. Recovery does not resume a stopped process or repeat work.
+  A surviving worker continues to hold the lock, even during long stages.
+
+**Storage and privacy**
+
+The authenticated jobs API uses `jobs.sqlite3` in the configured output
+root. The separate `.job-lock.sqlite3` coordinates one Web worker per
+local root using a SQLite write transaction. Leave both files in place
+while servers are running. Use local storage with reliable SQLite locking.
+An unavailable ledger or lock prevents new submissions. A persistence
+failure during work can leave incomplete history. Check the original
+session and its artifacts if a storage warning appears.
+
+History records command names, times, stage progress, artifact paths,
+cancellation requests, terminal outcomes and eligible results. It excludes
+raw argument lists, raw logs and detailed exception text. Tag jobs and
+runs with **Skip snapshot storage** retain metadata and outcomes but omit
+result bodies and progress labels from the ledger. Other results can
+contain inventories, operator notes and evidence. Restrict access to the
+output folder. Job data has no automatic purge and survives snapshot
+retention and report deletion. There is no backfill of earlier in-memory
+sessions.
+
+Existing `/api/jobs` routes remain available. List and detail records add
+`created`, `started` and `finished` (Unix seconds), `progress`, `artifacts`,
+`cancel_requested`, `restored` and `result_available`. A restored event
+stream has state, progress and artifact checkpoints. Sequence numbers
+can have gaps. Read the terminal status and `/result` for the outcome.
+Interrupted jobs use the existing `failed` status with outcome state
+`interrupted` and a null exit code. A second Web submission during active
+work returns HTTP 409. Unavailable job storage returns HTTP 503.
 
 #### Dashboard
 
@@ -1515,9 +1573,9 @@ holds workspace preferences only.
   Choose a file format to write exports. Table output still saves a snapshot
   unless **Skip snapshot storage** is selected. Output settings are remembered
   separately per workflow while the page is open.
-- **Recent jobs on this server** retrieves retained jobs from the current server
-  process. **View job** resumes polling or displays saved results without
-  submitting another job. Restarting the server clears that list.
+- **Recent jobs on this server** includes local and restored Web jobs.
+  **View job** resumes polling or displays saved results without submitting
+  work. Open **Jobs** to filter history and see active progress.
 - Filter **Host inventory** and expand **Inspect** to review evidence. A snapshot
   in **Local files** or **Snapshot history** can prepare a report, reconciliation
   or evidence package. Review the inputs and submit explicitly.
@@ -1543,7 +1601,7 @@ For **Review drift**, select text, CSV or JSON. **Save drift** renders the
 completed job's verdict in that format without rerunning the comparison or
 sending another notification. The full JSON result remains available.
 The authenticated endpoint `GET /api/jobs/<job_id>/drift-export` serves an
-attachment for completed drift jobs in the current server session. CSV
+attachment for completed drift jobs with a retained result, including after restart. CSV
 includes event rows. Review comparison limitations in the job outcome.
 
 #### Web notifications
@@ -1606,6 +1664,7 @@ can be null. The CLI retains its existing JSON and CSV payloads.
 | `done` | `not_evaluated` | A requested inventory comparison could not be evaluated, or a threshold lacked an explicit baseline |
 | `failed` | `failed` | Execution error. See the job error and diagnostic code |
 | `cancelled` | `cancelled` | Operator cancellation. No exit code |
+| `failed` | `interrupted` | Worker exited before recording completion. No exit code |
 
 Check `outcome.limitations` and `outcome.coverage_gaps` when present.
 An exit code of zero alone does not establish complete observation. A drift
