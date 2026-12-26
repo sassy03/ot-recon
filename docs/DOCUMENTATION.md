@@ -1406,22 +1406,63 @@ a warning. Zero open reviews does not establish coverage or remediation.
 
 Decisions are scoped to the snapshot filename, digest of the loaded snapshot,
 host position and finding position. Duplicate occurrences remain independent.
-Renaming or changing a snapshot can break the association. Decisions do not
-carry forward to new runs or alter scores, reports, baseline acknowledgements
-or linked asset dispositions. Confirming applicability does not verify a fix.
+Renaming or changing a snapshot can break the association. Review decisions
+leave scores, reports, baseline acknowledgements and linked asset dispositions
+unchanged. Confirming applicability does not verify a fix.
 Use the asset register for remediation verification against later evidence.
 
 The authenticated quality GET adds `findings` with history and `open_reviews`.
 Saving uses `POST /api/dashboard/quality/dispositions?name=<filename>` with
 the `X-OT-Token` header and JSON fields `id`, `revision` (initially zero),
 `state` and `note`. States are `confirmed`, `not_applicable`, `false_positive`,
-`needs_evidence` and `reopened`. A changed snapshot or stale revision returns
-HTTP 409. Refresh and review the latest history before resubmitting.
+`needs_evidence` and `reopened`. When a row includes `carry`, send its
+`carry.token` as `basis` with the first local decision. Local revision numbering
+still starts at zero. A changed snapshot, stale revision or changed carry
+basis returns HTTP 409. Refresh and review the latest history before resubmitting.
 
 Protect `dispositions.sqlite3` in the configured output directory alongside
 the original snapshots. Notes are stored locally in plaintext. Omit secrets.
 If the journal cannot be read, the dashboard keeps the original assessment
 available and disables decisions.
+
+#### Carrying decisions across assessments
+
+Select **Carried forward** or **Reopened by evidence** under **Operator
+verification**. **History & review** shows the source snapshot, prior operator,
+decision time, rationale and any reasons for reopening. A decision saved on
+the selected snapshot always takes precedence. For example, a false positive
+on firmware 1.0 reopens when firmware 1.1 appears. Returning to 1.0 does not
+restore the closure while that intervening run remains in history.
+
+The dashboard compares retained snapshots using these rules.
+
+- Order by offset-aware assessment finish time. Use the same acquisition
+  mode and site context. Active runs must share the exact target. Passive
+  runs can use different capture paths within a named site. Without a site,
+  the target or capture path scopes the comparison.
+- Require a unique IP, matching vendor and usable serial number. Duplicate
+  serials or MACs prevent automatic matching. An IP alone is insufficient.
+  Match the rule or canonical CVE set, slot and subject. Duplicate keys and
+  findings identified only by display text remain independent.
+- Start with the most recent matching explicit decision. Check the selected
+  run and intervening runs against it. Changes in finding details, related
+  services, CVE applicability, scoring basis, asset identity, firmware,
+  evidence sources, component or protocol data, coverage or assessment
+  fingerprints can reopen a completed review. Observation counts and
+  first/last seen times alone do not reopen it.
+- Missing assessment fingerprints or coverage, conflicting or truncated
+  evidence, and an intervening missing or ambiguous occurrence prevent
+  automatic closure. A different vendor or serial at the same address
+  breaks the association. Needs evidence and reopened decisions stay open.
+
+Carry-forward is computed when loading the dashboard and checked again on
+the first local save. The history window limits the selector only. Earlier
+retained files can contribute even outside that window. A link does not
+append a journal entry. Revising a source decision or pruning, replacing or
+renaming retained files can change the displayed result. Keep the journal
+and relevant snapshots together for reproducible reviews. A warning means
+the comparison could not be established. Explicit local decisions remain
+available. Original review requests always reflect the saved scoring run.
 
 #### Persistent asset workspace
 

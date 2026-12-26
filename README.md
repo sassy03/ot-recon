@@ -328,6 +328,13 @@ findings outside the original review queue. Use **Completed** to inspect or
 reopen earlier decisions. The local journal preserves each decision without
 changing snapshots, scores or linked remediation records.
 
+**Carried forward** shows earlier decisions for matching assets and findings.
+**Reopened by evidence** identifies prior closures that need another look,
+including firmware changes and findings that disappear and return. Open
+**History & review** for the source assessment, rationale and change reasons.
+[Matching and retention rules](docs/DOCUMENTATION.md#carrying-decisions-across-assessments)
+explain when an earlier decision can apply.
+
 Use **Historical trends** to filter by source and target, **Reports & evidence** to
 search, verify and download HTML, JSON, CSV and evidence ZIP files, and **Settings** to choose the theme,
 startup page, history window and table size. **Workflows & jobs** retains
