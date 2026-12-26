@@ -396,6 +396,13 @@ the full result JSON. **Send drift events to** lists server-approved names.
 See [web notifications](docs/DOCUMENTATION.md#web-notifications) for
 `OT_RECON_WEBHOOKS`, delivery behavior and API compatibility.
 
+Expand **Review workflow settings** to check the selections before
+submitting. The review stays in the browser and masks operator notes and
+delivery destinations. **Advanced workload limits** offers single-worker
+fingerprinting, shorter tag request timeouts, smaller value-read limits
+and an option to skip Siemens block inventory. The defaults remain
+unchanged. See [Web workload limits and parity gaps](docs/DOCUMENTATION.md#advanced-workflow-configuration).
+
 Expand **Workflow options** for help from the shared command definitions.
 **Settings > Optional Python packages** shows which integrations the server
 can locate. See [command parity and job outcomes](docs/DOCUMENTATION.md#command-parity-and-job-outcomes)

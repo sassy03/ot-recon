@@ -1583,6 +1583,46 @@ holds workspace preferences only.
   or an `approved:name` baseline with an optional newer file. Review limitations
   before interpreting missing observations as removals.
 
+#### Advanced workflow configuration
+
+In **Workflows & jobs**, expand **Review workflow settings** to inspect the
+current selections. The panel updates with the form and uses the same field
+selection as submission. It marks inherited settings, masks notes and
+delivery destinations, and flags incomplete inputs. Paths, addresses and
+other form values can still be sensitive. Reviewing the form is local and
+does not create a job, resolve YAML or check file availability.
+
+For a managed site, expand **Review managed settings and run overrides**
+to inspect the selected revision and applicable run overrides. Editing the
+form closes this preview. Reopen it to refresh the displayed settings.
+
+**Advanced workload limits** is available for Active scan and Tag inventory.
+Leaving a limit unset preserves the original parser or configuration default.
+The summary counts applicable overrides even when collapsed. **Reset limits**
+clears the current workflow's limits, including hidden vendor-specific limits.
+It leaves other options, including the existing value-read checkbox, alone.
+These overrides do not edit configuration files or persist across page reloads.
+
+| Web control | Parser field | Browser choices |
+| --- | --- | --- |
+| Fingerprinting concurrency | `workers` | Inherit the configured value or use one worker |
+| Per-request timeout | `timeout` | 0.01 to 3 seconds, default 3 |
+| Maximum Rockwell values | `max_value_tags` | 1 to 200 whole values, default 200 |
+| Skip Siemens block inventory | `no_blocks` | Off by default |
+
+The value cap applies only when value reads are selected. Selecting Siemens
+disables Rockwell value controls. Selecting Rockwell disables the Siemens
+block option. Auto detection allows both sets of limits, and the identified
+vendor determines which ones apply. Short timeouts can leave evidence
+incomplete. The worker control only affects fingerprinting concurrency.
+
+**Parity limits.** The Web form has no controls for UDP expansion, inclusion
+of the local host, force overrides, custom controller ports or slots, program
+selection or raw data-block reads. The lab harness remains excluded from the
+Web application. Existing CLI and direct API parsing are unchanged. The
+browser limits apply only to the form. Server authorization is unchanged.
+Managed-site scope protections still apply.
+
 #### Report options
 
 **Active scan** and **Analyze capture** support a detailed job log and a
