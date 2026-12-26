@@ -26,6 +26,13 @@ import threading
 import time
 
 
+TERMINAL = ("done", "failed", "cancelled")
+
+
+class HistoryUnavailable(RuntimeError):
+    pass
+
+
 class JobCancelled(BaseException):
     """Raised inside a job when the operator asked to cancel it.
 
@@ -52,7 +59,7 @@ def active_job():
 
 def cancel_requested():
     job = active_job()
-    return bool(job is not None and job.cancelled)
+    return bool(job is not None and job.is_cancelled())
 
 
 class _JobStream(io.TextIOBase):
@@ -151,6 +158,14 @@ class Job:
         self.outcome = None
         self.error = None
         self.cancelled = False
+        self.created = time.time()
+        self.started = self.finished = self.last_progress = None
+        self.artifacts = []
+        self.restored = False
+        self.retain_result = True
+        self.history_error = None
+        self._history = self._lease = None
+        self._next_cancel_check = 0
         self._events = []
         self._subscribers = []
         self._lock = threading.Lock()
@@ -159,6 +174,21 @@ class Job:
     def emit(self, type, **data):
         with self._lock:
             event = Event(next(self._seq), type, data)
+            if type == "progress":
+                self.last_progress = data
+            elif type == "artifact":
+                self.artifacts.append(data)
+            if self._history:
+                try:
+                    self._history.record(self, event)
+                except HistoryUnavailable as exc:
+                    self.history_error = str(exc)
+            if type == "state":
+                if data["status"] == "running":
+                    self.started = event.ts
+                elif data["status"] in TERMINAL:
+                    self.finished = event.ts
+                self.status = data["status"]
             self._events.append(event)
             subscribers = list(self._subscribers)
         for subscriber in subscribers:
@@ -175,7 +205,6 @@ class Job:
         return self.emit("artifact", kind=kind, path=str(path))
 
     def set_status(self, status, **data):
-        self.status = status
         return self.emit("state", status=status, **data)
 
     def subscribe(self):
@@ -198,9 +227,27 @@ class Job:
     def cancel(self):
         self.cancelled = True
 
+    def summary(self):
+        with self._lock:
+            return dict(id=self.id, command=self.command, status=self.status, error=self.error,
+                        outcome=self.outcome, created=self.created, started=self.started,
+                        finished=self.finished, progress=self.last_progress, artifacts=list(self.artifacts),
+                        restored=self.restored, result_available=self.result is not None,
+                        cancel_requested=self.cancelled, history_error=self.history_error)
+
+    def is_cancelled(self):
+        if self._history and not self.cancelled and time.monotonic() >= self._next_cancel_check:
+            self._next_cancel_check = time.monotonic() + 0.25
+            try:
+                if self._history.requested(self.id):
+                    self.cancelled = True
+            except HistoryUnavailable as exc:
+                self.history_error = str(exc)
+        return self.cancelled
+
     def check_cancelled(self):
         """Raise JobCancelled when cancel() was called. Call between stages."""
-        if self.cancelled:
+        if self.is_cancelled():
             raise JobCancelled("job cancelled")
 
 
@@ -224,7 +271,8 @@ class JobManager:
     is active; a queue can be added later if the web UI needs one.
     """
 
-    def __init__(self):
+    def __init__(self, history=None):
+        self.history = history
         self._lock = threading.Lock()
         self._jobs = {}
         self._ids = itertools.count(1)
@@ -239,19 +287,32 @@ class JobManager:
         with self._lock:
             if self._busy:
                 raise RuntimeError("a job is already running")
-            self._busy = True
             job = Job(command, options)
-            job.id = str(next(self._ids))
+            if self.history:
+                job._lease = self.history.claim(job)
+                job._history = self.history
+                job.retain_result = options.get("retain_result", True)
+            else:
+                job.id = str(next(self._ids))
+            self._busy = True
             self._jobs[job.id] = job
 
-        thread = threading.Thread(target=self._run, args=(job, work), daemon=True)
-        thread.start()
+        try:
+            thread = threading.Thread(target=self._run, args=(job, work), daemon=True)
+            thread.start()
+        except Exception:
+            job.error = "Worker could not start."
+            job.outcome = {"state": "failed", "exit_code": 1}
+            job.set_status("failed", outcome=job.outcome)
+            self._release(job)
+            raise
         return job
 
     def _run(self, job, work):
-        job.set_status("running")
-        set_active_job(job)
         try:
+            job.set_status("running")
+            set_active_job(job)
+            job.check_cancelled()
             with capture_output(job):
                 result = work(job)
         except JobCancelled:
@@ -270,11 +331,51 @@ class JobManager:
             job.set_status("done", outcome=job.outcome)
         finally:
             set_active_job(None)
-            with self._lock:
-                self._busy = False
+            self._release(job)
+
+    def _release(self, job):
+        with self._lock:
+            if job._lease is not None:
+                job._lease.close()
+                job._lease = None
+            self._busy = False
 
     def get(self, job_id):
-        return self._jobs.get(job_id)
+        with self._lock:
+            job = self._jobs.get(job_id)
+        if job is None and self.history:
+            return self.history.get(job_id)
+        return job
+
+    def summaries(self):
+        if not self.history:
+            return [job.summary() for job in self.jobs()]
+        rows = self.history.summaries()
+        with self._lock:
+            local = self._jobs.copy()
+        for index, row in enumerate(rows):
+            job = local.get(row["id"])
+            if job:
+                if row["cancel_requested"]:
+                    job.cancel()
+                rows[index] = job.summary()
+        return rows
+
+    def cancel(self, job):
+        if job.status in TERMINAL:
+            return False
+        if self.history:
+            try:
+                if not self.history.cancel(job.id):
+                    return False
+            except HistoryUnavailable as exc:
+                if job.restored:
+                    raise
+                # A disk fault must never disable local cooperative cancellation.
+                job.history_error = str(exc)
+        job.cancel()
+        return True
 
     def jobs(self):
-        return list(self._jobs.values())
+        with self._lock:
+            return list(self._jobs.values())

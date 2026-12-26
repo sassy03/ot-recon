@@ -20,6 +20,7 @@ from pathlib import Path
 from flask import Flask, Response, jsonify, request, send_from_directory
 
 from ot_recon.core import engine, jobs
+from ot_recon.core.job_history import JobHistory
 from ot_recon import __version__
 from ot_recon.main import build_parser
 from ot_recon.webapp.commands import COMMANDS, actions, manifest, parsers
@@ -82,7 +83,18 @@ def create_app(token, manager=None):
         policy_error = None
     except ValueError as exc:
         routes, policy_error = {}, str(exc)
-    manager = manager or jobs.JobManager()
+    manager = manager or jobs.JobManager(JobHistory(engine.OUTPUT_DIR))
+
+    @app.errorhandler(jobs.HistoryUnavailable)
+    def unavailable_history(exc):
+        return jsonify(error=str(exc)), 503
+
+    @app.after_request
+    def private_jobs(response):
+        if request.path.startswith("/api/jobs"):
+            response.headers["Cache-Control"] = "private, no-store"
+        return response
+
     app.config["OT_TOKEN"] = token
     app.config["OT_MANAGER"] = manager
 
@@ -141,8 +153,12 @@ def create_app(token, manager=None):
         work = _engine_job(command)
         try:
             job = manager.submit(
-                command, {"args": [] if getattr(ns, "webhook", None) else raw_args}, lambda j: engine.run_indexed(work, ns, j),
+                command, {"args": [] if getattr(ns, "webhook", None) else raw_args,
+                          "retain_result": command != "tags" and not getattr(ns, "no_history", False)},
+                lambda j: engine.run_indexed(work, ns, j),
             )
+        except jobs.HistoryUnavailable:
+            raise
         except RuntimeError as e:
             return jsonify({"error": str(e)}), 409
 
@@ -156,19 +172,14 @@ def create_app(token, manager=None):
 
     @app.get("/api/jobs")
     def list_jobs():
-        return jsonify({"jobs": [
-            {"id": j.id, "command": j.command, "status": j.status, "error": j.error, "outcome": j.outcome}
-            for j in manager.jobs()
-        ]})
+        return jsonify(jobs=manager.summaries())
 
     @app.get("/api/jobs/<job_id>")
     def job_info(job_id):
         job, error = _lookup(job_id)
         if error:
             return error
-        return jsonify({
-            "id": job.id, "command": job.command, "status": job.status, "error": job.error, "outcome": job.outcome,
-        })
+        return jsonify(job.summary())
 
     @app.get("/api/jobs/<job_id>/events")
     def job_events(job_id):
@@ -181,6 +192,8 @@ def create_app(token, manager=None):
             return jsonify({"error": "after must be an integer"}), 400
         return jsonify({
             "events": [e.to_dict() for e in job.events(after)],
+            "cancel_requested": job.cancelled, "restored": job.restored,
+            "history_error": job.history_error,
             "status": job.status,
             "error": job.error, "outcome": job.outcome,
         })
@@ -194,6 +207,7 @@ def create_app(token, manager=None):
             "status": job.status,
             "error": job.error, "outcome": job.outcome,
             "result": job.result.to_dict() if job.result is not None else None,
+            "restored": job.restored, "history_error": job.history_error,
         })
 
     @app.get("/api/jobs/<job_id>/drift-export")
@@ -217,9 +231,8 @@ def create_app(token, manager=None):
         job, error = _lookup(job_id)
         if error:
             return error
-        if job.status in ("done", "failed", "cancelled"):
+        if not manager.cancel(job):
             return jsonify({"error": "job already finished", "status": job.status}), 409
-        job.cancel()
         return jsonify({"status": job.status, "cancel_requested": True})
 
     return app
