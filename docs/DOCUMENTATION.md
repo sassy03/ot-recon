@@ -316,6 +316,57 @@ open-service finding. [SNMP transport mapping in RFC 3417](https://www.rfc-edito
 
 ---
 
+### 3.7 Component inventory
+
+The shared inventory pipeline projects evidence already present in active
+and passive results. No manual export, additional scan option, diagnostic
+download or new device request is involved. A component is local to a host
+observation. Its key consists of its kind and ID. A slot number only has
+meaning within that asset.
+
+| Existing evidence | Interpretation |
+|---|---|
+| Confirmed B&R and recognized SDM, mapp View or mapp Cockpit labels | Service presence under `br.sdm`, `br.mapp-view` or `br.mapp-cockpit` |
+| B&R port signature or unstructured page title alone | No B&R component inferred |
+| Explicit B&R CPU and Automation Runtime records, when available | CPU model, serial, hardware revision and firmware under `cpu`. Runtime version and build under `br.ar` |
+| S7 installed firmware, basic hardware order number and bootloader | Separate CPU and bootloader records |
+| Chassis modules | Module model, type and firmware per reported slot, including slot zero |
+| Observed endpoint identity | Model, serial and firmware under `hardware/endpoint` when recorded. Inferred attributes are excluded. B&R generic firmware stays outside the component records. |
+
+The current B&R collector supplies service labels. It does not read CPU
+or runtime versions from SDM. The component view lists unresolved CPU and
+runtime fields explicitly. A legacy host firmware string, a service name
+or an engineering project label cannot establish the Automation Runtime
+version. Existing host fields, vulnerability matching, scores, drift
+thresholds and SDK v1 columns retain their previous semantics. Component
+records alone do not establish advisory applicability.
+
+**Where to review**
+
+- CLI output and HTML reports show component IDs, attributes, disputed
+  fields and sources. Expand **Attribute evidence** for individual records.
+- The Web UI shows a searchable component table in results and snapshot
+  inventory. In **Persistent assets**, choose **Inspect > Components** for
+  linked records. **Lifecycle timeline** shows changes to comparable fields.
+- JSON reports and new snapshots use the optional `component_inventory`
+  object. CSV includes a JSON column when any host has an inventory.
+  The component format has its own version, currently 1. Snapshot schema
+  version 2 remains unchanged.
+- Older snapshots can be projected in memory when reopened or reconciled.
+  Stored snapshot bytes, approval digests and existing registry entries
+  remain unchanged. Older registry entries may lack component evidence.
+
+The projection considers up to 256 input observations per host. Repeated
+identical observations collapse. Disagreements are retained in `conflicts`
+and the disputed field is omitted from selected `fields`. The original
+source values remain in `sources`. If the limit is exceeded, `truncated`
+is true. Timeline comparisons skip truncated projections, disputed
+components and missing values. Disappearance from one observation does
+not establish removal. Existing host-level transitions continue to cover
+the endpoint without duplicate component events.
+
+---
+
 ## 4. Safety Guardrails & Defensive Controls
 
 Operational controls reduce exposure during authorized assessments. Site-specific review remains necessary before active work.

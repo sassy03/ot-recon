@@ -20,6 +20,24 @@ model. Rejected decodes preserve the empty mapping contract and carry an
 outcome for diagnostics. The aggregate counters are independent of
 capture-reader statistics. Keep `protocol_evidence` optional on read.
 
+## Component records
+
+Use `components.view(host)` to derive a display and persistence projection.
+Keep the collector inputs and frozen evidence unchanged. A source can supply
+`component_observations` directly on the host as a list of objects with
+`kind`, a stable host-local `id`, `source` and `fields`. See `components.KINDS`
+and `components.FIELDS` for accepted keys. Keep version strings and leading
+zeroes intact. Supply only non-secret data since full host exports include
+raw inputs. CPU and module firmware use `firmware`. Runtime and bootloader
+releases use `version`. Use separate IDs for independent instances.
+
+The B&R adapter consumes existing component labels plus optional structured
+`br.cpu`, `br.cpu_firmware`, `br.hardware_revision` and
+`br.automation_runtime.{version,build}` data on confirmed hosts. These
+optional fields are an internal producer contract, not a required input file.
+No current B&R collector populates the latter fields. Never assign the host
+firmware value to the runtime or a chassis module.
+
 ## Snapshot compatibility
 
 Use `history.load_current_snapshot` for analysis and `history.load_snapshot` to

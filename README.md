@@ -104,6 +104,20 @@ Review incomplete, conflicting or missing replies alongside coverage.
 explains the 32-row limit per host and protocol, provenance, privacy and
 comparison with older snapshots.
 
+### Component inventory
+
+Active and passive inventory results automatically group existing evidence
+by component. No additional command, export or network request is needed.
+Open **Component inventory** in a report or select **Asset explorer >
+Persistent assets > Inspect > Components** to compare linked observations.
+
+For confirmed B&R devices the existing service labels identify SDM, mapp
+View and mapp Cockpit when observed. **Service presence alone leaves CPU
+model, CPU firmware and Automation Runtime version unresolved.** The current
+B&R collector does not retrieve those details. The framework keeps explicit
+runtime, CPU, bootloader and module versions separate when supplied.
+See [component inventory](docs/DOCUMENTATION.md#37-component-inventory).
+
 ### Identity evidence and conflicts
 
 Open a host's **Evidence & checks performed** section in HTML to see the source,
