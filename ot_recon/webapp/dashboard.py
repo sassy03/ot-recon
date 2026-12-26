@@ -1,10 +1,12 @@
-"""Local, read-only projections for the authenticated dashboard."""
+"""Local dashboard projections and explicit operator decisions."""
+
+import sqlite3
 
 from datetime import datetime, timezone
 
 from flask import Blueprint, jsonify, request, send_file
 
-from ot_recon.core import components, engine, history, quality
+from ot_recon.core import components, dispositions, engine, history, quality
 
 dashboard = Blueprint("dashboard", __name__, url_prefix="/api/dashboard")
 HOST_FIELDS = ("component_inventory", "ip", "type", "vendor", "model", "firmware", "zone", "protocols",
@@ -84,10 +86,43 @@ def assessment_quality():
     for path in _files(history.HISTORY_DIR, ".json"):
         if path.name == name:
             try:
-                return jsonify(quality.assess(history.load_current_snapshot(path)))
+                snapshot = history.load_current_snapshot(path)
+                result = quality.assess(snapshot)
+                try:
+                    dispositions.attach(result, snapshot, name)
+                except (sqlite3.Error, OSError):
+                    result["journal_error"] = "Review journal unavailable. Decisions cannot be read or saved."
+                return jsonify(result)
             except (OSError, ValueError, RecursionError, TypeError, AttributeError, KeyError):
                 return jsonify(error="Unreadable snapshot. Refresh the dashboard."), 422
     return jsonify(error="Snapshot unavailable. Refresh the dashboard."), 404
+
+
+@dashboard.post("/quality/dispositions")
+def save_disposition():
+    if not request.headers.get("X-OT-Token"):
+        return jsonify(error="Token header required."), 401
+    if request.content_length is None or request.content_length > 32768:
+        return jsonify(error="Invalid decision size."), 413
+    payload = request.get_json(silent=True)
+    name = request.args.get("name")
+    try:
+        path = next((p for p in _files(history.HISTORY_DIR, ".json") if p.name == name), None)
+        if not path or path.stat().st_nlink != 1:
+            return jsonify(error="Snapshot unavailable. Refresh the dashboard."), 404
+        snapshot = history.load_current_snapshot(path)
+    except (OSError, ValueError, RecursionError):
+        return jsonify(error="Unreadable snapshot. Refresh the dashboard."), 422
+    try:
+        return jsonify(dispositions.record(snapshot, name, payload)), 201
+    except dispositions.StaleDecision as exc:
+        return jsonify(error=str(exc)), 409
+    except (UnicodeError, RecursionError):
+        return jsonify(error="Invalid decision data."), 400
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    except (sqlite3.Error, OSError):
+        return jsonify(error="Cannot save the decision. Check the local review journal."), 503
 
 
 @dashboard.get("/report")

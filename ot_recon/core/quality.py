@@ -69,9 +69,13 @@ def _reviews(host):
         risk = _mapping(risks[index]) if type(index) is int and 0 <= index < len(risks) else {}
         # Older exports may have reordered findings. Never attach unrelated text.
         rule = _text(part.get("rule"))
-        if not rule or rule != (risk.get("rule_id") or risk.get("cve") or risk.get("finding")):
+        # evidence.identify adds the canonical CVE rule after scoring.
+        cve = _text(risk.get("cve"))
+        canonical = "cve:" + ",".join(sorted(code.strip() for code in cve.split(",")))
+        matches_cve = rule == cve and risk.get("rule_id") == canonical
+        if not rule or (not matches_cve and rule != (risk.get("rule_id") or cve or risk.get("finding"))):
             risk = {}
-        reviews.append(dict(rule=rule, finding=_text(risk.get("finding")), cve=_text(risk.get("cve")),
+        reviews.append(dict(index=index if risk else None, rule=rule, finding=_text(risk.get("finding")), cve=_text(risk.get("cve")),
                             slot=_text(risk.get("slot")), severity=_text(part.get("severity")), reason=_text(part.get("reason"))))
     count = explanation.get("review_count")
     return reviews, complete and type(count) is int and count == len(reviews)
