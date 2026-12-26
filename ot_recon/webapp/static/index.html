@@ -156,9 +156,24 @@
         <div id="quality-hosts"></div>
       </section>
       <section>
-        <h2>Operator verification</h2>
-        <p class="hint">All saved review decisions for this snapshot, independent of the host filter. Advisory severity may differ from scored severity.</p>
+        <header><h2>Operator verification</h2>
+          <label>Show findings<select id="decision-filter"></select></label>
+        </header>
+        <p class="hint">Review this snapshot independently of the host filter. Decisions leave original scores and remediation records unchanged.</p>
+        <p id="decision-status" role="status"></p>
         <div id="quality-queue"></div>
+        <form id="decision-form" hidden>
+          <div id="decision-context"></div>
+          <label>Disposition<select id="decision-state" required></select></label>
+          <label>Evidence and rationale<textarea id="decision-note" rows="4" maxlength="2000" required
+            placeholder="Record the evidence or reference used for this decision. Omit secrets."></textarea></label>
+          <p class="hint">This entry is retained with the local OS account and UTC time. Reopening preserves earlier decisions.</p>
+          <div class="actions">
+            <button id="decision-save" type="submit">Save decision</button>
+            <button id="decision-cancel" type="button">Cancel</button>
+          </div>
+          <p id="decision-error" role="alert"></p>
+        </form>
       </section>
     </div>
   </div>

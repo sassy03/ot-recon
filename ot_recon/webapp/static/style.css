@@ -294,3 +294,12 @@ h3 { margin-top:8px }
 #quality-summary { overflow-wrap:anywhere }
 #quality-queue td { min-width:7rem }
 #quality-queue td:last-child { min-width:13rem }
+
+#decision-form { display:grid; margin:1rem 0 0; overflow-wrap:anywhere }
+#decision-form label { display:grid; gap:6px; min-width:0 }
+#decision-note { background:var(--page); color:var(--ink); font:inherit; border:1px solid var(--edge); border-radius:6px; padding:10px; resize:vertical; min-width:0 }
+#decision-context li { white-space:pre-wrap }
+#decision-error { color:var(--warning) }
+#decision-error:empty { display:none }
+#decision-save { background:#096557; color:white }
+#decision-status { font-variant-numeric:tabular-nums }
