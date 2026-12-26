@@ -322,8 +322,11 @@ The dashboard opens on **Overview** with the latest saved host counts and
 recent history. Select a bar to inspect that snapshot in **Asset explorer**.
 Open **Assessment quality** to inspect saved checks and gaps, select a missing
 or disputed identity field to find affected hosts, and review findings awaiting
-operator verification. Older snapshots flag missing review data. Opening the
-page leaves scores and snapshots unchanged.
+operator verification. Under **Operator verification**, select **Review**,
+choose a disposition and record your evidence. **All findings** also includes
+findings outside the original review queue. Use **Completed** to inspect or
+reopen earlier decisions. The local journal preserves each decision without
+changing snapshots, scores or linked remediation records.
 
 Use **Historical trends** to filter by source and target, **Reports & evidence** to
 search, verify and download HTML, JSON, CSV and evidence ZIP files, and **Settings** to choose the theme,

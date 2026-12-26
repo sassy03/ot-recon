@@ -1375,12 +1375,53 @@ A host with several disputes counts once. Component gaps also include unresolved
 labels and truncation from the component inventory, which may be derived from
 older evidence. These gaps leave the saved coverage classification unchanged.
 
-**Operator verification** lists saved scoring contributions marked `review`
-across the entire snapshot, independent of the host filter. Search by host,
-severity, rule or reason. Finding details are joined only when the saved index
-and rule match. Advisory severity reflects the saved review decision.
-Missing or inconsistent review metadata triggers a warning. Zero saved entries
-then gives no assurance that every finding was verified.
+#### Operator verification
+
+In **Assessment quality**, choose a snapshot and scroll to **Operator
+verification**. The host filter does not restrict this table. Search by host,
+rule, CVE, reason or decision. Select **Review** to inspect the host evidence
+and finding details. Choose a disposition, enter the evidence or rationale
+(up to 2,000 characters) and select **Save decision**.
+
+| Disposition | Effect on this finding |
+| --- | --- |
+| Confirmed | The operator substantiated the finding. Completes the review. |
+| Not applicable | The finding does not apply in this context. Completes the review. |
+| False positive | The operator found the detection incorrect. Completes the review. |
+| Needs evidence | Keeps or places the finding in open reviews. |
+| Reopened | Returns a completed review to the open queue. |
+
+**Open reviews** starts with the scoring contributions marked `review`.
+**All findings** also includes individually identifiable saved host findings
+without review requests, including legacy records. These start as unreviewed.
+**Completed** shows closed reviews. Use **History & review** to inspect,
+revise or reopen a decision. Each save appends an entry with the local server
+OS account and UTC time. A shared OS account cannot distinguish operators.
+
+**Original review requests** and the host table's **Requested** column retain
+the assessment counts after decisions. Advisory severity can differ from
+scored severity. Unmatched requests stay visible and read-only when their
+saved index and rule cannot be reconciled. Missing review metadata triggers
+a warning. Zero open reviews does not establish coverage or remediation.
+
+Decisions are scoped to the snapshot filename, digest of the loaded snapshot,
+host position and finding position. Duplicate occurrences remain independent.
+Renaming or changing a snapshot can break the association. Decisions do not
+carry forward to new runs or alter scores, reports, baseline acknowledgements
+or linked asset dispositions. Confirming applicability does not verify a fix.
+Use the asset register for remediation verification against later evidence.
+
+The authenticated quality GET adds `findings` with history and `open_reviews`.
+Saving uses `POST /api/dashboard/quality/dispositions?name=<filename>` with
+the `X-OT-Token` header and JSON fields `id`, `revision` (initially zero),
+`state` and `note`. States are `confirmed`, `not_applicable`, `false_positive`,
+`needs_evidence` and `reopened`. A changed snapshot or stale revision returns
+HTTP 409. Refresh and review the latest history before resubmitting.
+
+Protect `dispositions.sqlite3` in the configured output directory alongside
+the original snapshots. Notes are stored locally in plaintext. Omit secrets.
+If the journal cannot be read, the dashboard keeps the original assessment
+available and disables decisions.
 
 #### Persistent asset workspace
 
@@ -1483,7 +1524,7 @@ use **Asset explorer > Persistent assets**.
 Authenticated read-only endpoints are `GET /api/governance/reviews`
 (optional `name` and a direct history filename in `snapshot` when a name is
 provided) and `GET /api/governance/remediation?site=SITE`. Responses contain
-sensitive local evidence. All writes use the existing job API.
+sensitive local evidence. Baseline and linked asset changes use the existing job API.
 
 #### Report and Evidence Center
 
