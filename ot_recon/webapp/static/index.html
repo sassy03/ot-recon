@@ -12,6 +12,7 @@
   <nav aria-label="Workspace" id="sidebar">
     <a href="#overview">Overview</a>
     <a href="#explorer">Asset explorer</a>
+    <a href="#quality">Assessment quality</a>
     <a href="#trends">Historical trends</a>
     <a href="#governance">Change review</a>
     <a href="#reports">Reports &amp; evidence</a>
@@ -41,6 +42,7 @@
       <div id="latest-actions"></div>
       <div class="actions">
         <a href="#explorer">Explore assets</a>
+        <a href="#quality">Review quality</a>
         <a href="#governance">Change review</a>
         <a href="#reports">Manage reports</a>
         <a href="#workflows">Open workflows</a>
@@ -130,6 +132,35 @@
       <div id="gov-risks"></div>
       <div id="gov-decisions"></div>
     </section>
+  </div>
+  <div id="quality" hidden>
+    <section>
+      <header><h2>Assessment quality</h2>
+        <label>Snapshot<select id="quality-source"></select></label>
+        <button id="quality-open" disabled>Explore snapshot</button>
+      </header>
+      <p id="quality-status" role="status"></p>
+      <div id="quality-summary"></div>
+    </section>
+    <div id="quality-body" hidden>
+      <section>
+        <h2>Identity evidence</h2>
+        <p class="hint">Each row counts all hosts, including those outside OT checks. Recorded means a value without matching provenance. Select a count to inspect the hosts.</p>
+        <div class="scroll" id="quality-matrix"></div>
+      </section>
+      <section>
+        <header><h2>Host review</h2>
+          <label>Show hosts<select id="quality-filter"></select></label>
+        </header>
+        <p class="hint">Full coverage describes the checks recorded for this run. Identity gaps and pending findings can still apply.</p>
+        <div id="quality-hosts"></div>
+      </section>
+      <section>
+        <h2>Operator verification</h2>
+        <p class="hint">All saved review decisions for this snapshot, independent of the host filter. Advisory severity may differ from scored severity.</p>
+        <div id="quality-queue"></div>
+      </section>
+    </div>
   </div>
   <div id="trends" hidden>
     <section>
@@ -547,6 +578,7 @@
 <script src="/static/registry.js"></script>
 <script src="/static/governance.js"></script>
 <script src="/static/job-center.js"></script>
+<script src="/static/quality.js"></script>
 <script src="/static/dashboard.js"></script>
 <script src="/static/settings.js"></script>
 </body>

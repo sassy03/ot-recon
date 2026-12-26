@@ -87,13 +87,14 @@ async function loadDashboard() {
   const current = ++revision;
   resetRegistry();
   resetGovernance();
+  resetQuality();
   $("link-snapshot").disabled = true;
   requestId++;
   $("dashboard-status").textContent = "Reading local history...";
   for (const id of ["metrics","recent-chart","latest-actions","chart","trend-table","report-table","explore-result"]) {
     $(id).replaceChildren();
   }
-  for (const id of ["prepare-report","explore-source","report-source","series","severity"]) $(id).disabled = true;
+  for (const id of ["prepare-report","quality-source","explore-source","report-source","series","severity"]) $(id).disabled = true;
   try {
     const data = await api("/api/dashboard?limit=" + preferences.limit);
     if (current !== revision) return;
@@ -103,7 +104,7 @@ async function loadDashboard() {
       total ? snapshots.length + " of " + total + " snapshots shown" : "No saved snapshots yet. Use Workflows to analyze a capture.",
       skipped.length ? "Unreadable files skipped: " + skipped.join(", ") : ""
     ].filter(Boolean).join(" / ");
-    for (const id of ["explore-source", "report-source"]) {
+    for (const id of ["explore-source", "report-source", "quality-source"]) {
       const select = $(id);
       const previous = select.value;
       select.replaceChildren();
@@ -147,7 +148,8 @@ function paintPage() {
       if (latest.unrated) $("latest-actions").append(element("p", "Hosts without a recognized severity: " + latest.unrated));
       $("latest-actions").append(snapshotActions(latest.path));
     }
-  } else if (page === "explorer") showExplorer(!$("persistent-assets").hidden);
+  } else if (page === "quality") loadQuality();
+  else if (page === "explorer") showExplorer(!$("persistent-assets").hidden);
   else if (page === "trends") paintTrends();
   else if (page === "governance") loadGovernance(snapshots);
   else if (page === "reports") loadArtifacts(reports);

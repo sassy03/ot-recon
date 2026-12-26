@@ -29,15 +29,20 @@ def test_mixed_history():
 def test_quality_signals():
     host = dict(vendor="B&R Automation (unconfirmed)", protocol_evidence={"X": {"counts": {"conflicting": 2}}},
                 identity_conflicts={"device_type": ["A", "B"]},
-                component_inventory=dict(version=1, items=[], unresolved=["Runtime"], truncated=True),
-                coverage={"status": "partial", "gaps": ["Timeout"]})
+                component_inventory=dict(version=1, unresolved=["Runtime"], truncated=True, items=[
+                    dict(id="cpu", kind="cpu", fields={}, conflicts={"model": ["X", "Y"]},
+                         sources=[{"source": "inventory", "fields": {}}])]),
+                coverage={"status": "partial", "gaps": ["Timeout"],
+                          "checks": [{"check": "Device identity", "status": "failed", "raw": "secret"}]})
     scan = dict(passive={"quality": {"warnings": ["Dropped", "Short"]}},
                 coverage={"gaps": ["Capture quality: Short"]})
     data = quality.assess(dict(scan=scan, hosts=[host]))
     assert data["gaps"] == ["Capture quality: Short", "Capture quality: Dropped"]
     asset = data["assets"][0]
     assert asset["attributes"]["vendor"]["state"] == "inferred"
-    assert len(asset["conflicts"]) == 2 and data["conflicted_hosts"] == 1
+    assert asset["conflicts"]["cpu / cpu / model"] == ["X", "Y"]
+    assert asset["checks"] == [{"check": "Device identity", "status": "failed", "detail": ""}]
+    assert len(asset["conflicts"]) == 3 and data["conflicted_hosts"] == 1
     assert asset["gaps"] == ["Timeout", "Unresolved component: Runtime", "Component evidence truncated."]
 
 

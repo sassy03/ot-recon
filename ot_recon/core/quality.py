@@ -92,7 +92,10 @@ def _asset(host):
     for protocol, entry in _mapping(host.get("protocol_evidence")).items():
         count = _mapping(_mapping(entry).get("counts")).get("conflicting")
         if type(count) is int and count > 0:
-            conflicts["Protocol / " + protocol] = [f"{count} conflicting"]
+            fields = sorted({field for row in _list(entry.get("observations"))
+                             for field in _strings(_mapping(row).get("conflicting_fields"))})
+            detail = " / " + ", ".join(fields) if fields else ""
+            conflicts["Protocol / " + protocol] = [f"{count} conflicting observations" + detail]
     inventory = components.inventory(host) or {}
     for item in inventory.get("items", []):
         for field, values in item["conflicts"].items():
@@ -100,9 +103,11 @@ def _asset(host):
     gaps.extend("Unresolved component: " + label for label in inventory.get("unresolved", []))
     if inventory.get("truncated"):
         gaps.append("Component evidence truncated.")
+    checks = [{key: _text(row.get(key)) for key in ("check", "status", "detail")}
+              for row in _list(coverage.get("checks")) if isinstance(row, dict)]
     reviews, known = _reviews(host)
     return dict(ip=_text(host.get("ip")), zone=_text(host.get("zone")), type=_text(host.get("type")),
-                coverage=status, gaps=gaps, attributes=attributes, conflicts=conflicts,
+                coverage=status, checks=checks, gaps=gaps, attributes=attributes, conflicts=conflicts,
                 reviews=reviews, review_complete=known)
 
 

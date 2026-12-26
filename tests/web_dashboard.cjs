@@ -69,6 +69,7 @@ context.prepare = (command,args) => { prepared = {command,args}; };
 vm.runInNewContext(read("registry.js"), context);
 vm.runInNewContext(read("governance.js"), context);
 vm.runInNewContext(read("job-center.js"), context);
+vm.runInNewContext(read("quality.js"), context);
 vm.runInNewContext(read("dashboard.js"), context);
 const find = (id, tag) => [...$(id).walk()].filter(el => el.tag === tag);
 async function test() {
@@ -98,6 +99,7 @@ async function test() {
   resume({hosts:[]});
   await pending;
   assert.equal(find("explore-result","tbody")[0].children.length, 2);
+  await qualityTest();
   await registryTest();
   await governanceTest();
   await centerTest();
@@ -266,6 +268,45 @@ async function governanceTest() {
   $("gov-owner").onchange();
   assert(!button("risks","Assign"));
   context.api = api;
+}
+
+async function qualityTest() {
+  const api = context.api;
+  const matrix = {}, attributes = {};
+  for (const field of ["vendor", "model", "firmware", "serial_number", "mac"]) {
+    matrix[field] = {observed:1, missing:1, inferred:0, recorded:0, conflict:0};
+    attributes[field] = {state:"observed", value:"<img>", evidence:[]};
+  }
+  const host = {ip:"a", attributes, checks:[], gaps:[], conflicts:{}, coverage:"full", reviews:[], review_complete:true};
+  const missing = Object.fromEntries(Object.keys(attributes).map(f => [f, {state:"missing", evidence:[]}]));
+  const result = {matrix, coverage:{full:1, partial:0, limited:0, "n/a":0, unknown:1},
+    scan_coverage_recorded:false, incomplete_reviews:1, pending:1, conflicted_hosts:0, notes:[], gaps:["<img>"],
+    assets:[host, {...host, ip:"b", attributes:missing, coverage:"unknown", review_complete:false,
+      reviews:[{finding:"<img>", severity:"High", reason:"Check"}]}]};
+  let resume;
+  context.api = () => new Promise(resolve => { resume = resolve; });
+  context.navigate("quality");
+  $("quality-source").value = "1.json";
+  context.api = async url => {
+    assert.equal(url, "/api/dashboard/quality?name=1.json");
+    return result;
+  };
+  await $("quality-source").onchange();
+  resume({...result, assets:[]});
+  await Promise.resolve();
+  assert.equal($("quality-body").hidden, false);
+  assert.equal(find("quality-hosts","tbody")[0].children.length, 2);
+  find("quality-matrix","button").find(b => b["aria-label"] === "Firmware / missing / 1").onclick();
+  assert.equal(find("quality-hosts","tbody")[0].children.length, 1);
+  assert.equal(find("quality-queue","tbody")[0].children.length, 1);
+  assert.equal(find("quality-queue","img").length, 0);
+  context.api = async () => { throw Error("gone"); };
+  await context.loadQuality();
+  assert.equal($("quality-body").hidden, true);
+  assert($("quality-status").textContent.includes("gone"));
+  context.api = api;
+  context.navigate("explorer");
+  await context.loadInventory();
 }
 
 async function registryTest() {

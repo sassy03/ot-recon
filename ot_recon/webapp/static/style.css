@@ -176,13 +176,13 @@ main > header { margin-bottom:22px }
 h2 { font-size:1.15rem; margin:0 0 14px }
 h3 { margin-top:8px }
 #dashboard-status, .legend, #latest-actions p { font-size:.9rem; color:var(--sub); overflow-wrap:anywhere }
-#metrics { display:grid; grid-template-columns:repeat(4,1fr); gap:14px }
-#metrics div { border:1px solid var(--edge); background:var(--surface); padding:18px; border-radius:12px; color:var(--sub); font-size:.9rem }
-#metrics strong { font-size:2rem; font-variant-numeric:tabular-nums; display:block; color:var(--ink); margin-top:8px }
-#metrics div:first-child strong { color:var(--accent) }
+:is(#metrics, #quality-cards) { display:grid; grid-template-columns:repeat(4,1fr); gap:14px }
+:is(#metrics, #quality-cards) div { border:1px solid var(--edge); background:var(--surface); padding:18px; border-radius:12px; color:var(--sub); font-size:.9rem }
+:is(#metrics, #quality-cards) strong { font-size:2rem; font-variant-numeric:tabular-nums; display:block; color:var(--ink); margin-top:8px }
+:is(#metrics, #quality-cards) div:first-child strong { color:var(--accent) }
 :root { --warning:#ffb786 }
 :root.light { --warning:#9c4105 }
-#metrics div:nth-child(2) strong { color:var(--warning) }
+:is(#metrics, #quality-cards) div:nth-child(2) strong { color:var(--warning) }
 .bar-row {
   width:100%; background:transparent; display:grid; align-items:center; gap:12px;
   grid-template-columns:minmax(6rem,10rem) 1fr minmax(5rem,auto);
@@ -209,8 +209,8 @@ h3 { margin-top:8px }
   #sidebar a { padding:8px; font-size:.86rem }
 }
 @media(max-width:650px) {
-  #metrics { grid-template-columns:repeat(2,1fr); gap:8px }
-  #metrics div { padding:12px }
+  :is(#metrics, #quality-cards) { grid-template-columns:repeat(2,1fr); gap:8px }
+  :is(#metrics, #quality-cards) div { padding:12px }
   .bar-row { grid-template-columns:6rem 1fr auto; gap:6px; font-size:.75rem }
   main { padding-top:18px }
 }
@@ -281,3 +281,16 @@ h3 { margin-top:8px }
 #governance .filters label { min-width:0; max-width:100% }
 #governance select { max-width:100% }
 #gov-comparison, #gov-calendar, #gov-journal, #gov-decisions { margin-top:1.5rem }
+
+#quality select { max-width:100% }
+#quality header label { min-width:0; max-width:100% }
+#quality-matrix button { padding:6px 14px; background:var(--page); color:var(--ink); border:1px solid var(--edge); font-variant-numeric:tabular-nums }
+#quality-matrix td:first-of-type button { color:var(--accent) }
+#quality-matrix td:last-child button, #quality .attention { color:var(--warning) }
+#quality-matrix button:disabled { opacity:.5; border-color:transparent }
+#quality details { min-width:14rem; overflow-wrap:anywhere }
+#quality ul { padding-left:1.3rem }
+#quality li { margin:.4rem 0 }
+#quality-summary { overflow-wrap:anywhere }
+#quality-queue td { min-width:7rem }
+#quality-queue td:last-child { min-width:13rem }
