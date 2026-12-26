@@ -19,7 +19,7 @@ import re
 from collections import Counter
 from datetime import datetime, timezone
 
-from ot_recon.core import assurance, iec62443
+from ot_recon.core import assurance, components, iec62443
 from ot_recon.core.coverage import cve_lines, cve_source
 from ot_recon.core.identity import source_label
 from ot_recon.core.protocol_evidence import counts_text, describe
@@ -47,6 +47,25 @@ _CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,}$")
 def _e(value):
     """HTML-escape any value (None -> empty string)."""
     return html.escape("" if value is None else str(value), quote=True)
+
+
+def _component_table(host):
+    inventory = components.inventory(host)
+    if not inventory:
+        return ""
+    out = ["<details><summary>Component inventory</summary>"]
+    if inventory["unresolved"]:
+        out.append('<p class="gap">Unresolved: ' + _e(", ".join(inventory["unresolved"])) + "</p>")
+    if inventory["truncated"]:
+        out.append('<p class="gap">Component evidence truncated. Verify before comparing versions.</p>')
+    if inventory["items"]:
+        out.append('<table class="data"><tr><th>Kind</th><th>Component</th><th>Reported values</th>'
+                   '<th>Disputed fields</th><th>Sources</th></tr>')
+        for item in inventory["items"]:
+            out.append("<tr>" + "".join(f"<td>{_e(v)}</td>" for v in components.describe(item)) + "</tr>")
+        out.append("</table><details><summary>Attribute evidence</summary><pre>" +
+                   _e(json.dumps(inventory["items"], indent=2)) + "</pre></details>")
+    return "".join(out) + "</details>"
 
 
 def _safe_url(url):
@@ -786,7 +805,7 @@ def _render_host(h):
     if cstat in COVERAGE_LABEL:
         head.append(f'Coverage: {_badge(COVERAGE_LABEL[cstat], COVERAGE_CLASS[cstat])}')
     head.append("</div></div><div class=\"host-body\">")
-    out = ["".join(head)]
+    out = ["".join(head), _component_table(h)]
     for protocol, entry in (h.get("protocol_evidence") or {}).items():
         out.append(f'<details><summary>{_e(protocol)} identity evidence &middot; '
                    f'{_e(counts_text(entry["counts"]))}</summary>')
@@ -1226,9 +1245,11 @@ def render_asset_timeline(result):
                    f'<p>Original reason: {_e(row["reason"])}</p>')
         if row.get("score") is not None:
             out.append(f'<p>Score {_e(row["score"])} &middot; {_e(row.get("score_model") or "unversioned")}</p>')
+        out.append(_component_table(row["evidence"]))
         for event in row["events"]:
             change = f'{event.get("before")} -> {event.get("after")}' if "before" in event else ""
-            out.append(f'<p>{_e(event["kind"])} {_e(event.get("field", ""))} {_e(change)}</p>')
+            subject = event.get("component", "")
+            out.append(f'<p>{_e(event["kind"])} {_e(subject)} {_e(event.get("field", ""))} {_e(change)}</p>')
         out.append('<details><summary>Observation and source digest</summary>' + details(row) +
                    '</details></article>')
     out.append('<h2>Decision and observation journal</h2>')

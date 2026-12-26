@@ -9,7 +9,7 @@ import csv
 import json
 from datetime import datetime, timezone
 
-from ot_recon.core import iec62443
+from ot_recon.core import components, iec62443
 
 
 def _now_iso():
@@ -63,7 +63,7 @@ def export_json(data, path, scan=None):
     hosts by risk_score descending. `scan` (optional) is the scan context
     (profile, scope, coverage gaps, tool version) and is included as "scan".
     """
-    sorted_hosts = _sort_hosts_by_risk(data)
+    sorted_hosts = [components.view(h) for h in _sort_hosts_by_risk(data)]
     summary = generate_network_summary(data)
 
     payload = {
@@ -84,7 +84,7 @@ def export_json(data, path, scan=None):
 
 def export_csv(data, path):
     """Write a flat CSV: one row per (host, finding) pair, sorted by risk."""
-    sorted_hosts = _sort_hosts_by_risk(data)
+    sorted_hosts = [components.view(h) for h in _sort_hosts_by_risk(data)]
 
     fieldnames = [
         "ip", "zone", "type", "vendor", "model", "firmware",
@@ -103,6 +103,10 @@ def export_csv(data, path):
     include_protocols = any(host.get("protocol_evidence") for host in sorted_hosts)
     if include_protocols:
         fieldnames.append("protocol_evidence")
+
+    include_components = any(host.get("component_inventory") for host in sorted_hosts)
+    if include_components:
+        fieldnames.append("component_inventory")
 
     include_scores = any((host.get("score_explanation") or {}).get("model") for host in sorted_hosts)
     if include_scores:
@@ -142,6 +146,9 @@ def export_csv(data, path):
 
             if include_protocols:
                 base_row["protocol_evidence"] = json.dumps(host.get("protocol_evidence") or {}, separators=(",", ":"))
+
+            if include_components:
+                base_row["component_inventory"] = json.dumps(host.get("component_inventory"), separators=(",", ":"))
 
             if include_scores:
                 explanation = host.get("score_explanation") or {}

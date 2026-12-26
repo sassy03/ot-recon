@@ -7,7 +7,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 
-from ot_recon.core import history, runner
+from ot_recon.core import components, history, runner
 from ot_recon.core.identity import FIELDS
 from ot_recon.core.paths import OUTPUT_DIR
 
@@ -80,6 +80,9 @@ def inventory(snapshot):
             raise ValueError("Duplicate host IP in snapshot.")
         fields = (*FIELDS, "identity_evidence", "identity_conflicts", "protocol_evidence", "first_seen", "last_seen")
         rows[ip] = {key: host[key] for key in fields if key in host}
+        inventory_data = components.inventory(host)
+        if inventory_data:
+            rows[ip]["component_inventory"] = inventory_data
     return rows
 
 

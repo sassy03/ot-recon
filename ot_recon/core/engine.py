@@ -23,7 +23,7 @@ from uuid import uuid4
 
 from ot_recon import __version__
 from ot_recon.core import (
-    alerting, assets, assurance, coverage, demo, drift, evidence, fleet, guardrails, history,
+    alerting, assets, assurance, components, coverage, demo, drift, evidence, fleet, guardrails, history,
     iec62443, pcap, passive, plan, profiles, remediation, reviews, runner, snmp_inventory, tags, zones,
 )
 from ot_recon.core.classifier import classify
@@ -583,6 +583,7 @@ def _assess_inventory(data, cve_config, args, job):
 def _finish_inventory(data, scan_ctx, config, args, job, on_report, *, flows=None):
     """Apply coverage and zone policy, then render and export exactly once."""
     _record_site_revision(args, scan_ctx)
+    data = [components.view(host) for host in data]
     coverage.annotate(data, scan_ctx)
     policy = zones.load_policy(config)
     if policy:
@@ -1058,12 +1059,15 @@ def report_job(args, job):
     out = unique_path(base)
     out.parent.mkdir(parents=True, exist_ok=True)
 
+    hosts = [components.view(host) for host in hosts]
     export_html(hosts, out, scan_ctx=scan_ctx, diff=diff,
                 previous_timestamp=prev_ts, snapshot_timestamp=snap.get("timestamp"))
     job.artifact("html", str(out))
 
     return JobResult(command="report",
                      data={"path": str(out), "snapshot": str(path), "hosts": len(hosts),
+                           "component_hosts": [{"ip": h["ip"], "component_inventory": h["component_inventory"]}
+                                               for h in hosts if h.get("component_inventory")],
                            "protocol_hosts": [{"ip": h["ip"], "protocol_evidence": h["protocol_evidence"]}
                                               for h in hosts if h.get("protocol_evidence")],
                            "iec62443": iec62443.assess(hosts, scan_ctx)},

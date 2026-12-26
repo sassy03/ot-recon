@@ -4,10 +4,10 @@ from datetime import datetime, timezone
 
 from flask import Blueprint, jsonify, request, send_file
 
-from ot_recon.core import engine, history
+from ot_recon.core import components, engine, history
 
 dashboard = Blueprint("dashboard", __name__, url_prefix="/api/dashboard")
-HOST_FIELDS = ("ip", "type", "vendor", "model", "firmware", "zone", "protocols",
+HOST_FIELDS = ("component_inventory", "ip", "type", "vendor", "model", "firmware", "zone", "protocols",
                "risk_severity", "risk_score", "confidence", "coverage", "summary")
 
 
@@ -74,7 +74,7 @@ def inventory():
             except (OSError, ValueError, RecursionError):
                 return jsonify(error="Unreadable snapshot. Refresh the dashboard."), 422
             return jsonify(hosts=[{k: h[k] for k in HOST_FIELDS if k in h}
-                                  for h in snapshot["hosts"]])
+                                  for h in map(components.view, snapshot["hosts"])])
     return jsonify(error="Snapshot unavailable. Refresh the dashboard."), 404
 
 
