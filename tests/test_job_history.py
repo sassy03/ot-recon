@@ -164,3 +164,12 @@ def test_failed_diagnostics_remain_local(inline, monkeypatch):
     assert other.json["status"] == "failed" and other.json["outcome"]["exit_code"] == 1
     assert b"private failure" not in other.data
     assert b"private failure" not in (engine.OUTPUT_DIR / "jobs.sqlite3").read_bytes()
+
+
+def test_worker_exit_releases_slot_and_records_failure(inline, monkeypatch):
+    monkeypatch.setattr(engine, "history_job", Mock(side_effect=SystemExit(2)))
+    first = client()
+    path = URL + "/" + submit(first).json["id"]
+    assert first.get(path, headers=AUTH).json["status"] == "failed"
+    assert client().get(path, headers=AUTH).json["outcome"]["exit_code"] == 2
+    assert submit(first).status_code == 202

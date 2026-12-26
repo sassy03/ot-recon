@@ -291,7 +291,7 @@ class JobManager:
             if self.history:
                 job._lease = self.history.claim(job)
                 job._history = self.history
-                job.retain_result = options.get("retain_result", True)
+                job.retain_result = job.options.get("retain_result", True)
             else:
                 job.id = str(next(self._ids))
             self._busy = True
@@ -315,11 +315,13 @@ class JobManager:
             job.check_cancelled()
             with capture_output(job):
                 result = work(job)
+                if not isinstance(result, JobResult):
+                    raise TypeError("Job did not return a JobResult.")
         except JobCancelled:
             job.log("[-] Job cancelled.")
             job.outcome = {"state": "cancelled", "exit_code": None}
             job.set_status("cancelled", outcome=job.outcome)
-        except Exception as e:
+        except (Exception, SystemExit) as e:
             job.error = str(e)
             job.emit("error", message=str(e))
             job.outcome = {"state": "failed", "exit_code": getattr(e, "code", 1)}
