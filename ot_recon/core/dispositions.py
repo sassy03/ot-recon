@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
 
-from . import evidence, runner
+from . import carryforward, evidence, runner
 from .paths import OUTPUT_DIR
 
 DATABASE = OUTPUT_DIR / "dispositions.sqlite3"
@@ -45,6 +45,13 @@ def _check_database():
         raise OSError("Unsafe journal path")
 
 
+def _project(db, snapshot, name, scope, rows):
+    try:
+        return carryforward.project(db, snapshot, name, scope, rows), None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError):
+        return {}, "Carry-forward unavailable. Check retained snapshot data and timestamps."
+
+
 def attach(result, snapshot, name):
     scope = evidence.digest([name, snapshot])
     rows = {(r["host"], r["index"]): r for r in _findings(snapshot, scope)}
@@ -62,11 +69,21 @@ def attach(result, snapshot, name):
     if DATABASE.exists() and DATABASE.stat().st_size:
         with closing(sqlite3.connect(DATABASE.absolute().as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
             db.row_factory = sqlite3.Row
+            db.execute("BEGIN")
             for event in db.execute("""SELECT finding, revision, state, operator, recorded, note
                     FROM decisions WHERE scope=? ORDER BY revision""", (scope,)):
                 if event["finding"] in by_id:
                     by_id[event["finding"]]["history"].append(dict(event))
+            candidates = [row for row in rows.values() if not row["history"]]
+            links, warning = _project(db, snapshot, name, scope, candidates)
+            if warning:
+                result["carry_warning"] = warning
+            for identifier, link in links.items():
+                by_id[identifier]["carry"] = link
     for row in rows.values():
+        if row.get("carry"):
+            row["state"] = row["carry"]["state"]
+            continue
         row["state"] = row["history"][-1]["state"] if row["history"] else (
             "pending" if row.get("requested") else "unreviewed")
     result["findings"] = list(rows.values()) + unmatched
@@ -74,7 +91,7 @@ def attach(result, snapshot, name):
 
 
 def record(snapshot, name, payload):
-    if not isinstance(payload, dict) or set(payload) != {"id", "revision", "state", "note"}:
+    if not isinstance(payload, dict) or set(payload) - {"basis"} != {"id", "revision", "state", "note"}:
         raise ValueError("Supply a finding, revision, disposition and rationale.")
     revision, state, note = payload["revision"], payload["state"], payload["note"]
     if type(revision) is not int or revision < 0 or state not in STATES or not isinstance(payload["id"], str):
@@ -85,9 +102,10 @@ def record(snapshot, name, payload):
     note.encode("utf-8")
     scope = evidence.digest([name, snapshot])
     identifier = payload["id"]
-    if not any(r["id"] == identifier for r in _findings(snapshot, scope)):
+    selected = next((r for r in _findings(snapshot, scope) if r["id"] == identifier), None)
+    if not selected:
         raise StaleDecision("Finding unavailable or snapshot changed. Refresh before reviewing.")
-    if state == "reopened" and not revision:
+    if state == "reopened" and not revision and not payload.get("basis"):
         raise ValueError("Only a closed decision can be reopened.")
     _check_database()
     DATABASE.parent.mkdir(parents=True, exist_ok=True)
@@ -100,7 +118,15 @@ def record(snapshot, name, payload):
                              ORDER BY revision DESC LIMIT 1""", (scope, identifier)).fetchone()
         if revision != (last[0] if last else 0):
             raise StaleDecision("Another operator updated this finding. Refresh before reviewing.")
-        if state == "reopened" and (not last or last[1] in OPEN):
+        effective = last[1] if last else None
+        if not last:
+            db.row_factory = sqlite3.Row
+            links, _ = _project(db, snapshot, name, scope, [selected])
+            link = links.get(identifier, {})
+            if payload.get("basis") != link.get("token"):
+                raise StaleDecision("Prior decision changed. Refresh before reviewing.")
+            effective = link.get("state")
+        if state == "reopened" and (not effective or effective in OPEN):
             raise ValueError("Only a closed decision can be reopened.")
         event = dict(finding=identifier, revision=revision + 1, state=state, operator=runner.current_user(),
                      recorded=datetime.now(timezone.utc).isoformat(), note=note)
