@@ -222,7 +222,9 @@ async function registryTest() {
   const api = context.api;
   const id = "ASSET-000004";
   const row = {observation:12, ip:"<img>", candidates:[id], events:[{kind:"observed"}],
-    evidence:{firmware:"01", protocol_evidence:{s7:{}}}};
+    evidence:{firmware:"01", protocol_evidence:{s7:{}}, component_inventory:{
+      version:1, unresolved:["CPU model"], items:[{kind:"service",id:"br.sdm",
+      fields:{name:"<img>"}, conflicts:{}, sources:[]}]}}};
   const data = {site:"a", assets:[{id, status:"retired", protocols:["s7"]}], pending:[row], conflicts:[row]};
   const detail = {site:"a", id, latest:row, timeline:[row,{...row, observation:15}], journal:[],
     register:{observation:15, findings:[{detail:{finding:"<img>"}, finding:"key", last_observed:12}]}};
@@ -241,6 +243,10 @@ async function registryTest() {
   assert(!button("Inspect","registry-list"));
   view("retired");
   await button("Inspect","registry-list").onclick();
+  button("Components").onclick();
+  assert.equal(find("registry-detail","tbody")[0].children.length,2);
+  assert(!find("registry-detail","img").length);
+  assert(find("registry-detail","p")[0].textContent.includes("CPU model"));
   for (const title of ["Observed protocols","Firmware history","Evidence provenance","Operator decisions",
                        "Lifecycle timeline","Identity","Risk register"]) button(title).onclick();
   assert(!find("registry-detail","img").length);

@@ -156,6 +156,10 @@ function paintAsset({site, id, status, latest, timeline, journal, register}) {
           details("Disputed", evidence.identity_conflicts[field]) : null], panel);
       panel.append(details("Source observation", latest));
     },
+    "Components"() {
+      const rows = timeline.map(r => ({...r.evidence, ip:r.ip, observation:r.observation}));
+      if (!componentTable(rows, panel)) panel.append(element("p", "No component records retained."));
+    },
     "Observed protocols"() {
       const protocols = timeline.flatMap(row => Object.entries(row.evidence.protocol_evidence || {})
         .map(([protocol, entry]) => ({observation:row.observation, ip:row.ip, protocol, entry})));
@@ -191,7 +195,7 @@ function paintAsset({site, id, status, latest, timeline, journal, register}) {
       table("Linked observations", ["Observation", "Time", "Address", "Score / model", "Events", "Action"],
         timeline, row => [row.observation, row.stamp, row.ip,
           row.score == null ? null : row.score + " / " + (row.score_model || "unversioned"),
-          details(row.events.map(e => [e.kind, e.field].filter(Boolean).join(" ")).join(", "), row.events),
+          details(row.events.map(e => [e.kind, e.component, e.field].filter(Boolean).join(" ")).join(", "), row.events),
           buttons({Unlink: () => job("unlink", {observation:row.observation})})], panel);
     },
     "Operator decisions"() {

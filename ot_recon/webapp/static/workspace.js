@@ -85,6 +85,25 @@ function table(title, columns, rows, cells, container = $("workspace")) {
   container.append(heading, label, scroll, more);
 }
 
+function componentTable(hosts, container = $("workspace")) {
+  const rows = [];
+  for (const host of hosts) {
+    const inventory = host.component_inventory;
+    if (!inventory || inventory.version !== 1 || !Array.isArray(inventory.items)) continue;
+    const subject = host.observation ? host.ip + " / #" + host.observation : host.ip;
+    if (inventory.truncated) container.append(element("p", subject + " / Component evidence truncated.", "hint"));
+    if (inventory.unresolved?.length) {
+      container.append(element("p", subject + " / Unresolved: " + inventory.unresolved.join(", "), "hint"));
+    }
+    for (const item of inventory.items) rows.push({subject, ...item});
+  }
+  if (rows.length) table("Component inventory", ["Address / observation","Kind","Component","Reported values",
+    "Disputed fields","Evidence"], rows, row => [row.subject, row.kind, row.id,
+    Object.entries(row.fields).map(([k,v]) => k + ": " + v).join(" / ") || "-",
+    Object.keys(row.conflicts).join(", ") || "-", details("Sources", row)], container);
+  return rows.length;
+}
+
 function compareRows(rows, container = $("workspace")) {
   if (rows.length < 2) return;
   const box = element("div", undefined, "comparison");
@@ -162,9 +181,10 @@ function renderWorkspace(command, data, artifacts = []) {
             Separate: () => asset("separate", "", {observation: r.observation})})]);
   }
   if (Array.isArray(data.timeline)) {
+    componentTable(data.timeline.map(r => ({...r.evidence, ip:r.ip, observation:r.observation})));
     compareRows(data.timeline);
     table("Lifecycle", ["Observation", "Address", "Score", "Model", "Transitions", "Source"], data.timeline,
-      r => [r.observation, r.ip, r.score, r.score_model || "unversioned", r.events.map(e => e.kind + " " + (e.field || "")).join(", "),
+      r => [r.observation, r.ip, r.score, r.score_model || "unversioned", r.events.map(e => [e.kind, e.component, e.field].filter(Boolean).join(" ")).join(", "),
         details(r.source, r)]);
     table("Decision journal", ["When", "Operator", "Action", "Details"], data.journal,
       r => [r.recorded, r.operator, r.kind, details("Record", r)]);
@@ -206,6 +226,7 @@ function renderWorkspace(command, data, artifacts = []) {
   if (events) table("Changes", ["Address", "Severity", "Change", "Maintenance", "Evidence"], events,
     r => [r.ip, r.severity, r.summary, r.maintenance, details("Review", r)]);
   const hosts = Array.isArray(data.hosts) ? data.hosts : data.protocol_hosts || [];
+  componentTable(data.component_hosts || hosts);
   const protocols = hosts.flatMap(host => Object.entries(host.protocol_evidence || {})
     .map(([protocol, entry]) => ({ip: host.ip, protocol, ...entry})));
   if (protocols.length) {

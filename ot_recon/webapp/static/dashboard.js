@@ -259,6 +259,7 @@ async function loadInventory() {
       const rows = hosts.filter(h => !severity.value || level(h) === severity.value);
       table("Observed assets", ["Address", "Type", "Vendor", "Model", "Firmware", "Severity", "Details"], rows,
         h => [h.ip, h.type, h.vendor, h.model, h.firmware, level(h), details("Inspect", h)], box);
+      componentTable(rows, box);
     };
     severity.onchange();
   } catch (err) {
