@@ -1325,6 +1325,8 @@ work returns HTTP 409. Unavailable job storage returns HTTP 503.
   inventory and narrow by severity, or switch to the
   [persistent asset workspace](#persistent-asset-workspace) for site history.
   Reconciliation is explicit. An address alone does not establish identity.
+- [Assessment quality](#assessment-quality) shows saved checks, gaps,
+  identity evidence and findings awaiting operator verification.
 - **Historical trends** plots each run from oldest to newest. The first
   count is observed hosts and the second counts hosts rated High or Critical.
   Missing ratings are reported separately in the table. Select a bar to
@@ -1339,6 +1341,46 @@ work returns HTTP 409. Unavailable job storage returns HTTP 503.
   files) and table page size in browser storage for the current origin.
   With storage disabled, changes last until reload. These preferences do
   not store tokens or inventory, edit YAML or change snapshot retention.
+
+#### Assessment quality
+
+Choose a snapshot from the dashboard history window. The page reads one
+saved run through the authenticated `GET /api/dashboard/quality?name=<filename>`
+endpoint. It performs no acquisition, rescoring, acknowledgement or snapshot
+writes. **Explore snapshot** opens the same run in Asset explorer.
+
+**Coverage** counts host records in the selected snapshot. Full and partial
+describe the assessment recorded for that run. Limited indicates little
+authoritative evidence, and n/a means OT checks did not apply. Unknown
+includes absent or unrecognized status and a full status without an explicit
+empty gap list. Inspect scan gaps, capture warnings and notes before interpreting
+the totals. A full host can still lack a serial number or have a pending finding.
+
+**Identity evidence** counts every host once per row, including n/a hosts.
+Presence of a field depends on protocol and visibility. A missing field does
+not by itself indicate a failed check.
+
+| State | Interpretation |
+| --- | --- |
+| Observed | A saved observation matches the selected value. |
+| Inferred | The value matches an inference or is an unconfirmed B&R signature. |
+| Recorded | A value exists without matching provenance. |
+| Missing | No usable selected value, including unknown placeholders. |
+| Conflict | A saved conflict, distinct observed values, or a mismatch between selected and observed values takes precedence. |
+
+Select a count to filter **Host review**, then expand **Inspect evidence**
+to see values, sources, checks, gaps and conflicts. The host conflict count
+includes other identity fields, protocol disagreements and component conflicts.
+A host with several disputes counts once. Component gaps also include unresolved
+labels and truncation from the component inventory, which may be derived from
+older evidence. These gaps leave the saved coverage classification unchanged.
+
+**Operator verification** lists saved scoring contributions marked `review`
+across the entire snapshot, independent of the host filter. Search by host,
+severity, rule or reason. Finding details are joined only when the saved index
+and rule match. Advisory severity reflects the saved review decision.
+Missing or inconsistent review metadata triggers a warning. Zero saved entries
+then gives no assurance that every finding was verified.
 
 #### Persistent asset workspace
 
