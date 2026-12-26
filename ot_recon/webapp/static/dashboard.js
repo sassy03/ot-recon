@@ -64,9 +64,12 @@ function showPage(id) {
   $("page-title").textContent = pages.get(page);
   $("page-title").focus();
   document.title = pages.get(page) + " | OT-Recon";
+  stopJobCenter();
   const local = page === "settings" || page === "workflows";
   $("reload").hidden = $("dashboard-status").hidden = local;
-  if (!local) {
+  if (page === "job-center") {
+    loadJobCenter();
+  } else if (!local) {
     if (!catalog) loadDashboard();
     else paintPage();
   }
@@ -76,7 +79,8 @@ function invalidateDashboard() {
   catalog = null;
   revision++;
   requestId++;
-  if (!$("reload").hidden) loadDashboard();
+  if (page === "job-center") loadJobCenter();
+  else if (!$("reload").hidden) loadDashboard();
 }
 
 async function loadDashboard() {

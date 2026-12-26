@@ -159,7 +159,7 @@ input[type="checkbox"], progress { accent-color:var(--accent) }
 [hidden] { display:none !important }
 body { display:grid; grid-template-columns:14rem minmax(0,1fr); min-height:100vh }
 aside {
-  position:sticky; top:0; align-self:start; height:100vh; box-sizing:border-box;
+  position:sticky; top:0; align-self:start; height:100vh; box-sizing:border-box; overflow-y:auto;
   background:var(--surface); border-right:1px solid var(--edge);
   display:flex; flex-direction:column; padding:30px 16px;
 }

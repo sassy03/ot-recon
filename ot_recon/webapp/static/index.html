@@ -15,6 +15,7 @@
     <a href="#trends">Historical trends</a>
     <a href="#governance">Change review</a>
     <a href="#reports">Reports &amp; evidence</a>
+    <a href="#job-center">Jobs</a>
     <a href="#workflows">Workflows &amp; jobs</a>
     <a href="#settings">Settings</a>
   </nav>
@@ -44,6 +45,28 @@
         <a href="#reports">Manage reports</a>
         <a href="#workflows">Open workflows</a>
       </div>
+    </section>
+  </div>
+  <div id="job-center" hidden>
+    <section>
+      <header><h2>Job Management Center</h2><a href="#workflows">New workflow</a></header>
+      <p id="center-status" role="status"></p>
+      <div id="center-active"></div>
+    </section>
+    <section>
+      <h2>Execution history</h2>
+      <p class="hint">Web jobs in this output folder. Open restores recorded work without running it again.
+        Detailed logs, tag results and results with snapshot storage skipped stay in the original session.</p>
+      <div class="filters">
+        <label>Outcome<select id="center-filter">
+          <option value="">All outcomes</option><option value="done">Completed</option>
+          <option value="threshold_met">Drift threshold met</option>
+          <option value="failed">Failed</option><option value="interrupted">Interrupted</option>
+          <option value="cancelled">Cancelled</option>
+        </select></label>
+        <label>Workflow<select id="center-command"><option value="">All workflows</option></select></label>
+      </div>
+      <div id="center-history"></div>
     </section>
   </div>
   <div id="explorer" hidden>
@@ -468,6 +491,7 @@
 
   <details id="recent">
     <summary>Recent jobs on this server</summary>
+    <p><a href="#job-center">Open Job Management Center</a> for persistent history across sessions.</p>
     <div class="actions">
       <button type="button" id="refresh-jobs">Refresh</button>
       <select id="jobs" aria-label="Recent job"></select>
@@ -478,6 +502,7 @@
   <section id="status-box" hidden>
     <p role="status">Job <code id="job-id"></code>: <strong id="job-status">starting</strong></p>
     <p role="status" id="outcome" hidden></p>
+    <p class="hint" id="job-recovery"></p>
     <progress id="progress" max="1" value="0"></progress>
     <details id="logs" open><summary>Job log</summary><pre id="log"></pre></details>
   </section>
@@ -497,6 +522,7 @@
 <script src="/static/workspace.js"></script>
 <script src="/static/registry.js"></script>
 <script src="/static/governance.js"></script>
+<script src="/static/job-center.js"></script>
 <script src="/static/dashboard.js"></script>
 <script src="/static/settings.js"></script>
 </body>

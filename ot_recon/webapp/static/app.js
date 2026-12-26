@@ -269,7 +269,7 @@ async function refreshJobs() {
       option.selected = job.id === selected;
       picker.append(option);
     }
-    $("jobs-message").textContent = jobs.length ? "" : "No jobs in this server session.";
+    $("jobs-message").textContent = jobs.length ? "" : "No Web jobs in this output folder.";
     $("open-job").disabled = $("start").disabled || !jobs.length;
   } catch (err) {
     $("jobs-message").textContent = err.message;
@@ -301,7 +301,7 @@ function showOutcome(outcome) {
   if (!outcome) return;
   const messages = {completed:"Completed", threshold_met:"Drift threshold reached",
     changes:"Changes observed", no_changes:"No changes observed", not_evaluated:"Drift not evaluated",
-    failed:"Execution failed", cancelled:"Cancelled"};
+    failed:"Execution failed", interrupted:"Interrupted / check artifacts before repeating work", cancelled:"Cancelled"};
   const notes = [...(outcome.limitations || []), ...(outcome.coverage_gaps || [])];
   const summary = [messages[outcome.state] || outcome.state];
   if (outcome.threshold && outcome.threshold !== "none") summary.push("Threshold " + outcome.threshold);
@@ -331,7 +331,11 @@ async function poll(jobId) {
       appendLog("ERROR: " + event.data.message);
     }
   }
-  $("job-status").textContent = data.status;
+  const stopping = data.cancel_requested && ["running","queued"].includes(data.status);
+  $("job-status").textContent = stopping ? "cancelling" : data.status;
+  if (stopping) $("cancel").disabled = true;
+  $("job-recovery").textContent = data.history_error || (data.restored ?
+    "Restored from job history. Raw logs are available only in the original server session." : "");
 
   if (["done", "failed", "cancelled"].includes(data.status)) {
     clearTimeout(timer);
@@ -352,6 +356,8 @@ async function poll(jobId) {
       renderWorkspace(result.result.command, result.result.data, result.result.artifacts);
       const text = JSON.stringify(result.result.data, null, 2) ?? "null";
       $("result").textContent = text.length > 20000 ? text.slice(0, 20000) + "\n..." : text;
+    } else if (result.status === "done" && result.restored) {
+      $("result").textContent = "Completed. This result was session-only. Check recorded artifact paths in the job log.";
     } else if (result.status === "cancelled") {
       $("result").textContent = "Cancelled — no result was produced.";
     } else {
@@ -384,6 +390,7 @@ function resetJob(id = null) {
   $("review-events").replaceChildren();
   $("status-box").hidden = false;
   $("job-status").textContent = "starting";
+  $("job-recovery").textContent = "";
   $("outcome").hidden = true;
   $("progress").value = 0;
   $("progress").max = 1;

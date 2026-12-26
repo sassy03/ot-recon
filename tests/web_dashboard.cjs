@@ -68,6 +68,7 @@ vm.runInNewContext(read("workspace.js"), context);
 context.prepare = (command,args) => { prepared = {command,args}; };
 vm.runInNewContext(read("registry.js"), context);
 vm.runInNewContext(read("governance.js"), context);
+vm.runInNewContext(read("job-center.js"), context);
 vm.runInNewContext(read("dashboard.js"), context);
 const find = (id, tag) => [...$(id).walk()].filter(el => el.tag === tag);
 async function test() {
@@ -99,6 +100,7 @@ async function test() {
   assert.equal(find("explore-result","tbody")[0].children.length, 2);
   await registryTest();
   await governanceTest();
+  await centerTest();
   context.navigate("reports");
   await context.loadArtifacts();
   $("prepare-report").onclick();
@@ -157,6 +159,54 @@ async function test() {
   assert($("prepare-report").disabled);
   assert.equal(find("metrics","strong")[0].textContent, "-");
 }
+async function centerTest() {
+  const api = context.api, timeout = context.setTimeout;
+  const prior = {id:"3",command:"history",created:1,started:2,finished:3,status:"done",
+    outcome:{state:"completed"},artifacts:[],result_available:true,restored:true};
+  const interrupted = {...prior,id:"4",status:"failed",outcome:{state:"interrupted"},result_available:false};
+  const active = {id:"5",command:"demo",status:"running",artifacts:[],created:4,
+    progress:{stage:"write",label:"<img>",done:3,total:4}};
+  let request, followed, delay;
+  context.setTimeout = (fn,ms) => { delay = ms; return 1; };
+  context.clearTimeout = () => {};
+  context.api = async (url, opts) => {
+    if (opts) {
+      request = [url,opts.method];
+      active.cancel_requested = true;
+      return {};
+    }
+    assert.equal(url,"/api/jobs");
+    return {jobs:[prior,interrupted,active]};
+  };
+  context.navigate("job-center");
+  await context.loadJobCenter();
+  const button = (id,name) => find("center-"+id,"button").find(b => b.textContent === name);
+  assert.equal(delay,1500);
+  assert.equal(find("center-active","progress")[0].value,3);
+  assert.equal(find("center-active","img").length,0);
+  assert.equal(find("center-history","tbody")[0].children.length,2);
+  $("center-filter").value = "interrupted";
+  $("center-filter").onchange();
+  assert(!button("history","Open result"));
+  assert(button("history","Open record"));
+  context.confirm = () => false;
+  await button("active","Cancel").onclick();
+  assert(!request);
+  context.confirm = () => true;
+  await button("active","Cancel").onclick();
+  assert.deepEqual(request,["/api/jobs/5/cancel","POST"]);
+  assert(!button("active","Cancel"));
+  context.currentJobId = null;
+  context.resetJob = id => { followed = id; };
+  context.showError = err => { throw err; };
+  context.poll = async () => {};
+  button("active","Follow").onclick();
+  assert.equal(followed,"5");
+  assert.equal($("workflows").hidden,false);
+  context.api = api;
+  context.setTimeout = timeout;
+}
+
 async function governanceTest() {
   const api = context.api;
   const {windowOnDay} = context;
