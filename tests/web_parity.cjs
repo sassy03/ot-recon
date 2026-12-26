@@ -38,7 +38,8 @@ for (const [command, fields] of Object.entries(spec)) {
       for (const f of fields) {
         if (f === action) continue;
         controls[f.id].checked = true;
-        controls[f.id].value = f.choices?.at(-1) || "4";
+        controls[f.id].value = f.choices?.at(-1) || String(f.workload?.min ?? 4);
+        if (f.id === "vendor" && alternate) controls.vendor.value = "rockwell";
       }
       controls["report-name"].value = alternate ? "sample" : "";
       controls.nvd.value = alternate ? "refresh" : "live";

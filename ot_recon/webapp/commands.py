@@ -12,8 +12,8 @@ ALERT_FIELDS = "webhook webhook_timeout"
 REPORT_FIELDS = f"report_name verbose cve_timeout {ALERT_FIELDS}"
 FORM = {
     "scan": ("compare fail_on_drift no_history cve_live cve_refresh target scope config outfile "
-             "format profile exclude dry_run snmp_inventory deep_inspection " + REPORT_FIELDS),
-    "tags": "target scope config out format vendor values",
+             "format profile exclude dry_run snmp_inventory deep_inspection workers " + REPORT_FIELDS),
+    "tags": "target scope config out format vendor values max_value_tags no_blocks timeout",
     "passive": "compare fail_on_drift no_history cve_live cve_refresh pcap config outfile format " + REPORT_FIELDS,
     "history": "limit migrate out",
     "diff": "from_snapshot to_snapshot",
@@ -28,10 +28,18 @@ FORM = {
 COMMANDS = tuple(FORM)
 # Preserve pre-existing direct API clients without generating new browser controls.
 API_ONLY = {
-    "scan": "udp workers force include_self",
-    "tags": "port slot program max_value_tags db no_blocks timeout force",
+    "scan": "udp force include_self",
+    "tags": "port slot program db force",
 }
 CLI_ONLY = {"poc"}
+
+# Presentation constraints only. Existing API and CLI parsers keep their defaults.
+WORKLOAD_LIMITS = {
+    ("scan", "workers"): {"min": 1, "max": 1, "step": 1},
+    ("tags", "max_value_tags"): {"min": 1, "step": 1},
+    ("tags", "timeout"): {"min": 0.01, "step": "any"},
+    ("tags", "no_blocks"): {},
+}
 
 # Most fields use the CLI spelling without '--'. These share an existing control.
 CONTROLS = {
@@ -70,6 +78,11 @@ def manifest():
             flag = arg.option_strings[0] if arg.option_strings else None
             control = CONTROLS.get(f"{name}.{arg.dest}", CONTROLS.get(arg.dest, (flag or arg.dest).lstrip("-")))
             field = {"id": control, "flag": flag, "default": arg.default, "help": arg.help or ""}
+            if (name, arg.dest) in WORKLOAD_LIMITS:
+                limits = WORKLOAD_LIMITS[name, arg.dest].copy()
+                if limits:
+                    limits.setdefault("max", arg.default)
+                field["workload"] = limits
             if arg.dest == "webhook":
                 field["help"] = "Send changes only to a named server destination. Events can contain sensitive inventory data."
             if arg.choices:

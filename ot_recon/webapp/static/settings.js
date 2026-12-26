@@ -340,6 +340,7 @@
       if (command === "scan" && val("profile")) {
         overrides["scan.profile"] = val("profile") === "custom" ? val("custom-profile") : val("profile");
       }
+      if (command === "scan" && val("workers")) overrides["fingerprint.workers"] = Number(val("workers"));
       const rows = view.fields.filter(r => {
         const section = r.field.split(".")[0];
         if (command === "tags") return ["scope", "audit"].includes(section);
@@ -347,6 +348,17 @@
           ["output", "cve", "zones", "conduits", "segmentation_exceptions"].includes(section);
         return section !== "poc";
       });
+      if (command === "tags") {
+        for (const id of ["timeout", "max-value-tags", "no-blocks"]) {
+          const control = $(id);
+          if (control.disabled) continue;
+          const value = id === "no-blocks" ? control.checked : val(id);
+          if (value) overrides["tags." + id] = value;
+        }
+      }
+      for (const field of Object.keys(overrides)) {
+        if (!rows.some(r => r.field === field)) rows.push({field});
+      }
       box.replaceChildren(element("p", saved.name + " / revision " + revision));
       if (command !== "passive" && val("scope")) box.append(element("p", "Additional scope restriction: " + val("scope")));
       if (command === "scan" && val("exclude")) box.append(element("p", "Additional exclusions: " + val("exclude")));

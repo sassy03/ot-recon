@@ -478,6 +478,30 @@
     </label>
     <label id="nodiff-row" hidden><input type="checkbox" id="nodiff"> Skip changes section</label>
     <label id="dry-run-row"><input type="checkbox" id="dry-run"> Preview only (dry run)</label>
+    <details id="workload" hidden>
+      <summary>Advanced workload limits <span id="workload-count"></span></summary>
+      <div class="filters">
+        <label id="workers-row" hidden>Fingerprinting concurrency
+          <select id="workers"><option value="">Inherit profile or configuration</option>
+            <option value="1">One worker</option></select>
+        </label>
+        <label id="timeout-row" hidden>Per-request timeout (seconds)
+          <input id="timeout" type="number">
+        </label>
+        <label id="max-value-tags-row" hidden>Maximum Rockwell values
+          <input id="max-value-tags" type="number">
+        </label>
+        <label id="no-blocks-row" hidden><input type="checkbox" id="no-blocks"> Skip Siemens block inventory</label>
+        <button id="reset-workload" class="secondary" type="button">Reset limits</button>
+      </div>
+      <p class="hint" id="workload-hint"></p>
+    </details>
+    <details id="run-review">
+      <summary>Review workflow settings</summary>
+      <p class="hint">Review the current form before submitting. Inherited configuration is resolved by the server.
+        Operator notes and delivery destinations are masked.</p>
+      <div id="review-settings"></div>
+    </details>
     <details id="managed-preview" hidden>
       <summary>Review managed settings and run overrides</summary>
       <div id="run-settings"></div>

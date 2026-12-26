@@ -60,3 +60,27 @@ def test_browser_arguments_parse_like_cli():
 @pytest.mark.parametrize("script", ["web_form.cjs", "web_dashboard.cjs"])
 def test_browser_workflows(script):
     subprocess.run([shutil.which("node"), str(Path(__file__).with_name(script))], check=True, timeout=30)
+
+
+def test_form_workload_limits_follow_parser_defaults():
+    manifest = commands.manifest()
+    limits = {(name, field["id"]): field for name, fields in manifest.items()
+              for field in fields if "workload" in field}
+    assert set(limits) == {("scan", "workers"), ("tags", "max-value-tags"),
+                           ("tags", "timeout"), ("tags", "no-blocks")}
+    assert limits["scan", "workers"]["workload"] == {"min": 1, "max": 1, "step": 1}
+    assert limits["tags", "no-blocks"]["switch"] is True
+    for control in ("max-value-tags", "timeout"):
+        field = limits["tags", control]
+        assert 0 < field["workload"]["min"] <= field["workload"]["max"] == field["default"]
+
+
+def test_existing_parser_defaults_are_unchanged():
+    pytest.importorskip("flask")
+    from ot_recon.webapp.api import parse_command_args
+
+    scan = parse_command_args("scan", ["192.0.2.1"])
+    assert scan.workers is None
+    tags = parse_command_args("tags", ["192.0.2.1"])
+    assert tags.timeout == 3 and tags.max_value_tags == 200
+    assert not tags.values and not tags.no_blocks

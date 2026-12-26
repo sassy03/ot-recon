@@ -17,6 +17,7 @@ const COMMAND_FIELDS = {
     {"id": "dry-run", "flag": "--dry-run", "default": false, "help": "Show exactly what would be run - no packets sent, no files written.", "switch": true},
     {"id": "snmp-inventory", "flag": "--snmp-inventory", "default": null, "help": "Attach existing SNMP monitoring records from local JSON by IP. No additional requests."},
     {"id": "deep", "flag": "--deep", "default": null, "help": "Enable deep active OT protocol inspection (CIP Backplane Chassis enumeration, Siemens S7comm keyswitch & SZL security levels, Modbus TCP MEI device identification). Default: from config (false by default for standard/gentle operation).", "switch": true},
+    {"id": "workers", "flag": "--workers", "default": null, "help": "Concurrent fingerprinting workers (default: set by the scan profile)", "workload": {"min": 1, "max": 1, "step": 1}},
     {"id": "report-name", "flag": "--report-name", "default": null, "help": "Custom filename for exported report(s) without extension (saved under output/<name>.<ext>). Default: timestamped name (output/report_YYYYMMDD_HHMMSS.<ext>)."},
     {"id": "verbose", "flag": "--verbose", "default": false, "help": "Show detailed scan output", "switch": true},
     {"id": "cve-timeout", "flag": "--cve-timeout", "default": null, "help": "Per-request HTTP timeout in seconds for live NVD API lookups (default: from config, 30s)."},
@@ -31,6 +32,9 @@ const COMMAND_FIELDS = {
     {"id": "format", "flag": "--format", "default": "table", "help": "Output format (default: table)", "choices": ["table", "json", "csv", "all"]},
     {"id": "vendor", "flag": "--vendor", "default": "auto", "help": "Controller vendor (default: auto-detect)", "choices": ["auto", "rockwell", "siemens"]},
     {"id": "values", "flag": "--values", "default": false, "help": "Read current Rockwell tag values (default: metadata only)", "switch": true},
+    {"id": "max-value-tags", "flag": "--max-value-tags", "default": 200, "help": "Maximum number of Rockwell tags to read values for (default: 200)", "workload": {"min": 1, "step": 1, "max": 200}},
+    {"id": "no-blocks", "flag": "--no-blocks", "default": false, "help": "Skip Siemens block inventory", "workload": {}, "switch": true},
+    {"id": "timeout", "flag": "--timeout", "default": 3.0, "help": "Per-request timeout in seconds (default: 3)", "workload": {"min": 0.01, "step": "any", "max": 3.0}},
   ],
   passive: [
     {"id": "baseline", "flag": "--compare", "default": null, "help": "Compare with approved:NAME or a snapshot (a path, a file name in output/history/, or a bare timestamp). Also feeds the HTML delta view."},

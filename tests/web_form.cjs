@@ -334,3 +334,74 @@ assert.equal(fields["cve-timeout"].value, "");
 assert.equal(fields.webhook.value, "");
 context.showOutcome({state:"threshold_met", exit_code:3, notification:"failed"});
 assert(fields.outcome.textContent.includes("Notification failed"));
+
+// Workload controls only contribute when applicable, regardless of retained field values.
+fields.workers.value = "1";
+context.syncForm();
+assert.equal(fields.workload.hidden, false);
+assert.deepEqual([...context.buildArgs()].slice(-2), ["--workers","1"]);
+fields.workers.value = "2";
+assert.throws(() => context.buildArgs(), /workers/);
+fields["reset-workload"].onclick();
+assert(!context.buildArgs().includes("--workers"));
+fields.command.value = "tags";
+fields.vendor.value = "auto";
+fields.config.value = fields.scope.value = "";
+context.syncForm();
+assert.deepEqual([...context.buildArgs()], ["192.0.2.1","--vendor","auto"]);
+assert(fields["max-value-tags"].disabled);
+assert(!fields["no-blocks"].disabled);
+fields.timeout.value = "1.25";
+fields.values.checked = true;
+fields["no-blocks"].checked = true;
+fields["max-value-tags"].value = "15";
+context.syncForm();
+assert.deepEqual([...context.buildArgs()].slice(-6),
+  ["--values","--max-value-tags","15","--no-blocks","--timeout","1.25"]);
+fields.vendor.value = "siemens";
+context.syncForm();
+assert(fields.values.disabled && fields["max-value-tags"].disabled);
+assert(!context.buildArgs().includes("--values"));
+assert(!context.buildArgs().includes("--max-value-tags"));
+assert(context.buildArgs().includes("--no-blocks"));
+fields.vendor.value = "rockwell";
+context.syncForm();
+assert(!context.buildArgs().includes("--no-blocks"));
+assert(context.buildArgs().includes("--max-value-tags"));
+for (const value of ["-1","0","1.5","201","NaN"]) {
+  fields["max-value-tags"].value = value;
+  assert.throws(() => context.buildArgs(), /max-value-tags/);
+}
+fields.values.checked = false;
+context.syncForm();
+for (const value of ["-1","0","Infinity","3.1"]) {
+  fields.timeout.value = value;
+  assert.throws(() => context.buildArgs(), /timeout/);
+}
+fields["reset-workload"].onclick();
+assert(!context.buildArgs().includes("--timeout"));
+assert.equal(fields["max-value-tags"].value,"");
+assert(!fields["no-blocks"].checked);
+
+// The local review panel follows submitted fields and never displays notes or destinations.
+fields["review-settings"] = new Element("div");
+fields["job-form"].querySelector = () => null;
+fields["run-review"].open = true;
+fields.command.value = "assets";
+fields["asset-action"].value = "retire";
+fields.note.value = "sensitive note";
+context.syncForm();
+const preview = () => [...fields["review-settings"].walk()].map(e => e.textContent).join(" ");
+assert(fields.workload.hidden);
+assert(preview().includes("retire") && preview().includes("Provided"));
+assert(!preview().includes("sensitive note"));
+fields.command.value = "drift";
+context.syncForm();
+fields.webhook.value = "sensitive name";
+fields["webhook-timeout"].value = "1.5";
+context.syncForm();
+assert(preview().includes("1.5") && !preview().includes("sensitive name"));
+fields.webhook.value = "";
+context.syncForm();
+assert(!preview().includes("1.5"));
+fields["run-review"].open = false;

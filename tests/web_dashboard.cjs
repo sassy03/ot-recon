@@ -376,10 +376,23 @@ async function settingsTest() {
   $("site-use").onclick();
   assert.equal($("managed-site").value, "1/3");
   assert.equal($("workflows").hidden, false);
+  $("command").value = "scan";
+  $("workers").value = "1";
   $("managed-preview").open = true;
   $("managed-preview").hidden = false;
   await $("managed-preview").ontoggle();
   assert(find("run-settings", "p")[0].textContent.includes("revision 3"));
+  const settingsCells = () => find("run-settings","td").flatMap(cell => cell.children);
+  assert(settingsCells().includes("fingerprint.workers"));
+  $("command").value = "tags";
+  $("timeout").value = "1.25";
+  $("max-value-tags").disabled = true;
+  $("no-blocks").checked = true;
+  await $("managed-preview").ontoggle();
+  assert(settingsCells().includes("tags.timeout"));
+  assert(settingsCells().includes("tags.no-blocks"));
+  assert(!settingsCells().includes("tags.max-value-tags"));
+  assert(!settingsCells().includes("fingerprint.workers"));
 }
 
 test().then(settingsTest).catch(err => { console.error(err); process.exitCode = 1; });

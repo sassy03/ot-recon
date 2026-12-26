@@ -12,6 +12,14 @@ for (const [command, fields] of Object.entries(COMMAND_FIELDS)) {
   const format = fields.find(f => f.id === "format");
   if (format) FORMATS[command] = format.choices;
 }
+for (const fields of Object.values(COMMAND_FIELDS)) {
+  for (const field of fields) {
+    if (field.workload && !field.switch && field.default != null) {
+      Object.assign($(field.id), field.workload, {placeholder:"Default " + field.default});
+    }
+  }
+}
+
 const ALL_ROWS = [...new Set(Object.values(ROWS).flat())];
 
 const REVIEW_FIELDS = {
@@ -85,6 +93,11 @@ function syncForm() {
   if (fields.includes("asset-format") && $("asset-format").value === "cmdb") fields.push("mapping");
   const visible = new Set(command === "review" || assets
     ? [assets ? "asset-action-row" : "action-row", ...fields.map(id => id + "-row")] : ROWS[command]);
+  if (command === "tags") {
+    if (val("vendor") === "siemens") visible.delete("values-row");
+    if (val("vendor") === "rockwell") visible.delete("no-blocks-row");
+    if (!visible.has("values-row") || !$("values").checked) visible.delete("max-value-tags-row");
+  }
   $("managed-preview").hidden = !visible.has("managed-row") || !val("managed-site");
   if (val("managed-site")) visible.delete("config-row");
   const custom = command === "scan" && val("profile") === "custom";
@@ -148,16 +161,21 @@ function syncForm() {
   // A single file path otherwise silently falls back to the latest pair.
   $("from").required = command === "diff" && !!val("to");
   $("to").required = command === "diff" && !!val("from") && !val("from").startsWith("approved:");
+  updateRunReview();
 }
 
 const val = (id) => $(id).value.trim();
-function buildArgs() {
+function buildArgs(selected = null) {
   const command = val("command");
   const fields = COMMAND_FIELDS[command];
   const args = [];
+  function add(id, value, ...tokens) {
+    args.push(...tokens);
+    if (selected) selected.set(id, value);
+  }
   if (["assets", "review", "evidence"].includes(command)) {
     const action = val(fields[0].id);
-    args.push(action);
+    add(fields[0].id, action, action);
     let inputs;
     if (command === "assets") {
       inputs = action === "fleet" ? [] : ["site", ...ASSET_FIELDS[action]];
@@ -166,7 +184,7 @@ function buildArgs() {
     } else if (command === "review") inputs = REVIEW_FIELDS[action];
     else inputs = action === "pack" ? ["snapshot", "out", "capture"] : ["bundle", "sha256"];
     for (const id of inputs) {
-      if (val(id)) args.push(fields.find(f => f.id === id).flag + "=" + val(id));
+      if (val(id)) add(id, val(id), fields.find(f => f.id === id).flag + "=" + val(id));
     }
     return args;
   }
@@ -175,25 +193,109 @@ function buildArgs() {
     const {id, flag} = field;
     if ($(id).disabled) continue;
     if (!flag) {
-      args.push(val(id));
+      add(id, val(id), val(id));
       continue;
     }
     if (id === "nvd") {
-      if (flag === "--cve-" + val(id)) args.push(flag);
+      if (flag === "--cve-" + val(id)) add(id, val(id), flag);
       continue;
     }
     if (field.switch) {
-      if ($(id).checked) args.push(flag);
+      if ($(id).checked) add(id, "Enabled", flag);
       continue;
     }
     let value = val(id);
     if (id === "profile" && value === "custom") value = val("custom-profile");
     if (id === "limit" && !value) value = String(field.default);
     if (["format", "threshold"].includes(id) && value === field.default) continue;
-    if (value) args.push(flag, value);
+    if (value && field.workload) {
+      const number = Number(value);
+      const {min, max, step} = field.workload;
+      if (!Number.isFinite(number) || number < min || number > max ||
+          (step === 1 && !Number.isInteger(number))) {
+        throw new Error("Check " + id + " in Advanced workload limits (" + min + " to " + max + ").");
+      }
+      value = String(number);
+    }
+    if (value) add(id, value, flag, value);
   }
   return args;
 }
+
+function workloadFields() {
+  return COMMAND_FIELDS[val("command")].filter(field => field.workload);
+}
+
+function updateRunReview() {
+  const command = val("command");
+  const limits = workloadFields().filter(field => !$(field.id).disabled);
+  $("workload").hidden = !limits.length;
+  const active = limits.filter(f => f.switch ? $(f.id).checked : val(f.id));
+  $("workload-count").textContent = active.length ? "(" + active.length + " selected)" : "";
+  if (command === "tags") {
+    $("workload-hint").textContent = limits.filter(f => !f.switch)
+      .map(f => f.help + ". Range " + f.workload.min + " to " + f.workload.max + ".").join(" ") +
+      " Only settings applicable to the selected vendor are submitted.";
+  } else if (command === "scan") {
+    $("workload-hint").textContent = "One worker serializes fingerprinting for this run. Leave unchanged to inherit concurrency.";
+  }
+  if (!$("run-review").open) return;
+  const box = $("review-settings");
+  const selected = new Map();
+  box.replaceChildren();
+  try {
+    buildArgs(selected);
+  } catch (err) {
+    box.append(element("p", err.message, "attention"));
+    return;
+  }
+  const list = element("dl");
+  function line(label, value) {
+    list.append(element("dt", label), element("dd", value));
+  }
+  line("Workflow", command);
+  if (["scan", "passive", "tags"].includes(command)) {
+    if (val("managed-site")) line("Managed site", $("managed-site").selectedOptions[0].textContent);
+    else if (!val("config")) line("Configuration", "Base settings");
+  }
+  if (command === "scan" && !selected.has("workers")) line("Concurrency", "Inherit profile or configuration");
+  if (command === "scan" || command === "passive") {
+    const preview = command === "scan" && $("dry-run").checked;
+    line("Snapshot", preview ? "Preview only" : $("no-history").checked ? "Skipped" : "Save");
+    if (!val("format")) line("Output format", "Inherit configuration");
+    if (!val("nvd")) line("Online lookup", "Inherit configuration");
+  }
+  for (const field of COMMAND_FIELDS[command]) {
+    if ($(field.id).disabled || selected.has(field.id) || field.switch || field.default == null) continue;
+    if (["format","threshold","timeout","max-value-tags","webhook-timeout"].includes(field.id))
+      selected.set(field.id, field.default + " (default)");
+  }
+  for (const [id, value] of selected) {
+    const label = $(id + "-row")?.firstChild?.textContent?.trim() || id.replaceAll("-", " ");
+    line(label, ["webhook", "note"].includes(id) ? "Provided" : value || "Required");
+  }
+  box.append(list);
+  if (selected.has("webhook")) box.append(element("p", "This workflow can send change details to the selected destination.", "attention"));
+  if (val("command") === "tags" && selected.has("values"))
+    box.append(element("p", "Current values may contain sensitive process data.", "attention"));
+  if ($("job-form").querySelector(":invalid"))
+    box.append(element("p", "Complete the required fields and correct invalid settings before starting.", "attention"));
+}
+
+$("run-review").ontoggle = updateRunReview;
+$("job-form").addEventListener("input", updateRunReview);
+$("job-form").addEventListener("invalid", event => {
+  if ($("workload").contains(event.target)) $("workload").open = true;
+}, true);
+$("job-form").addEventListener("change", updateRunReview);
+$("reset-workload").onclick = () => {
+  for (const f of workloadFields()) {
+    if (f.switch) $(f.id).checked = false;
+    else $(f.id).value = "";
+  }
+  $("managed-preview").open = false;
+  syncForm();
+};
 
 function showReview(data, artifacts = []) {
   const box = $("review-events");
@@ -444,7 +546,7 @@ for (const id of ["command", "asset-action", "evidence-action"]) {
     syncForm();
   });
 }
-for (const id of ["asset-format", "format", "profile", "dry-run", "nodiff", "managed-site", "webhook"]) {
+for (const id of ["asset-format", "format", "profile", "dry-run", "nodiff", "managed-site", "webhook", "vendor", "values"]) {
   $(id).addEventListener("change", syncForm);
 }
 for (const id of ["from", "to", "baseline", "report-name"]) $(id).addEventListener("input", syncForm);
