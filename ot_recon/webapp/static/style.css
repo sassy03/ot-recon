@@ -303,3 +303,6 @@ h3 { margin-top:8px }
 #decision-error:empty { display:none }
 #decision-save { background:#096557; color:white }
 #decision-status { font-variant-numeric:tabular-nums }
+
+.prior-decision { background:var(--page); border-left:3px solid var(--accent); border-radius:6px; padding:12px 16px; margin:12px 0 }
+.prior-decision p { white-space:pre-wrap; overflow-wrap:anywhere; margin:.5rem 0 }

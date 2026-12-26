@@ -336,6 +336,33 @@ async function qualityTest() {
   };
   await submit();
   assert($("decision-status").textContent.includes("1 open"));
+  const source = {snapshot:"first.json", note:"<img>", operator:"local", state:"confirmed"};
+  const carried = {...finding, history:[], state:"confirmed", carry:{source, reasons:[], token:"basis1"}};
+  const changed = {...carried, id:"different", state:"reopened",
+    carry:{source, reasons:["Changed firmware"], token:"basis2"}};
+  context.api = async () => ({...result, findings:[carried, changed]});
+  await context.loadQuality();
+  assert.equal(find("quality-queue","tbody")[0].children.length, 1);
+  review();
+  assert(find("decision-context","li").some(e => e.textContent === "Changed firmware"));
+  assert.equal(find("decision-context","img").length, 0);
+  $("decision-cancel").onclick();
+  $("decision-filter").value = "carried";
+  $("decision-filter").onchange();
+  review();
+  assert(find("decision-context","p").some(e => e.textContent.includes("first.json")));
+  assert(find("decision-state","option").some(o => o.value === "reopened"));
+  $("decision-state").value = "reopened";
+  $("decision-note").value = "request evidence";
+  context.api = async (url, options) => {
+    const payload = JSON.parse(options.body);
+    assert.equal(payload.basis, "basis1");
+    assert.equal(payload.revision, 0);
+    return {state:"reopened", revision:1};
+  };
+  await submit();
+  assert.equal(carried.carry, undefined);
+  assert($("decision-status").textContent.includes("2 open"));
   context.api = async () => { throw Error("gone"); };
   await context.loadQuality();
   assert.equal($("quality-body").hidden, true);

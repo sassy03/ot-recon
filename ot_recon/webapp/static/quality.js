@@ -70,6 +70,7 @@ function renderQuality(data) {
     cards.append(tile);
   }
   summary.append(cards);
+  if (data.carry_warning) summary.append(element("p", data.carry_warning, "attention"));
   if (!data.scan_coverage_recorded) summary.append(element("p", "Scan coverage unavailable.", "attention"));
   if (data.incomplete_reviews) summary.append(element("p",
     "Review data missing or incomplete for " + data.incomplete_reviews + " host(s). Pending totals may be incomplete.", "attention"));
@@ -175,18 +176,26 @@ function closeDecision() {
   $("decision-state").disabled = $("decision-note").disabled = false;
 }
 
+function inheritedLabel(row) {
+  if (!row.carry) return "";
+  return row.carry.reasons.length && row.carry.source.state !== row.state ? "Reopened by evidence" : "Carried forward";
+}
+
 function renderDecisions(data, previous, message = "") {
   const rows = data.findings;
   const filter = $("decision-filter");
   const box = $("quality-queue");
   const choices = new Map([
     ["open", ["Open reviews", openDecision]],
-    ["closed", ["Completed", r => r.history.length && !openDecision(r)]],
+    ["closed", ["Completed", r => (r.history.length || r.carry) && !openDecision(r)]],
+    ["carried", ["Carried forward", r => inheritedLabel(r) === "Carried forward"]],
+    ["changed", ["Reopened by evidence", r => inheritedLabel(r) === "Reopened by evidence"]],
     ["all", ["All findings", () => true]]
   ]);
   const count = rows.filter(openDecision).length;
   $("decision-status").textContent = message + count + " open reviews / " +
-    rows.filter(r => r.history.length).length + " findings with decisions / " + rows.length + " total";
+    rows.filter(r => r.history.length).length + " decided here / " +
+    rows.filter(r => r.carry).length + " linked to earlier decisions / " + rows.length + " total";
   filter.disabled = !rows.length;
   filter.replaceChildren();
   for (const [key, [title, predicate]] of choices) {
@@ -202,8 +211,9 @@ function renderDecisions(data, previous, message = "") {
       return;
     }
     table("Findings", ["Host", "Severity", "Finding", "Review reason", "Disposition", "Action"], visible,
-      row => [row.ip, row.severity, row.id ? "#" + (row.index + 1) + " / " + findingTitle(row) : findingTitle(row), row.reason || "-", decisionLabels[row.state],
-        row.id ? buttons({[row.history.length ? "History & review" : "Review"]: () => editDecision(data, row)}) :
+      row => [row.ip, row.severity, row.id ? "#" + (row.index + 1) + " / " + findingTitle(row) : findingTitle(row), [row.reason, ...(row.carry?.reasons || [])].filter(Boolean).join(" / ") || "-",
+        [decisionLabels[row.state], inheritedLabel(row)].filter(Boolean).join(" / "),
+        row.id ? buttons({[row.history.length || row.carry ? "History & review" : "Review"]: () => editDecision(data, row)}) :
           "Unmatched review request"], box);
   };
   filter.onchange();
@@ -225,6 +235,17 @@ function editDecision(data, row) {
     if (value) context.append(element("p", value));
   }
   context.append(qualityDetail(data.assets[row.host]));
+  if (row.carry) {
+    const {source, reasons} = row.carry;
+    const prior = element("div", undefined, "prior-decision");
+    prior.append(element("h3", inheritedLabel(row)),
+      element("p", [source.snapshot, source.finished].join(" / ")),
+      element("p", [decisionLabels[source.state], source.operator, source.recorded].join(" / ")),
+      element("p", source.note));
+    if (reasons.length) prior.append(element("strong", "Evidence requiring review", "attention"), qualityList(reasons));
+    else prior.append(element("p", "No relevant change detected in retained assessments.", "hint"));
+    context.append(prior);
+  }
   if (row.history.length) {
     context.append(element("h3", "Decision history"), qualityList(row.history.map(entry =>
       [entry.recorded, entry.operator, decisionLabels[entry.state], entry.note].join(" / "))));
@@ -233,7 +254,7 @@ function editDecision(data, row) {
   state.replaceChildren();
   option(state, "", "Select a disposition");
   const choices = ["confirmed", "not_applicable", "false_positive", "needs_evidence"];
-  if (row.history.length && !openDecision(row)) choices.push("reopened");
+  if ((row.history.length || row.carry) && !openDecision(row)) choices.push("reopened");
   for (const key of choices) option(state, key, decisionLabels[key]);
   form.hidden = false;
   state.focus();
@@ -247,6 +268,7 @@ function editDecision(data, row) {
       return;
     }
     const payload = {id:row.id, state:state.value, note:note.value.trim(), revision:row.history.at(-1)?.revision || 0};
+    if (row.carry) payload.basis = row.carry.token;
     $("decision-cancel").disabled = $("decision-save").disabled = state.disabled = note.disabled = true;
     error.textContent = "Saving decision...";
     let saved;
@@ -260,6 +282,7 @@ function editDecision(data, row) {
       return;
     }
     if (!active()) return;
+    delete row.carry;
     row.history.push(saved);
     row.state = saved.state;
     closeDecision();
