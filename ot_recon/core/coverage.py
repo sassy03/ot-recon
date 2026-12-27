@@ -121,6 +121,20 @@ def nvd_summary(data):
             f"{states['added']} new findings from NVD, {states['write_errors']} cache write errors.")
 
 
+def finding_for_display(finding):
+    """Preserve raw history while keeping external candidates out of patch advice."""
+    if finding.get("source") != "nvd_live":
+        return finding
+    title = str(finding.get("finding") or finding.get("cve") or "NVD candidate")
+    for suffix in (" (NVD match,", " (NVD live match,"):
+        if suffix in title and title.endswith(")"):
+            title = title.rsplit(suffix, 1)[0]
+    return dict(finding, finding=title + " (NVD candidate)", likelihood="Unverified",
+                detection="external_unverified",
+                recommendation="Verify the product, installed version and configuration against "
+                               "the vendor advisory before planning a change.")
+
+
 def nvd_basis(finding):
     """Describe retained evidence without treating a candidate as an exact product."""
     if finding.get("source") != "nvd_live":
@@ -130,6 +144,8 @@ def nvd_basis(finding):
         "description_only": "Description text only",
         "no_model_tokens": "No usable model tokens",
     }.get(str(finding.get("candidate_basis")), "Product evidence unrecorded")
+    if finding.get("detection") == "version_matched":
+        basis += ". A version range matched"
     return basis + ". Exact product and configuration remain unverified."
 
 

@@ -231,3 +231,15 @@ def test_summarize_lists_missing_preconditions(isolated_db):
 ])
 def test_target_is_single_private_host(target, expected):
     assert applicability.target_is_single_private_host(target) is expected
+
+
+@pytest.mark.parametrize("state,check,result,expected", [
+    ("confirmed", "model", "unknown", "inconsistent"),
+    ("not_applicable", "port", "unmet", "cannot establish exclusion"),
+    ("likely", "firmware", "unknown", "unresolved"),
+    ("not_applicable", "model", "unmet", "Outside this recorded rule"),
+])
+def test_explain_saved_verdict_without_reclassifying(state, check, result, expected):
+    row = {"status": state, "preconditions": [{"name": check, "result": result}]}
+    assert expected in applicability.rule_basis(row)
+    assert row["status"] == state

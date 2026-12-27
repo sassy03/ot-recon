@@ -4,7 +4,7 @@ from rich.table import Table
 from rich import box
 
 from ot_recon.core import assurance, components, iec62443
-from ot_recon.core.coverage import cve_lines, cve_source, nvd_basis
+from ot_recon.core.coverage import cve_lines, cve_source, finding_for_display, nvd_basis
 from ot_recon.core.identity import source_label
 from ot_recon.core.protocol_evidence import counts_text, describe
 from ot_recon.core.drift import evidence_notes, format_lines
@@ -180,6 +180,8 @@ def generate_report(data):
                 key=lambda f: list(SEVERITY_STYLE.keys()).index(f["severity"])
                 if f["severity"] in SEVERITY_STYLE else 99
             ):
+                basis = nvd_basis(r)
+                r = finding_for_display(r)
                 style = SEVERITY_STYLE.get(r["severity"], "white")
                 prio = r.get("remediation_priority", "-")
                 line = f"  [{style}]{_e('[' + r['severity'] + ' | ' + str(prio) + ']')}[/{style}] {_e(str(r['finding']))}"
@@ -191,8 +193,8 @@ def generate_report(data):
 
                 if cve_source(r):
                     line += f"  [dim]{cve_source(r)}[/dim]"
-                if nvd_basis(r):
-                    line += f"\n        [dim]{nvd_basis(r)}[/dim]"
+                if basis:
+                    line += f"\n        [dim]{basis}[/dim]"
                 if r.get("detection"):
                     line += f"\n        [dim]Detection: {_e(str(r['detection']))}[/dim]"
 

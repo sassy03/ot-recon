@@ -557,3 +557,27 @@ def test_limited_scope_warns_without_removing_observations():
                 limitations=["Target scope or exclusions differ or are unknown."])
     out = render_html([_host()], _ctx(), diff)
     assert "Scope may differ" in out and "New hosts (1)" in out
+
+
+def test_nvd_range_is_not_a_verified_product_or_patch_instruction():
+    finding = _finding(finding="External (NVD match, firmware 1.2 in affected range)",
+                       detection="version_matched", source="nvd_live", candidate_basis="cpe_tokens",
+                       likelihood="High", recommendation="Upgrade directly", cve="CVE-2020-1234")
+    html = render_html([_host(risks=[finding], risk_score=0)])
+    assert "CPE token overlap. A version range matched" in html
+    assert "Exact product and configuration remain unverified" in html
+    assert "External (NVD candidate)" in html and "Upgrade directly" not in html
+    assert finding["detection"] == "version_matched" and finding["recommendation"] == "Upgrade directly"
+
+
+def test_rule_evidence_scope_and_legacy_metadata_are_visible():
+    checks = [{"name": field, "result": "met"} for field in ("vendor", "model", "firmware")]
+    rows = [dict(cve="sample", status="confirmed", preconditions=checks[:2]),
+            dict(cve="other", status="confirmed", preconditions=checks),
+            dict(cve="legacy", status="confirmed")]
+    html = render_html([_host(cve_applicability=rows)])
+    assert "Product rule matched without a firmware check" in html
+    assert "Product and firmware rule matched" in html and "Rule evidence unrecorded" in html
+    assert "regardless of version" not in html
+    conflict = render_html([_host(cve_applicability=rows, identity_conflicts={"model": ["X", "Y"]})])
+    assert "Review conflicting identity evidence" in conflict

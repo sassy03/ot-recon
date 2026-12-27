@@ -12,10 +12,10 @@ from ot_recon.core.protocols.s7 import is_protection_level_1, is_remote_programm
 DETECTION_LEVELS = {
     "observed": "Directly observed on the device (open port / service / response).",
     "port_only": "Inferred from an open port number only; the service itself was not identified - verify.",
-    "product_matched": "Product positively identified; the advisory applies to it regardless of version.",
-    "version_matched": "Product and firmware identified; the firmware is in the affected range.",
+    "product_matched": "Product rule matched without a firmware check. Version applicability remains unverified.",
+    "version_matched": "Firmware met a recorded range condition. Product identity and installation prerequisites still matter.",
     "inconclusive": "Product matches but the firmware version could not be read - verify manually.",
-    "external_unverified": "NVD candidate with unverified firmware. Review applicability.",
+    "external_unverified": "NVD candidate only. Verify product identity and firmware applicability.",
 }
 
 SEVERITY_ORDER = ["Critical", "High", "Medium", "Low", "Info"]

@@ -5,6 +5,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 
 from . import carryforward, evidence, quality, runner
+from .coverage import finding_for_display
 from .paths import OUTPUT_DIR
 
 DATABASE = OUTPUT_DIR / "dispositions.sqlite3"
@@ -33,11 +34,12 @@ def _findings(snapshot, scope):
             rule = _label(risk.get("rule_id") or risk.get("cve") or title)
             if not rule.strip():
                 continue
+            display = finding_for_display(risk)
             yield dict(id=evidence.digest([scope, h, i]), host=h, index=i,
-                       ip=_label(host.get("ip")), finding=title, rule=rule,
+                       ip=_label(host.get("ip")), finding=_label(display.get("finding")), rule=rule,
                        cve=_label(risk.get("cve")), slot=_label(risk.get("slot")),
-                       severity=_label(risk.get("severity")), detection=_label(risk.get("detection")),
-                       recommendation=_label(risk.get("recommendation")), history=[])
+                       severity=_label(risk.get("severity")), detection=_label(display.get("detection")),
+                       recommendation=_label(display.get("recommendation")), history=[])
 
 
 def _check_database():

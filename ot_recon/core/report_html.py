@@ -19,8 +19,8 @@ import re
 from collections import Counter
 from datetime import datetime, timezone
 
-from ot_recon.core import assurance, components, dispositions, iec62443, quality
-from ot_recon.core.coverage import cve_lines, cve_source, nvd_basis
+from ot_recon.core import applicability, assurance, components, dispositions, iec62443, quality
+from ot_recon.core.coverage import cve_lines, cve_source, finding_for_display, nvd_basis
 from ot_recon.core.identity import source_label
 from ot_recon.core.report_style import CSS
 from ot_recon.core.protocol_evidence import counts_text, describe
@@ -261,7 +261,7 @@ def _overview(metrics, counts):
 def _driver_card(host, driver):
     basis = driver.get("detection")
     explanation = {
-        "product_matched": "Product match. Verify the affected function and its configuration on this asset.",
+        "product_matched": "Product match without a firmware check. Verify version scope and feature configuration.",
         "version_matched": "Firmware match. Verify the advisory prerequisites for this installation.",
         "observed": "Observed during this assessment. Confirm whether the exposure is expected in this zone.",
     }.get(basis, "Check the recorded evidence and applicability conditions.")
@@ -708,9 +708,10 @@ def _section_segmentation(ctx):
 def _remediation_groups(data):
     groups = {}
     for h in data:
-        for f in h.get("risks", []):
+        for original in h.get("risks", []):
+            f = finding_for_display(original)
             prio = f.get("remediation_priority") or "P4"
-            g = groups.setdefault((prio, f.get("finding")), {
+            g = groups.setdefault((prio, f.get("finding"), f.get("cve"), f.get("detection")), {
                 "priority": prio, "finding": f.get("finding"), "severity": f.get("severity"),
                 "recommendation": f.get("recommendation"), "detection": f.get("detection"),
                 "cve": f.get("cve"), "hosts": [],
@@ -791,6 +792,8 @@ def _section_coverage(data, ctx):
 
 
 def _render_finding(f, row=None):
+    basis = nvd_basis(f)
+    f = finding_for_display(f)
     sev = f.get("severity", "Info")
     kev_badge = ' ' + _badge("CISA KEV", "sev-critical") if f.get("kev") else ""
     anchor = f' id="finding-{_e(row["id"])}"' if row else ""
@@ -800,8 +803,8 @@ def _render_finding(f, row=None):
     if row and row["state"] != "unreviewed":
         out.append(f'<div class="small">Review at export &middot; {_decision_badge(row)} '
                    f'<a href="#review-{_e(row["id"])}">{_decision_origin(row)}</a></div>')
-    if nvd_basis(f):
-        out.append(f'<p class="gap">{_e(nvd_basis(f))}</p>')
+    if basis:
+        out.append(f'<p class="gap">{_e(basis)}</p>')
     if f.get("impact") or f.get("likelihood"):
         out.append(f'<div class="small muted">Impact: {_e(f.get("impact") or "-")} &middot; '
                    f'Likelihood: {_e(f.get("likelihood") or "-")}'
@@ -1068,28 +1071,23 @@ def _render_host(h, decisions=None):
 
     app_items = h.get("cve_applicability") or h.get("applicability") or []
     if app_items:
-        verdict_css = {
-            "confirmed": "sev-critical",
-            "likely": "sev-high",
-            "possible": "sev-medium",
-            "unknown": "det",
-            "not_applicable": "cov-full",
-        }
         out.append("<h3>CVE Applicability Preconditions</h3>"
-                   '<p class="small">Verdicts reflect recorded rule conditions. A confirmed match alone '
-                   'does not establish exploitability or feature access.</p>')
-        out.append('<table class="data"><tr><th>CVE</th><th>Verdict</th><th>Confidence</th><th>Preconditions (vendor / model / port / evidence / firmware)</th></tr>')
+                   '<p class="small">Each row describes one recorded rule. The same CVE may have multiple '
+                   'rules. A confirmed rule match alone does not establish exploitability or feature access.</p>')
+        out.append('<table class="data"><tr><th>CVE</th><th>Recorded verdict</th>'
+                   '<th>Evidence scope</th><th>Recorded checks</th></tr>')
         for item in app_items:
             v = item.get("status", "unknown")
+            basis = applicability.rule_basis(item, h.get("identity_conflicts"))
             pcs = " &middot; ".join(
                 f'{_e(pc.get("name"))}: <b>{_e(pc.get("result"))}</b>'
                 for pc in (item.get("preconditions") or [])
             )
             out.append(
                 f'<tr><td>{_cve_links(item.get("cve"))}</td>'
-                f'<td>{_badge(v, verdict_css.get(v, "det"))}</td>'
-                f'<td>{_e(item.get("confidence") or "-")}</td>'
-                f'<td class="small">{pcs or "-"}</td></tr>'
+                f'<td>{_badge(v, "det")}<br><span class="small">Rule confidence: '
+                f'{_e(item.get("confidence") or "-")}</span></td>'
+                f'<td>{_e(basis)}</td><td class="small">{pcs or "-"}</td></tr>'
             )
         out.append("</table>")
 
