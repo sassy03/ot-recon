@@ -139,7 +139,7 @@ def test_severity_order_is_well_formed():
     ("DNP3", "DNP3 exposed", "High"),
     ("OPC UA", "OPC UA exposed", "Medium"),
     ("VNC", "VNC open", "High"),
-    ("SNMP", "SNMP open", "Medium"),
+    ("SNMP", "Possible SNMP service", "Medium"),
     ("S7", "Siemens S7 exposed", "High"),
 ])
 def test_protocol_risk_flags(protocol, expected_substring, expected_severity):

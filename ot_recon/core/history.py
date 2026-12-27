@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from ot_recon.core import assurance
 from ot_recon.core.identity import normalized
+from ot_recon.core.protocol_evidence import same_modbus_product
 from ot_recon.core.paths import OUTPUT_DIR
 from ot_recon.core.snapshot_schema import (
     LEGACY_SCHEMA_VERSION, SCHEMA_VERSION, SnapshotError, migrate_snapshot, source_version,
@@ -168,6 +169,8 @@ def _finding_key(finding):
     since severity/order aren't part of what defines 'the same finding'."""
 
     text = finding.get("finding", "")
+    if text == "SNMP open (potential info disclosure, check for default community strings)":
+        text = "Possible SNMP service (access controls unverified)"
     if text == "Modbus exposed (no authentication)":
         text = "Modbus exposed (verify authentication and access controls)"
     if finding.get("source") == "nvd_live":
@@ -267,6 +270,8 @@ def diff_snapshots(old_hosts, new_hosts, *, detailed=False):
             old_val = old_host.get(field)
             new_val = new_host.get(field)
 
+            if field == "model" and old_val != new_val and same_modbus_product(old_host, new_host):
+                continue
             if old_val != new_val:
                 change[f"{field}_change"] = (old_val, new_val)
 
@@ -307,6 +312,16 @@ def diff_snapshots(old_hosts, new_hosts, *, detailed=False):
 def _mode(scan):
     # Active snapshots before the explicit mode field stored the port plan.
     return scan.get("mode") or ("active" if "tcp_ports" in scan else "unknown")
+
+
+def assessment_series(scan):
+    mode = scan.get("mode")
+    site = (scan.get("site_configuration") or {}).get("name") or scan.get("site")
+    target = scan.get("target")
+    if mode not in ("active", "passive") or not (site or target) or (mode == "active" and not target):
+        return None
+    # Capture paths change between runs. Only a managed site can join different paths.
+    return mode, site, target if mode == "active" or not site else None
 
 
 def _limitations(old, new):

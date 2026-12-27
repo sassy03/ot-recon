@@ -119,3 +119,50 @@ def test_module_and_host_report_separate_outcomes(transport):
     cve.correlate(h, {"live_lookup": True})
     assert "1 cached, 1 failed" in coverage.nvd_summary([h])
     assert any("Slot 2 / Live NVD failed" in line for line in coverage.cve_lines(h))
+
+
+@pytest.mark.parametrize("filtered", [False, True])
+def test_zero_retained_preserves_page_counts_in_cache(transport, filtered):
+    from ot_recon.core import coverage
+
+    rows = [{"cve": {"id": "SAMPLE", "descriptions": [{"lang": "en", "value": "Unrelated"}]}}] if filtered else []
+    transport.return_value.json.return_value = {"vulnerabilities": rows, "totalResults": len(rows)}
+    for state in ("queried", "cache_hit"):
+        sample = host()
+        cve.correlate(sample, {"live_lookup": True})
+        status = sample["cve_status"]["live"]
+        assert status["state"] == state and status["results"] == 0
+        assert status["page"] == dict(total=len(rows), received=len(rows), filtered=len(rows))
+        lines = " ".join(coverage.cve_lines(sample))
+        assert f"{len(rows)} filtered" in lines and "No retained candidates" in lines
+    transport.assert_called_once()
+
+
+def test_partial_response_and_text_only_candidate(transport):
+    from ot_recon.core import coverage, report_html
+
+    transport.return_value.json.return_value["totalResults"] = 8
+    for _ in range(2):
+        sample = host()
+        sample["risks"] = cve.correlate(sample, {"live_lookup": True})
+        assert sample["risks"][0]["candidate_basis"] == "description_only"
+        checks = coverage.build_host_coverage(sample)
+        assert any("Received 1 of 8" in gap for gap in checks["gaps"])
+        assert any(row["status"] == "inconclusive" and "NVD" in row["check"] for row in checks["checks"])
+        rendered = report_html.render_html([sample])
+        assert "Description text only" in rendered and "Partial response" in rendered
+    transport.assert_called_once()
+
+
+def test_cache_without_valid_counts_does_not_invent_empty_response(transport):
+    from ot_recon.core import coverage
+
+    cache = cve_cache.set_cached("Sample", "Widget", [])
+    for metadata in (None, {"received": -1}, {"received": True, "total": 0}):
+        cache["sample|widget"]["page"] = metadata
+        cve_cache.save_cache(cache)
+        sample = host()
+        cve.correlate(sample, {"live_lookup": True})
+        assert "page" not in sample["cve_status"]["live"]
+        assert "Cannot distinguish empty from filtered" in " ".join(coverage.cve_lines(sample))
+    transport.assert_not_called()

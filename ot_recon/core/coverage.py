@@ -17,6 +17,7 @@
 
 from collections import Counter
 
+from ot_recon.core.protocol_evidence import counts_text
 from ot_recon.core.vendors import BR_RAW_PORTS
 
 # Protocols for which OT-Recon sends an identification probe.
@@ -120,6 +121,46 @@ def nvd_summary(data):
             f"{states['added']} new findings from NVD, {states['write_errors']} cache write errors.")
 
 
+def finding_for_display(finding):
+    """Preserve raw history while keeping external candidates out of patch advice."""
+    if finding.get("source") != "nvd_live":
+        return finding
+    title = str(finding.get("finding") or finding.get("cve") or "NVD candidate")
+    for suffix in (" (NVD match,", " (NVD live match,"):
+        if suffix in title and title.endswith(")"):
+            title = title.rsplit(suffix, 1)[0]
+    return dict(finding, finding=title + " (NVD candidate)", likelihood="Unverified",
+                detection="external_unverified",
+                recommendation="Verify the product, installed version and configuration against "
+                               "the vendor advisory before planning a change.")
+
+
+def nvd_basis(finding):
+    """Describe retained evidence without treating a candidate as an exact product."""
+    if finding.get("source") != "nvd_live":
+        return ""
+    basis = {
+        "cpe_tokens": "CPE token overlap",
+        "description_only": "Description text only",
+        "no_model_tokens": "No usable model tokens",
+    }.get(str(finding.get("candidate_basis")), "Product evidence unrecorded")
+    if finding.get("detection") == "version_matched":
+        basis += ". A version range matched"
+    return basis + ". Exact product and configuration remain unverified."
+
+
+def _page_counts(live):
+    page = live.get("page")
+    if not isinstance(page, dict):
+        return None
+    received, total, retained = page.get("received"), page.get("total"), live.get("results")
+    if type(received) is not int or type(retained) is not int or not 0 <= retained <= received:
+        return None
+    if total is not None and (type(total) is not int or total < received):
+        return None
+    return received, total, received - retained
+
+
 def cve_lines(host):
     for prefix, subject in _subjects(host):
         local = subject.get("local", {})
@@ -131,7 +172,8 @@ def cve_lines(host):
         state = live.get("state")
         if state in ("cache_hit", "queried"):
             label = "Cached NVD" if state == "cache_hit" else "Live NVD"
-            line = f"{label}: {live.get('results', 0)} candidates"
+            retained = live.get("results")
+            line = f"{label}: {retained} candidates" if type(retained) is int else f"{label}: candidate count unavailable"
             if "added" in live:
                 line += (f", {live['added']} added, {live.get('duplicates', 0)} duplicates, "
                          f"{live.get('outside_range', 0)} outside firmware range")
@@ -140,6 +182,19 @@ def cve_lines(host):
             if live.get("cache_write_failed"):
                 line += " (cache write failed)"
             yield prefix + line
+            counts = _page_counts(live)
+            if counts:
+                received, total, filtered = counts
+                detail = f"{received} records received, {filtered} filtered before correlation"
+                if total is None:
+                    detail += ". Provider total unrecorded."
+                elif total > received:
+                    detail += f". Partial response, {total} records reported by provider."
+                yield prefix + "NVD response: " + detail
+            elif retained == 0:
+                yield prefix + "NVD response count unrecorded. Cannot distinguish empty from filtered results."
+            if retained == 0:
+                yield prefix + "No retained candidates. This does not establish absence of applicable advisories."
         elif state in ("failed", "skipped"):
             yield prefix + f"Live NVD {state}: {live.get('reason', 'unknown')}"
         elif state == "disabled":
@@ -173,6 +228,21 @@ def build_host_coverage(host, scan_ctx=None):
         "status": "completed",
         "detail": f"{count} inferred service(s) in capture" if captured else f"{count} open service(s) found",
     })
+
+    for protocol, entry in (host.get("protocol_evidence") or {}).items():
+        counts = entry["counts"]
+        if protocol == "SNMP" and any(row.get("source") == "import:snmp-monitor"
+                                      for row in entry.get("observations", [])):
+            checks.append({"check": "SNMP monitoring import", "status": "completed",
+                           "detail": "Historical IP match only. Current identity and access remain unverified."})
+            continue
+        uncertain = not counts["observed"] or any(counts[k] for k in
+                                                   ("conflicting", "overflow", "incomplete", "unsupported"))
+        detail = counts_text(counts)
+        checks.append({"check": f"{protocol} identity evidence",
+                       "status": "inconclusive" if uncertain else "completed", "detail": detail})
+        if uncertain:
+            gaps.append(f"{protocol} identity evidence requires review ({detail}).")
 
     # --- fingerprint probes ---------------------------------------------------
     probes = host.get("probes", [])
@@ -299,8 +369,13 @@ def build_host_coverage(host, scan_ctx=None):
         state = live.get("state")
         if state in ("queried", "cache_hit"):
             label = "cached NVD" if state == "cache_hit" else "live NVD"
-            checks.append({"check": prefix + f"CVE correlation ({label})", "status": "completed",
-                           "detail": f"{live.get('results', 0)} candidate(s)"})
+            counts = _page_counts(live)
+            partial = counts and counts[1] is not None and counts[1] > counts[0]
+            if partial:
+                gaps.append(prefix + f"Partial NVD response. Received {counts[0]} of {counts[1]} records.")
+            checks.append({"check": prefix + f"CVE correlation ({label})",
+                           "status": "inconclusive" if partial else "completed",
+                           "detail": f"{live.get('results', 'unknown')} candidate(s)"})
             if live.get("cache_write_failed"):
                 gaps.append(prefix + "NVD cache write failed. Live results were retained.")
         elif state == "failed":
@@ -316,7 +391,9 @@ def build_host_coverage(host, scan_ctx=None):
                        "detail": "Multiple observed values"})
 
     # --- overall status -------------------------------------------------------
-    if host.get("identity_conflicts") and not ot_services and not vendor:
+    # An imported IP match cannot establish present-day OT coverage.
+    device_evidence = set(host.get("protocol_evidence") or {}) - {"SNMP"}
+    if (host.get("identity_conflicts") or device_evidence) and not ot_services and not vendor:
         status = "limited"
     elif not ot_services and not vendor:
         status = "n/a"
@@ -338,6 +415,11 @@ def build_scan_coverage(data, scan_ctx):
     quality = (scan_ctx.get("passive") or {}).get("quality") or {}
     gaps.extend(f"Capture quality: {warning}" for warning in quality.get("warnings", []))
 
+    inventory = scan_ctx.get("snmp_inventory")
+    if inventory:
+        notes.append(f"SNMP monitoring export matched {inventory['matched_hosts']} host(s) by IP "
+                     f"from {inventory['records']} record(s). Verify observation times and address reuse. "
+                     "These records do not establish current SNMP access.")
     if scan_ctx.get("mode") == "passive":
         notes.append("Passive service observations depend on capture visibility. No device probes were sent.")
     elif not scan_ctx.get("udp_scanned"):
@@ -384,7 +466,16 @@ def build_scan_coverage(data, scan_ctx):
     if excluded:
         notes.append(f"Excluded from scanning by policy: {', '.join(excluded)}.")
 
-    return {"gaps": gaps, "notes": notes}
+    result = {"gaps": gaps, "notes": notes}
+    totals = {}
+    for host in data:
+        for protocol, entry in (host.get("protocol_evidence") or {}).items():
+            totals.setdefault(protocol, Counter()).update(entry["counts"])
+    if totals:
+        result["protocol_counts"] = {k: dict(v) for k, v in totals.items()}
+        for protocol, counts in sorted(totals.items()):
+            notes.append(f"{protocol} identity evidence across hosts: {counts_text(counts)}.")
+    return result
 
 
 def annotate(data, scan_ctx):

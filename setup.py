@@ -18,6 +18,7 @@ setup(
     install_requires=["pyyaml", "rich"],
     extras_require={
         "dev": ["pytest", "pytest-cov"],
+        "pdf": ["playwright>=1.49", "pypdf>=5"],
         # wxPython has no universal prebuilt wheel - on Debian/Ubuntu,
         # install it via apt (python3-wxgtk4.0) rather than letting pip
         # try to compile it; see README for details.

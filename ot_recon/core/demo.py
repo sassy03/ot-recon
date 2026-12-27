@@ -10,7 +10,7 @@ import os
 
 from ot_recon import __version__
 from ot_recon.core.paths import OUTPUT_DIR
-from ot_recon.core.report_html import export_html
+from ot_recon.core.report_html import available_report_path, export_html
 from ot_recon.core.risk import assess_risk
 
 
@@ -353,10 +353,12 @@ def generate_demo_report(out_path=None):
     """Render the demonstration HTML report. Returns (path, hosts, scan_ctx)."""
 
     path = out_path or (OUTPUT_DIR / "demonstration_ot_recon_report.html")
+    available = available_report_path(path)
+    path = str(available) if isinstance(path, str) else available
     hosts, scan_ctx = build_demo_data()
 
     parent = os.path.dirname(os.path.abspath(str(path)))
     os.makedirs(parent, exist_ok=True)
 
-    export_html(hosts, path, scan_ctx=scan_ctx)
+    export_html(hosts, path, scan_ctx=scan_ctx, executive=True)
     return path, hosts, scan_ctx

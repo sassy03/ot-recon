@@ -497,7 +497,7 @@ def test_pending_critical_is_not_the_host_score_driver():
     host = _host(risks=findings, risk_score=75, risk_severity="Critical",
                  score_explanation=score_explanation(findings))
     out = render_html([host], scan_ctx=_ctx())
-    ranked = out.split("Highest host triage scores")[1].split("</table>")[0]
+    ranked = out.split("Host triage score driver")[1].split("</div>")[0]
     assert "Observed service" in ranked and "Tentative" not in ranked
     assert "1 pending, highest Critical" in out and "Score driver" in out
     assert XSS not in out and "host-triage-v1" in out
@@ -508,3 +508,76 @@ def test_historical_score_preserved_and_labelled():
     out = render_html([host], scan_ctx=_ctx())
     assert "Historical score" in out and "48/100" in out
     assert "score_explanation" not in host
+
+
+def test_report_navigation_and_time_labels():
+    ctx = _ctx(finished="2026-12-23T09:47:09+05:30")
+    out = render_html([_host()], ctx)
+    assert "<h1>S7-1500</h1>" in out
+    assert "Assessment finished" in out and ctx["finished"] in out
+    assert "Started / finished (UTC)" not in out
+    assert 'href="#section-changes"' in out and 'href="#section-segmentation"' not in out
+    assert set(re.findall(r'href="#([^"]+)"', out)) <= set(re.findall(r'id="([^"]+)"', out))
+    assert 'class="scroll" tabindex="0"' in out and "@media print" in out
+    assert "Snapshot" in render_html([], snapshot_timestamp="20261223_094700")
+
+
+def test_driver_basis_and_coverage_stay_distinct():
+    from ot_recon.core.risk import score_explanation
+    findings = [_finding(severity="Critical", detection="product_matched", cve="CVE-test", source="local_db")]
+    applicability = [{"cve": "CVE-test", "status": "confirmed"}]
+    explanation = score_explanation(findings, host={"cve_applicability": applicability})
+    assert explanation["drivers"] == [0]
+    host = _host(risks=findings, score_explanation=explanation, risk_score=100,
+                 coverage={"status": "partial", "gaps": ["Diagnostic response unavailable"]})
+    html = render_html([host], _ctx())
+    summary = html.split('id="section-exec"')[1].split("</section>")[0]
+    assert "Product match" in summary and "Partial" in summary and "100/100" in summary
+    assert "Diagnostic response unavailable" in summary
+
+
+def test_mixed_severity_and_multi_asset_navigation():
+    findings = [_finding(severity=s) for s in ("Info", "Medium", "Low", "Other")]
+    html = render_html([_host(risks=findings), _host("10.0.0.2", risks=[])], _ctx())
+    assert "<h1>Network assessment</h1>" in html
+    assert "Highest host triage scores" in html
+    for name in ("Info", "Medium", "Low", "Unrated"):
+        assert f"{name} <b>1</b>" in html
+    assert html.count('class="sev-bar-seg ') == 4
+
+
+def test_chassis_slots_are_text_and_health_is_unknown():
+    out = render_html([_host(chassis_modules=[{"slot": XSS, "model": "CPU"}])], _ctx())
+    _assert_no_live_markup(out)
+    assert "rack-led" not in out and "module health remain unknown" in out
+
+
+def test_limited_scope_warns_without_removing_observations():
+    diff = dict(new_hosts=["10.0.0.1"], removed_hosts=[], host_changes={},
+                limitations=["Target scope or exclusions differ or are unknown."])
+    out = render_html([_host()], _ctx(), diff)
+    assert "Scope may differ" in out and "New hosts (1)" in out
+
+
+def test_nvd_range_is_not_a_verified_product_or_patch_instruction():
+    finding = _finding(finding="External (NVD match, firmware 1.2 in affected range)",
+                       detection="version_matched", source="nvd_live", candidate_basis="cpe_tokens",
+                       likelihood="High", recommendation="Upgrade directly", cve="CVE-2020-1234")
+    html = render_html([_host(risks=[finding], risk_score=0)])
+    assert "CPE token overlap. A version range matched" in html
+    assert "Exact product and configuration remain unverified" in html
+    assert "External (NVD candidate)" in html and "Upgrade directly" not in html
+    assert finding["detection"] == "version_matched" and finding["recommendation"] == "Upgrade directly"
+
+
+def test_rule_evidence_scope_and_legacy_metadata_are_visible():
+    checks = [{"name": field, "result": "met"} for field in ("vendor", "model", "firmware")]
+    rows = [dict(cve="sample", status="confirmed", preconditions=checks[:2]),
+            dict(cve="other", status="confirmed", preconditions=checks),
+            dict(cve="legacy", status="confirmed")]
+    html = render_html([_host(cve_applicability=rows)])
+    assert "Product rule matched without a firmware check" in html
+    assert "Product and firmware rule matched" in html and "Rule evidence unrecorded" in html
+    assert "regardless of version" not in html
+    conflict = render_html([_host(cve_applicability=rows, identity_conflicts={"model": ["X", "Y"]})])
+    assert "Review conflicting identity evidence" in conflict

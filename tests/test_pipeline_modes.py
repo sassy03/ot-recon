@@ -40,12 +40,14 @@ def test_active_scan_writes_matching_json_html_and_history(tmp_path, monkeypatch
     html_files = list(output.glob("report_*.html"))
     snapshots = history_module.list_snapshots(history_dir=output / "history")
     assert len(json_files) == 1
-    assert len(html_files) == 1
+    assert set(html_files) == {json_files[0].with_suffix(ext) for ext in (".html", ".executive.html")}
     assert len(snapshots) == 1
 
     payload = json.loads(json_files[0].read_text(encoding="utf-8"))
     snapshot = history_module.load_snapshot(snapshots[0])
-    html = html_files[0].read_text(encoding="utf-8")
+    html = json_files[0].with_suffix(".html").read_text(encoding="utf-8")
+    brief = json_files[0].with_suffix(".executive.html").read_text(encoding="utf-8")
+    assert "Executive brief" in brief and "10.0.0.1" not in brief
 
     host = payload["hosts"][0]
     assert host["ip"] == "10.0.0.1"
@@ -82,16 +84,22 @@ def test_passive_capture_writes_matching_json_html_and_history(tmp_path, monkeyp
     html_files = list(output.glob("report_*.html"))
     snapshots = history_module.list_snapshots(history_dir=output / "history")
     assert len(json_files) == 1
-    assert len(html_files) == 1
+    assert set(html_files) == {json_files[0].with_suffix(ext) for ext in (".html", ".executive.html")}
     assert len(snapshots) == 1
 
     payload = json.loads(json_files[0].read_text(encoding="utf-8"))
     snapshot = history_module.load_snapshot(snapshots[0])
-    html = html_files[0].read_text(encoding="utf-8")
+    html = json_files[0].with_suffix(".html").read_text(encoding="utf-8")
+    brief = json_files[0].with_suffix(".executive.html").read_text(encoding="utf-8")
+    assert "Passive observation" in brief and "192.168.10.5" not in brief
 
     host = payload["hosts"][0]
     assert host["ip"] == "192.168.10.5"
     assert host["identity_conflicts"]["model"] == ["1756-L61", "1756-L62"]
+    assert snapshot["hosts"][0]["protocol_evidence"] == host["protocol_evidence"]
+    assert host["protocol_evidence"]["CIP"]["counts"]["conflicting"] == 1
+    assert payload["scan"]["coverage"]["protocol_counts"]["CIP"]["observed"] == 2
+    assert "CIP identity evidence" in html and "product_code=48" in html
     assert snapshot["hosts"][0]["identity_conflicts"] == host["identity_conflicts"]
     assert any("Conflicting model" in gap for gap in host["coverage"]["gaps"])
     assert "Identity conflict for model" in html

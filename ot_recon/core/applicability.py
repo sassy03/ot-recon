@@ -18,7 +18,7 @@
 #
 # Each precondition is met / unmet / unknown, and the aggregate verdict is:
 #
-#   confirmed       every precondition is met (safe to target in the lab)
+#   confirmed       every recorded rule precondition is met
 #   likely          product preconditions met, firmware could not be read
 #   possible        some preconditions met, none contradicted
 #   not_applicable  a hard precondition is contradicted (wrong model,
@@ -266,6 +266,33 @@ def annotate(data, db=None):
     return data
 
 
+def rule_basis(assessment, conflicts=None):
+    """Explain the limits of a saved rule verdict without re-evaluating a device."""
+    checks = assessment.get("preconditions") or []
+    if not checks:
+        return "Rule evidence unrecorded"
+    if conflicts:
+        return "Review conflicting identity evidence"
+    results = {pc.get("name"): pc.get("result") for pc in checks}
+    if len(results) != len(checks):
+        return "Review repeated preconditions"
+    if assessment.get("status") == "confirmed":
+        if any(result != "met" for result in results.values()):
+            return "Review inconsistent rule evidence"
+        if "model" not in results:
+            return "No model check recorded"
+        if "firmware" in results:
+            return "Product and firmware rule matched"
+        return "Product rule matched without a firmware check"
+    if assessment.get("status") == "not_applicable":
+        if any(results.get(k) == "unmet" for k in ("vendor", "model", "firmware")):
+            return "Outside this recorded rule"
+        return "Missing service or evidence alone cannot establish exclusion"
+    if results.get("firmware") == "unknown":
+        return "Firmware eligibility unresolved"
+    return "Rule evidence incomplete"
+
+
 def summarize(assessment):
     """One-line human summary for the CLI."""
 
@@ -278,7 +305,7 @@ def summarize(assessment):
     if missing:
         line += f" - missing: {', '.join(missing)}"
 
-    return line
+    return line + " - " + rule_basis(assessment)
 
 
 def target_is_single_private_host(target):

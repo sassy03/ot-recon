@@ -12,9 +12,8 @@
 #     query NVD's keywordSearch instead, then cross-validate each
 #     candidate CVE against its OWN embedded configurations[].nodes[]
 #     .cpeMatch[].criteria list, checking the vendor + model tokens
-#     actually appear in at least one CPE tied to that CVE. This gets
-#     CPE-level precision without us having to know the exact CPE string
-#     in advance.
+#     appear in the candidate data. This is a heuristic and cannot
+#     establish exact product identity or evaluate configuration logic.
 #   - Any failure (no internet, timeout, 429, malformed response) is
 #     caught, logged under --verbose, and treated as "no live data this
 #     run" - never raises, never blocks a scan.
@@ -169,6 +168,22 @@ def _model_tokens(model):
     return [t for t in raw if len(t) >= 3 and t.lower() not in STOPWORDS]
 
 
+class CandidatePage(list):
+    """List-compatible result with counts, including for an empty retained list."""
+
+    def __init__(self, rows, received, total=None):
+        super().__init__(rows)
+        if type(received) is not int or received < len(self):
+            raise ValueError("Invalid NVD response count")
+        if total is not None and (type(total) is not int or total < received):
+            raise ValueError("Invalid NVD result total")
+        self.received = received
+        self.total = total
+
+    def counts(self):
+        return {"received": self.received, "total": self.total, "filtered": self.received - len(self)}
+
+
 def query_nvd(vendor, model, api_key=None, timeout=30, max_results=20):
     """Query NVD for CVEs plausibly affecting `vendor`/`model`, cross-
     validated against each candidate's own CPE configuration data.
@@ -254,7 +269,9 @@ def query_nvd(vendor, model, api_key=None, timeout=30, max_results=20):
             "cvss_score": cvss_score,
             "advisory": advisory,
             "cpe_criteria": [c for c, _ in criteria_list],
+            "candidate_basis": ("no_model_tokens" if not model_tokens else
+                                "cpe_tokens" if criteria_list else "description_only"),
             "version_ranges": version_ranges,
         })
 
-    return results
+    return CandidatePage(results, len(data["vulnerabilities"]), data.get("totalResults"))

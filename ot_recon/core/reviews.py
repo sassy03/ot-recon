@@ -180,6 +180,20 @@ def _compare(db, state, latest):
     return diff, baseline.get("timestamp")
 
 
+def overview(db, name=None, latest=None):
+    """Project approvals and optionally compare within one read transaction."""
+    if name is None:
+        baselines = []
+        for (key,) in db.execute("SELECT name FROM baselines ORDER BY name"):
+            state = _state(db, key)
+            baselines.append({k: state[k] for k in ("name", "approval", "revoked")})
+        return {"baselines": baselines}
+    state = _state(db, _name(name))
+    if latest is not None:
+        state["comparison"], _ = _compare(db, state, latest)
+    return state
+
+
 def compare(reference, latest, *, database=None):
     name = _name(reference.removeprefix(PREFIX))
     with _database(database=database) as db:
@@ -202,12 +216,7 @@ def execute(args, *, database=None, saved=None):
         _validate_inventory(snapshot)
     with _database(write, database) as db:
         if action == "list":
-            names = db.execute("SELECT name FROM baselines ORDER BY name")
-            baselines = []
-            for (n,) in names:
-                state = _state(db, n)
-                baselines.append({k: state[k] for k in ("name", "approval", "revoked")})
-            return {"baselines": baselines}
+            return overview(db)
         name = _name(args.name)
         if action == "show":
             return _state(db, name)

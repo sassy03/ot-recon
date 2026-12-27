@@ -5,7 +5,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from ot_recon.core.paths import DATA_DIR
-from ot_recon.core import runner, vendors
+from ot_recon.core import runner, vendors, protocol_evidence as metadata
 from ot_recon.core.identity import Observations
 from ot_recon.core.protocols import cip, s7, modbus
 
@@ -159,6 +159,7 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
                       version_intensity=None, deep_inspection=False):
 
     observations = Observations()
+    host.pop("protocol_evidence", None)
     host["evidence"] = []
     host["probes"] = []
     host["vendor"] = None
@@ -200,6 +201,7 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
                 # 1. Primary: Native read-only S7comm SZL inspection
                 #    (0x0011 module id, 0x001C component id, 0x0132/idx 4 protection)
                 s7_data = s7.query_s7_info(ip, timeout=min(script_timeout, 1.5))
+                metadata.s7_records(host, s7_data)
                 if s7_data and (s7_data.get("mlfb") or s7_data.get("model") or s7_data.get("vendor")):
                     observations.active("native-s7-szl", {
                         **s7_data, "model": s7_data.get("model") or s7_data.get("model_family"),
@@ -393,6 +395,7 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
                 #    only for Rockwell PLCs / communication adapters - a
                 #    backplane walk via Unconnected_Send.
                 cip_data = cip.query_cip_identity(ip, timeout=min(script_timeout, 1.5))
+                metadata.record(host, "CIP", cip_data, "native-cip-identity")
                 if cip_data and (cip_data.get("vendor") or cip_data.get("model")):
                     observations.active("native-cip-identity", cip_data)
                     host["vendor"] = cip_data.get("vendor")
@@ -424,9 +427,17 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
                         )
                         chassis = walk.get("modules") or []
 
+                    for outcome in (walk or {}).get("slot_status", {}).values():
+                        if outcome == "no reply":
+                            metadata.note(host, "CIP", "absent")
+                        elif "malformed" in outcome:
+                            metadata.note(host, "CIP", "incomplete")
+                        elif outcome != "module":
+                            metadata.note(host, "CIP", "unsupported")
                     if chassis:
                         host["chassis_modules"] = chassis
                         for m in chassis:
+                            metadata.record(host, "CIP", m, "native-cip-backplane", slot=m["slot"])
                             host["evidence"].append(
                                 f"Chassis Slot {m['slot']}: {m['model']} ({m['device_type']}) FW {m.get('firmware', 'N/A')}"
                             )
@@ -533,6 +544,10 @@ def _fingerprint_host(host, verbose=False, script_timeout=30, pacing=None,
             started = time.monotonic()
             mb_data = modbus.query_modbus_device_id(ip, timeout=min(script_timeout, 1.5))
             elapsed = time.monotonic() - started
+            reported = mb_data if mb_data is not None else {}
+            if reported.get("model_from_product_name"):
+                reported = {k: v for k, v in reported.items() if k != "model"}
+            metadata.record(host, "Modbus", reported, "native-modbus-mei")
             if mb_data and (mb_data.get("vendor") or mb_data.get("product_code") or mb_data.get("model")):
                 observations.active("native-modbus-mei", {
                     **mb_data, "model": mb_data.get("product_code") or mb_data.get("model"),

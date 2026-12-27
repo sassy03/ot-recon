@@ -20,6 +20,8 @@ import socket
 import struct
 import time
 
+from ot_recon.core.protocol_evidence import Rejected
+
 S7_PROTOCOL_ID = 0x32
 ROSCTR_ACK_DATA = 0x03
 ROSCTR_USERDATA = 0x07
@@ -233,8 +235,7 @@ def _szl_records(resp: bytes, expected_id: int = None):
 
     Returns (szl_id, szl_index, [record, ...]) or None when the reply is not
     a successful SZL answer. Only records fully present in this PDU are
-    returned (a long list may be fragmented; later fragments are not
-    requested, which keeps the probe to one request per list)."""
+    returned. Reject partial lists rather than accepting a prefix as identity."""
 
     h = _s7_header(resp)
     if h is None or h[0] != ROSCTR_USERDATA:
@@ -267,7 +268,9 @@ def _szl_records(resp: bytes, expected_id: int = None):
     if not 8 <= octets <= data_len - 4:
         return None
     available = (octets - 8) // rec_len
-    records = [resp[base + i * rec_len: base + (i + 1) * rec_len] for i in range(min(count, available))]
+    if available != count or (octets - 8) % rec_len:
+        return None
+    records = [resp[base + i * rec_len: base + (i + 1) * rec_len] for i in range(count)]
     return szl_id, szl_index, records
 
 
@@ -291,6 +294,10 @@ def _szl_reply_diagnostic(resp: bytes) -> dict:
     return_code = resp[data_off]
     if return_code != 0xFF:
         return {"status": "refused", "return_code": f"0x{return_code:02X}"}
+    if data_len >= 12:
+        octets, _, _, width, count = struct.unpack_from(">5H", resp, data_off + 2)
+        if octets > data_len - 4 or octets < 8 + width * count:
+            return {"status": "incomplete"}
     return {"status": "unrecognized_reply"}
 
 
@@ -361,6 +368,8 @@ def _parse_szl_001c(resp: bytes, res: dict) -> bool:
         if key:
             value = _text(rec[2:])
             if value:
+                if key in ("as_name", "module_name", "module_type"):
+                    res.setdefault("component_records", []).append((key, value))
                 res[key] = value
 
     res["component_name"] = res.get("as_name") or res.get("module_name")
@@ -788,13 +797,16 @@ _SZL_READS = (
 def query_s7_info(ip: str, port: int = 102, timeout: float = 3.0, slots=(1, 2)) -> dict:
     """Identify a Siemens CPU on TCP 102. Tries rack 0 / slot 1 (S7-1200/1500)
     then slot 2 (S7-300/400). Returns {} if the device cannot be identified."""
+    rejected = {}
     for slot in slots:
         info = _try_query_s7(ip, port, timeout=timeout, rack=0, slot=slot)
         if info:
             info["rack"] = 0
             info["slot"] = slot
             return info
-    return {}
+        if isinstance(info, Rejected):
+            rejected = info
+    return rejected
 
 
 def _try_query_s7(ip: str, port: int, timeout: float, rack: int, slot: int) -> dict:
@@ -868,7 +880,12 @@ def _try_query_s7(ip: str, port: int, timeout: float, rack: int, slot: int) -> d
 
             res["requests"] = requests
             res["duration_s"] = round(time.monotonic() - started, 3)
-            return res if res["mlfb"] else {}
+            if res["mlfb"]:
+                return res
+            state = res["szl_status"].get("0x0011")
+            if state == "no_reply":
+                return {}
+            return Rejected("incomplete" if state == "incomplete" else "unsupported")
 
     except OSError:   # includes socket.timeout and ConnectionRefusedError
         return {}

@@ -19,7 +19,7 @@ For detailed operational specifications, protocol packet flows, and architectura
   * **Siemens S7comm** records module identification, installed firmware and bootloader separately when available. Mode transitions, selector position and reported protection have distinct meanings.
   * **EtherNet/IP and CIP** report device identity and, on supported equipment, separate chassis module observations. An incomplete list cannot establish which slots are empty.
   * **Modbus TCP** uses basic device identification across vendors. The usual fields are vendor, product code and revision.
-  * See [protocol evidence and limitations](docs/DOCUMENTATION.md#3-protocol-evidence-and-limitations) for the review and proposed improvements.
+  * See [protocol evidence and limitations](docs/DOCUMENTATION.md#3-protocol-evidence-and-limitations) for retained fields and limitations.
 * **Purdue Model (ISA-95) Hierarchy Mapping**:
   * Automatically classifies discovered industrial nodes into **L1 Safety (SIS)**, **L1 Basic Process Control**, **L2 Supervisory / HMI**, **L3 Operations / SCADA**, or **Unclassified / IT Hosts**.
 * **[IEC 62443 Evidence and Control Alignment](docs/DOCUMENTATION.md#6-iec-62443-evidence-and-control-alignment)**
@@ -27,13 +27,17 @@ For detailed operational specifications, protocol packet flows, and architectura
   * FR 5 uses recorded zone and conduit evidence. Host scores exclude segmentation.
   * The report makes no conformity or security level determination. Missing observations remain unknown.
 * **Visual Modular Chassis Rack Enclosure**:
-  * Renders physical modular backplanes (e.g. Rockwell ControlLogix 1756) directly in reports with color-coded slots (CPU, COMM, I/O) and active status LEDs.
+  * Shows enumerated chassis modules by slot, role and firmware. Unobserved slots and module health remain unknown.
 * **High-Impact Operational Risk Alerts**:
   * Review reported selector positions and protection settings with plant engineering. Effective programming permissions remain unverified.
 * **Multi-Layer Safety Guardrails**:
   * Strict CIDR scope whitelisting, non-routable private space validation, automated scanner exclusion, polite timing profiles (`T2`, 200ms delay), and fail-closed JSONL audit logging (`output/audit/`).
 * **Air-Gap Ready, Zero-Script HTML Reports**:
-  * Self-contained HTML reports adhering strictly to `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`. Safe to open on air-gapped engineering workstations or email directly to stakeholders.
+  * Self-contained HTML reports adhering strictly to `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`. No remote assets or JavaScript are needed. Treat exported reports as sensitive site data.
+  * Single-host reports highlight the model, firmware, saved score driver and coverage. Multi-host reports rank assets. Use the section links to inspect evidence, recommended actions and change limitations.
+  * HTML exports select an earlier assessment with matching scope and acquisition settings. Use `report --baseline` to select a specific comparison or `--no-diff` to omit change review.
+  * **Evidence & reviews** shows identity completeness, conflicts, local decisions, carried decisions and reasons for reopening. Local history exports include operator notes. Regenerate a report to refresh its review status.
+  * [Report layout and printing](docs/DOCUMENTATION.md#reading-the-html-report)
 
 ---
 
@@ -78,6 +82,46 @@ a configured key from anonymous access and counts live, cached, failed and
 skipped lookups. Check each host for duplicate and firmware exclusions.
 See the [CVE source guide](docs/DOCUMENTATION.md#cve-correlation-architecture).
 
+### Read-only SNMP monitoring inventory
+
+The optional scan argument `--snmp-inventory FILE` reads a vendor-independent
+JSON export from an existing monitor. The GUI and web scan form accept the
+same local file. The import adds no device requests and requires no credentials,
+SNMP library or UDP scan. It does not perform live SNMP polling.
+
+Only IPs already in the scan results receive a record. Check its timestamp
+before relying on it, especially after address reuse. See the
+[SNMP inventory format](docs/DOCUMENTATION.md#36-snmp-monitoring-inventory)
+for the accepted fields and an example.
+
+### Protocol identity evidence
+
+Inspect **Protocol identity evidence** in the web workspace or expand a
+host in the HTML report. Modbus product codes, names and models stay
+separate. CIP codes retain their endpoint or chassis slot. S7 names, module
+type and order-number records retain their sources. Inspection uses the
+existing responses and adds no device requests.
+
+JSON, CSV and asset history retain optional `protocol_evidence` rows.
+Review incomplete, conflicting or missing replies alongside coverage.
+[Protocol diagnostics](docs/DOCUMENTATION.md#35-protocol-identity-evidence)
+explains the 32-row limit per host and protocol, provenance, privacy and
+comparison with older snapshots.
+
+### Component inventory
+
+Active and passive inventory results automatically group existing evidence
+by component. No additional command, export or network request is needed.
+Open **Component inventory** in a report or select **Asset explorer >
+Persistent assets > Inspect > Components** to compare linked observations.
+
+For confirmed B&R devices the existing service labels identify SDM, mapp
+View and mapp Cockpit when observed. **Service presence alone leaves CPU
+model, CPU firmware and Automation Runtime version unresolved.** The current
+B&R collector does not retrieve those details. The framework keeps explicit
+runtime, CPU, bootloader and module versions separate when supplied.
+See [component inventory](docs/DOCUMENTATION.md#37-component-inventory).
+
 ### Identity evidence and conflicts
 
 Open a host's **Evidence & checks performed** section in HTML to see the source,
@@ -119,7 +163,10 @@ Comparisons flag differences in acquisition mode, scope and assessment settings.
 When neither snapshot has scan metadata, legacy comparison rules apply.
 See [comparison semantics](docs/DOCUMENTATION.md#9-historical-tracking--delta-engine-scan-diffs)
 for the event contract and limitations. `--fail-on-drift` and `--fail-on` exit **3**
-when the configured threshold is reached.
+when the configured threshold is reached. In **Workflows & jobs**, select
+**Drift threshold** for a drift review or enter a comparison baseline for
+a scan or capture. Reaching the threshold leaves the web job completed,
+with the assessment outcome, limitations and saved files available.
 
 Push those deltas somewhere a human will see them instead of leaving them in a
 log file:
@@ -201,6 +248,12 @@ and its CMDB exports retain the old scale.
 
 ### Risk register
 
+In the Web UI open **Findings** to review saved occurrences. Choose
+**Prepare reconciliation** to link an assessment to a site through Workflows.
+Select that site in **Findings** to manage ownership, deadlines, expiring
+acceptances and evidence-based closure. Technical decisions and remediation
+remain independent. See the [Findings workflow](docs/DOCUMENTATION.md#findings-and-remediation-center).
+
 Use `ot-recon assets risks --site line1 --id ASSET-000001` after reconciliation
 to inspect evidence, score contributions and decisions. The [remediation
 workflow](docs/DOCUMENTATION.md#remediation-register) covers ownership, expiring
@@ -275,7 +328,62 @@ python -m ot_recon.webapp.server
 
 ### Local Web UI
 
-The offline workspace provides searchable asset, change and risk tables.
+The dashboard opens on **Overview** with the latest saved host counts and
+recent history. Select a bar to inspect that snapshot in **Asset explorer**.
+Open **Assessment quality** to inspect saved checks and gaps, select a missing
+or disputed identity field to find affected hosts, and review findings awaiting
+operator verification. Under **Operator verification**, select **Review**,
+choose a disposition and record your evidence. **All findings** also includes
+findings outside the original review queue. Use **Completed** to inspect or
+reopen earlier decisions. The local journal preserves each decision without
+changing snapshots, scores or linked remediation records.
+
+**Carried forward** shows earlier decisions for matching assets and findings.
+**Reopened by evidence** identifies prior closures that need another look,
+including firmware changes and findings that disappear and return. Open
+**History & review** for the source assessment, rationale and change reasons.
+[Matching and retention rules](docs/DOCUMENTATION.md#carrying-decisions-across-assessments)
+explain when an earlier decision can apply.
+
+Use **Historical trends** to filter by source and target, **Reports & evidence** to
+search, verify and download HTML, JSON, CSV and evidence ZIP files, and **Settings** to choose the theme,
+startup page, history window and table size. **Workflows & jobs** retains
+the command forms, logs and current results. Browsing the dashboard
+does not launch collection jobs.
+
+Under **Asset explorer > Persistent assets**, choose a registry site and
+inspect linked identities, firmware, protocol evidence, risk findings and
+the decision journal. Review unresolved observations and historical
+conflicts separately. If the registry is empty, select a saved snapshot
+and choose **Prepare reconciliation**. Review the site and submit the
+workflow explicitly. See the [persistent asset workspace](docs/DOCUMENTATION.md#persistent-asset-workspace).
+
+Open **Change review** to compare an approved baseline with a saved
+snapshot, inspect maintenance windows in UTC, and acknowledge or reopen
+individual changes. The site remediation queue shows owners, expired
+acceptances, acceptances expiring within 30 days and findings with
+verification evidence. Decision buttons prepare workflows for review.
+See the [Change Review and Remediation Center](docs/DOCUMENTATION.md#change-review-and-remediation-center).
+
+The **Report and Evidence Center** indexes files directly in the output
+folder. Use a dedicated output directory because existing exports there
+are visible to authenticated users. Expand a filename for provenance and
+SHA-256 details. **Verify** accepts an independent digest. Without one,
+the first check on a legacy file records a local reference. **Archive**
+keeps the file on disk. See the [operator guide](docs/DOCUMENTATION.md#report-and-evidence-center)
+for verification limits, regeneration and deletion.
+
+Under **Settings > Site configurations**, create or import a YAML override.
+Use the structured fields or YAML editor, then **Validate and preview**.
+Check the diff and effective settings, enter a reason, and **Save revision**.
+**Use in workflow** selects the saved revision without starting a job.
+You can also duplicate, rename, export or restore a site. The web editor
+leaves `data/config.yaml` untouched. Credentials and probe settings stay
+outside the editable scope. See [managed site YAML](docs/DOCUMENTATION.md#managed-site-yaml).
+
+Use **Active scan** with **Preview only** to inspect a plan before running it.
+The profile and output format follow the site configuration unless selected.
+The Gooey profile dropdown also offers safe, standard and fast.
 Choose an asset timeline to compare two observations side by side. Shortcuts
 prepare commands for explicit submission. **Save result JSON** downloads the
 full local result, including sensitive evidence and any operator notes.
@@ -284,13 +392,46 @@ full local result, including sensitive evidence and any operator notes.
 The web UI runs on this machine only (`127.0.0.1`) and needs Flask.
 Install it once with `python -m pip install -e ".[web]"`, then start it
 with `python -m ot_recon.webapp.server` (or `ot-recon-web`), or
-double-click `run-web.bat` on Windows. It prints a link with a random
-token and opens the browser. Use `--port 8765` to change the port and
-`--no-browser` to skip opening the browser.
+double-click `run-web.bat` on Windows. Keep the terminal open while using
+the UI. Press Ctrl+C there to stop it. If the window closes accidentally,
+run the launcher again and use the new private link. It prefers port 8765
+and selects a free local port if that one is busy. Check for existing jobs
+before repeating work. Use `--port 8765` to require that exact port,
+`--port 0` for any free port, or `--no-browser` to print the link only.
 
-The page offers `scan`, `tags`, `passive`, `history`, `diff`, `drift`,
-`review`, `report` and `demo`. It shows live logs, a progress bar, a Cancel button
-and the result. The `poc` lab harness is CLI only.
+The workflow menu covers `scan`, `tags`, `passive`, `history`, `diff`, `drift`,
+`assets`, `review`, `evidence`, `report` and `demo`. The lab harness and
+some advanced CLI options remain outside the web UI.
+
+Open **Jobs** to follow progress, request cancellation or search persistent
+Web execution history. Launchers sharing the same output folder allow one
+Web job at a time. After a restart, reopen a retained result or follow a
+surviving worker. Check interrupted jobs for partial work before deciding
+whether to run them again. Recovery never resubmits work.
+
+Protect `output/jobs.sqlite3` like your reports. It retains job metadata,
+artifact paths and eligible result bodies independently of snapshot pruning.
+Raw logs, arguments, tag result bodies and results from runs with
+`--no-history` remain session-only. See the [Job Management Center](docs/DOCUMENTATION.md#job-management-center).
+
+For scan and capture reports, choose a file format and enter a report name
+or an export path. Detailed logging and NVD timeouts can be set per workflow.
+Completed drift jobs offer the selected text, JSON or CSV download alongside
+the full result JSON. **Send drift events to** lists server-approved names.
+See [web notifications](docs/DOCUMENTATION.md#web-notifications) for
+`OT_RECON_WEBHOOKS`, delivery behavior and API compatibility.
+
+Expand **Review workflow settings** to check the selections before
+submitting. The review stays in the browser and masks operator notes and
+delivery destinations. **Advanced workload limits** offers single-worker
+fingerprinting, shorter tag request timeouts, smaller value-read limits
+and an option to skip Siemens block inventory. The defaults remain
+unchanged. See [Web workload limits and parity gaps](docs/DOCUMENTATION.md#advanced-workflow-configuration).
+
+Expand **Workflow options** for help from the shared command definitions.
+**Settings > Optional Python packages** shows which integrations the server
+can locate. See [command parity and job outcomes](docs/DOCUMENTATION.md#command-parity-and-job-outcomes)
+for the API contract and developer checks.
 
 ### Controller Tags and Blocks (read-only)
 
@@ -410,6 +551,23 @@ Open the generated report in any browser:
 ```powershell
 Start-Process "output\demonstration_ot_recon_report.html"
 ```
+
+### PDF reports
+
+For paired engineering and executive PDFs, install the optional renderer
+and use an installed Chrome or Edge browser. On a host without either
+browser, install Chromium with `python -m playwright install chromium`.
+
+```powershell
+python -m pip install ".[pdf]"
+python -m ot_recon.main demo --format pdf
+python -m ot_recon.main report --format pdf --out output/review.pdf
+```
+
+The last command reads the latest saved assessment and creates
+`review.pdf` and `review.executive.pdf`. In the Web UI choose **Reports &
+evidence → Report format → PDF**. HTML remains the default for reports.
+See [report export options](docs/DOCUMENTATION.md#103-ot-recon-report).
 
 ---
 

@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 import time
 
+from ot_recon.core.nvd_client import CandidatePage
 from ot_recon.core.paths import CVE_CACHE_JSON
 
 DEFAULT_TTL_DAYS = 7
@@ -66,6 +67,12 @@ def get_cached(vendor, model, ttl_days=DEFAULT_TTL_DAYS, cache=None):
         for r in rows
     ):
         return None
+    page = entry.get("page")
+    if isinstance(page, dict):
+        try:
+            return CandidatePage(rows, page.get("received"), page.get("total"))
+        except ValueError:
+            pass  # Invalid optional metadata must not force a network refresh.
     return rows
 
 
@@ -81,6 +88,7 @@ def set_cached(vendor, model, results, cache=None):
         "model": model,
         "fetched_at": time.time(),
         "results": results,
+        **({"page": results.counts()} if isinstance(results, CandidatePage) else {}),
     }
 
     if owns_cache:

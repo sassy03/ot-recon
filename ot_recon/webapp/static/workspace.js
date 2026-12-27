@@ -11,19 +11,37 @@ function prepare(command, args = {}) {
   $("note").value = "";
   $("capture").value = "";
   $("out").value = "";
-  for (const [name, value] of Object.entries(args)) $(name).value = String(value ?? "");
+  for (const [name, value] of Object.entries(args)) {
+    if (name !== "format") $(name).value = String(value ?? "");
+  }
   syncForm();
+  // Switching workflows rebuilds the shared format options.
+  if (args.format) {
+    $("format").value = args.format;
+    updateRunReview();
+  }
+  if (typeof navigate === "function") navigate("workflows");
   $("job-form").scrollIntoView({block: "center"});
   $("start").focus();
 }
 
-$("theme").onclick = () => document.documentElement.classList.toggle("light");
 $("fleet").onclick = () => prepare("assets", {"asset-action": "fleet"});
 $("inventory").onclick = () => prepare("assets", {"asset-action": "list"});
 $("queue").onclick = () => prepare("assets", {"asset-action": "conflicts"});
 $("archive").onclick = () => prepare("history", {"history-action": "list"});
 $("approvals").onclick = () => prepare("review", {action: "list"});
 $("verify").onclick = () => prepare("evidence", {"evidence-action": "verify"});
+
+function snapshotActions(path) {
+  return buttons({
+    Report: () => {
+      $("nodiff").checked = false;
+      prepare("report", {snapshot: path, baseline: ""});
+    },
+    Reconcile: () => prepare("assets", {"asset-action": "reconcile", snapshot: path}),
+    Package: () => prepare("evidence", {"evidence-action": "pack", snapshot: path})
+  });
+}
 
 function buttons(actions) {
   const box = element("div", undefined, "actions");
@@ -42,7 +60,9 @@ function details(label, value) {
   return panel;
 }
 
-function table(title, columns, rows, cells) {
+let pageSize = 50;
+
+function table(title, columns, rows, cells, container = $("workspace")) {
   const heading = element("h3", title + " (" + rows.length + ")");
   const label = element("label", "Filter " + title.toLowerCase());
   const input = element("input");
@@ -53,7 +73,7 @@ function table(title, columns, rows, cells) {
   for (const column of columns) head.append(element("th", column));
   const body = grid.createTBody();
   const more = element("button", "Show more");
-  let limit = 50;
+  let limit = pageSize;
   function paint() {
     body.replaceChildren();
     const query = input.value.trim().toLowerCase();
@@ -65,14 +85,33 @@ function table(title, columns, rows, cells) {
     }
     more.hidden = limit >= matching.length;
   }
-  input.oninput = () => { limit = 50; paint(); };
-  more.onclick = () => { limit += 50; paint(); };
+  input.oninput = () => { limit = pageSize; paint(); };
+  more.onclick = () => { limit += pageSize; paint(); };
   paint();
   scroll.append(grid);
-  $("workspace").append(heading, label, scroll, more);
+  container.append(heading, label, scroll, more);
 }
 
-function compareRows(rows) {
+function componentTable(hosts, container = $("workspace")) {
+  const rows = [];
+  for (const host of hosts) {
+    const inventory = host.component_inventory;
+    if (!inventory || inventory.version !== 1 || !Array.isArray(inventory.items)) continue;
+    const subject = host.observation ? host.ip + " / #" + host.observation : host.ip;
+    if (inventory.truncated) container.append(element("p", subject + " / Component evidence truncated.", "hint"));
+    if (inventory.unresolved?.length) {
+      container.append(element("p", subject + " / Unresolved: " + inventory.unresolved.join(", "), "hint"));
+    }
+    for (const item of inventory.items) rows.push({subject, ...item});
+  }
+  if (rows.length) table("Component inventory", ["Address / observation","Kind","Component","Reported values",
+    "Disputed fields","Evidence"], rows, row => [row.subject, row.kind, row.id,
+    Object.entries(row.fields).map(([k,v]) => k + ": " + v).join(" / ") || "-",
+    Object.keys(row.conflicts).join(", ") || "-", details("Sources", row)], container);
+  return rows.length;
+}
+
+function compareRows(rows, container = $("workspace")) {
   if (rows.length < 2) return;
   const box = element("div", undefined, "comparison");
   for (const [label, index] of [["Earlier", 0], ["Later", rows.length - 1]]) {
@@ -90,10 +129,10 @@ function compareRows(rows) {
     panel.append(picker, view);
     box.append(panel);
   }
-  $("workspace").append(element("h3", "Compare observations"), box);
+  container.append(element("h3", "Compare observations"), box);
 }
 
-function renderWorkspace(command, data) {
+function renderWorkspace(command, data, artifacts = []) {
   const box = $("workspace");
   box.replaceChildren();
   $("logs").open = false;
@@ -106,20 +145,37 @@ function renderWorkspace(command, data) {
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   };
+  if (artifacts.length) {
+    const files = element("ul", undefined, "files");
+    for (const file of artifacts) {
+      const item = element("li");
+      item.append(element("strong", file.kind), element("code", file.path));
+      if (file.kind === "snapshot") item.append(snapshotActions(file.path));
+      files.append(item);
+    }
+    box.append(element("h3", "Local files"), files);
+  }
   if (!data) return;
+  if (data.plan) box.append(element("h3", "Dry run / no scan executed"), element("pre", data.plan));
+  if (Array.isArray(data.hosts)) {
+    table("Host inventory", ["Address", "Type", "Vendor", "Model", "Firmware", "Priority", "Evidence"],
+      data.hosts, h => [h.ip, h.type, h.vendor, h.model, h.firmware,
+        [h.risk_severity, h.risk_score].filter(v => v != null).join(" / ") || "-",
+        details("Inspect", h)]);
+  }
   const asset = (action, id, extra = {}) => prepare("assets", {
     site: data.site, "asset-action": action, "asset-id": id, ...extra
   });
-  if (data.sites) table("Sites", ["Site", "Runs", "Active", "Retired", "Pending", "Actions"], data.sites,
+  if (Array.isArray(data.sites)) table("Sites", ["Site", "Runs", "Active", "Retired", "Pending", "Actions"], data.sites,
     r => [r.site, r.runs, r.active, r.retired, r.pending, buttons({
       Assets: () => asset("list", "", {site: r.site}), Archive: () => asset("runs", "", {site: r.site}),
       Baselines: () => asset("baselines", "", {site: r.site})
     })]);
-  if (data.runs) table("Site archive", ["Run", "Time", "Source", "Storage", "Actions"], data.runs,
+  if (Array.isArray(data.runs)) table("Site archive", ["Run", "Time", "Source", "Storage", "Actions"], data.runs,
     r => [r.run, r.stamp, r.source, r.compressed == null ? "Replay required" : r.compressed ? "Compressed" : "Raw",
       buttons({Approve: () => asset("approve", "", {run: r.run, name: ""}),
         Compare: () => asset("compare", "", {run: r.run, name: ""})})]);
-  if (data.assets) table("Assets", ["ID", "Status", "Address", "Observations", "Investigate"], data.assets,
+  if (Array.isArray(data.assets)) table("Assets", ["ID", "Status", "Address", "Observations", "Investigate"], data.assets,
     r => [r.id, r.status, r.latest_ip, r.observations, buttons({
       Timeline: () => asset("timeline", r.id), Risks: () => asset("risks", r.id),
       Criticality: () => asset("criticality", r.id)
@@ -131,15 +187,16 @@ function renderWorkspace(command, data) {
           buttons({Associate: () => asset("confirm", "", {observation: r.observation}),
             Separate: () => asset("separate", "", {observation: r.observation})})]);
   }
-  if (data.timeline) {
+  if (Array.isArray(data.timeline)) {
+    componentTable(data.timeline.map(r => ({...r.evidence, ip:r.ip, observation:r.observation})));
     compareRows(data.timeline);
     table("Lifecycle", ["Observation", "Address", "Score", "Model", "Transitions", "Source"], data.timeline,
-      r => [r.observation, r.ip, r.score, r.score_model || "unversioned", r.events.map(e => e.kind + " " + (e.field || "")).join(", "),
+      r => [r.observation, r.ip, r.score, r.score_model || "unversioned", r.events.map(e => [e.kind, e.component, e.field].filter(Boolean).join(" ")).join(", "),
         details(r.source, r)]);
     table("Decision journal", ["When", "Operator", "Action", "Details"], data.journal,
       r => [r.recorded, r.operator, r.kind, details("Record", r)]);
   }
-  if (data.findings && command === "assets") {
+  if (Array.isArray(data.findings) && command === "assets") {
     box.append(element("p", "Operational criticality / " + (data.criticality || "Unassigned")),
       details("Score and coverage", {score: data.score, coverage: data.coverage}));
     table("Risk register", ["Finding", "Severity", "State", "Evidence", "Action"], data.findings,
@@ -147,12 +204,10 @@ function renderWorkspace(command, data) {
         buttons({Decide: () => asset("disposition", data.id, {observation: data.observation,
           state: "reviewed", finding: r.finding, owner: r.decision?.owner || "", until: ""})})]);
   }
-  if (data.snapshots) table("Snapshots", ["Time", "Hosts", "High or critical", "Actions"], data.snapshots,
-    r => [r.timestamp, r.hosts, r.high_severity, buttons({
-      Reconcile: () => prepare("assets", {"asset-action": "reconcile", snapshot: r.path}),
-      Package: () => prepare("evidence", {"evidence-action": "pack", snapshot: r.path})
-    })]);
-  if (data.baselines) table("Baselines", ["Name", "Status", "Actions"], data.baselines,
+  if (Array.isArray(data.snapshots)) table("Snapshots", ["Time", "Hosts", "High or critical", "Actions"], data.snapshots,
+    r => [r.timestamp, r.hosts, r.high_severity, snapshotActions(r.path)]);
+  if (data.errors?.length) box.append(details("Errors (" + data.errors.length + ")", data.errors));
+  if (Array.isArray(data.baselines)) table("Baselines", ["Name", "Status", "Actions"], data.baselines,
     r => [r.name, r.revoked ? "Revoked" : "Approved", command === "assets" ? buttons({
       Compare: () => asset("compare", "", {name:r.name, run:""}),
       Revoke: () => asset("revoke", "", {name:r.name})
@@ -160,9 +215,33 @@ function renderWorkspace(command, data) {
       History: () => prepare("review", {action: "show", name: r.name}),
       Compare: () => prepare("drift", {baseline: "approved:" + r.name, latest: ""})
     })]);
+  if (command === "diff") {
+    box.append(element("p", data.baseline_timestamp + " to " + data.latest_timestamp));
+    for (const limit of data.limitations || []) box.append(element("p", limit));
+    const changes = [];
+    for (const [label, ips] of [["New", data.new_hosts], ["Removed", data.removed_hosts],
+                               ["Unobserved", data.unobserved_hosts]]) {
+      for (const ip of ips || []) changes.push({ip, label});
+    }
+    for (const [ip, change] of Object.entries(data.host_changes || {})) {
+      changes.push({ip, label: "Changed", change});
+    }
+    table("Snapshot differences", ["Address", "Observation", "Details"], changes,
+      r => [r.ip, r.label, r.change ? details("Compare", r.change) : "-"]);
+  }
   const events = data.drift?.events || data.reviewed_drift?.events || data.scan?.change_review?.events;
   if (events) table("Changes", ["Address", "Severity", "Change", "Maintenance", "Evidence"], events,
     r => [r.ip, r.severity, r.summary, r.maintenance, details("Review", r)]);
+  const hosts = Array.isArray(data.hosts) ? data.hosts : data.protocol_hosts || [];
+  componentTable(data.component_hosts || hosts);
+  const protocols = hosts.flatMap(host => Object.entries(host.protocol_evidence || {})
+    .map(([protocol, entry]) => ({ip: host.ip, protocol, ...entry})));
+  if (protocols.length) {
+    table("Protocol identity evidence", ["Address", "Protocol", "Outcomes", "Observations"], protocols,
+      r => [r.ip, r.protocol, Object.entries(r.counts).filter(([, n]) => n)
+        .map(([label, n]) => label + " " + n).join(", "),
+        r.observations.length ? details("Fields and sources", r.observations) : "No usable identity"]);
+  }
   if (data.iec62443) {
     const alignment = data.iec62443;
     box.append(element("p", "Review guidance only. No conformity or security level determination."));
@@ -176,5 +255,5 @@ function renderWorkspace(command, data) {
   const policy = data.assurance || data.scan?.assurance || data.drift?.assurance;
   if (policy) box.append(details("Segmentation assurance", policy));
   $("raw").open = !box.childElementCount;
-  $("result-heading").focus();
+  if (!$("workflows").hidden) $("result-heading").focus();
 }

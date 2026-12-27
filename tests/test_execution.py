@@ -68,3 +68,44 @@ def test_cancel_after_render_skips_persistence(passive_args, tmp_path, monkeypat
     with pytest.raises(jobs.JobCancelled):
         engine.passive_job(passive_args, job, on_report=lambda *_: job.cancel())
     assert not list(tmp_path.glob("*.json"))
+
+
+def test_threshold_preserves_inventory_exports_and_console_exit(passive_args, tmp_path):
+    baseline = engine.history.save_snapshot([], meta={"mode": "passive"})
+    passive_args.compare = str(baseline)
+    passive_args.fail_on_drift = "low"
+    passive_args.no_history = False
+    passive_args.report_name = str(tmp_path / "preferred")
+    result = engine.passive_job(passive_args, jobs.Job("passive"))
+    assert result.outcome["state"] == "threshold_met"
+    assert result.outcome["exit_code"] == 3
+    assert {a["kind"] for a in result.artifacts} == {"snapshot", "json"}
+    assert all(Path(a["path"]).is_file() for a in result.artifacts)
+    assert (tmp_path / "preferred.json").is_file()
+    assert not (tmp_path / "console.json").exists()
+    assert "outcome" not in result.data["scan"]
+    with pytest.raises(SystemExit) as exc:
+        main.run_passive(passive_args)
+    assert exc.value.code == 3
+
+
+def test_no_comparison_is_not_a_pass(passive_args):
+    passive_args.fail_on_drift = "high"
+    result = engine.passive_job(passive_args, jobs.Job("passive"))
+    assert result.outcome["state"] == "not_evaluated"
+    assert result.outcome["limitations"]
+    assert result.outcome["exit_code"] == 0
+
+
+@pytest.mark.parametrize("exc,state,code", [
+    (jobs.JobCancelled(), "cancelled", None),
+    (engine.EngineError("bad input", code=2), "failed", 2),
+    (ValueError("unexpected"), "failed", 1),
+])
+def test_terminal_outcome_without_result(exc, state, code):
+    def work(job):
+        raise exc
+    job = jobs.Job("demo")
+    jobs.JobManager()._run(job, work)
+    assert job.status == state and job.result is None
+    assert job.events()[-1].data["outcome"] == job.outcome == {"state": state, "exit_code": code}

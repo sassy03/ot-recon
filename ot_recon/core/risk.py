@@ -12,10 +12,10 @@ from ot_recon.core.protocols.s7 import is_protection_level_1, is_remote_programm
 DETECTION_LEVELS = {
     "observed": "Directly observed on the device (open port / service / response).",
     "port_only": "Inferred from an open port number only; the service itself was not identified - verify.",
-    "product_matched": "Product positively identified; the advisory applies to it regardless of version.",
-    "version_matched": "Product and firmware identified; the firmware is in the affected range.",
+    "product_matched": "Product rule matched without a firmware check. Version applicability remains unverified.",
+    "version_matched": "Firmware met a recorded range condition. Product identity and installation prerequisites still matter.",
     "inconclusive": "Product matches but the firmware version could not be read - verify manually.",
-    "external_unverified": "NVD candidate with unverified firmware. Review applicability.",
+    "external_unverified": "NVD candidate only. Verify product identity and firmware applicability.",
 }
 
 SEVERITY_ORDER = ["Critical", "High", "Medium", "Low", "Info"]
@@ -475,15 +475,18 @@ def assess_risk(data, cve_config=None, verbose=False):
                 rule_id="risk.ssh",
             ))
 
-        if "SNMP" in open_by_protocol:
+        snmp_ports = [p["port"] for p in ot_ports if p.get("protocol") == "SNMP"
+                      and p.get("state") == "open" and p["port"] != 162]
+        if snmp_ports:
             findings.append(_finding(
-                "SNMP open (potential info disclosure, check for default community strings)",
+                "Possible SNMP service (access controls unverified)",
                 "Medium",
                 impact="Medium",
-                likelihood="High",
-                recommendation="Upgrade to SNMPv3 with authPriv encryption; change default community strings and disable write access.",
+                likelihood="Unknown",
+                recommendation="Verify the management service, permitted monitoring clients and read-only access policy.",
                 remediation_priority="P3",
-                related_ports=[p["port"] for p in ot_ports if p.get("protocol") == "SNMP" and p.get("state") == "open"],
+                related_ports=snmp_ports,
+                detection="port_only",
                 rule_id="risk.snmp",
             ))
 

@@ -13,6 +13,7 @@
 # functions and render the JobResult itself.
 
 import json
+from http.client import HTTPException
 import sqlite3
 import zipfile
 import sys
@@ -22,8 +23,8 @@ from uuid import uuid4
 
 from ot_recon import __version__
 from ot_recon.core import (
-    alerting, assets, assurance, coverage, demo, drift, evidence, fleet, guardrails, history,
-    iec62443, pcap, passive, plan, profiles, remediation, reviews, runner, tags, zones,
+    alerting, assets, assurance, components, coverage, demo, drift, evidence, fleet, guardrails, history,
+    iec62443, pcap, passive, plan, profiles, remediation, report_context, reviews, runner, snmp_inventory, tags, zones,
 )
 from ot_recon.core.classifier import classify
 from ot_recon.core.config import load_config
@@ -34,7 +35,7 @@ from ot_recon.core.jobs import JobResult
 from ot_recon.core.netutils import get_local_ips
 from ot_recon.core.parser import parse_results
 from ot_recon.core.paths import AUDIT_DIR, OUTPUT_DIR
-from ot_recon.core.report_html import export_html, render_asset_timeline
+from ot_recon.core.report_html import available_report_path, executive_path, export_html, render_asset_timeline
 from ot_recon.core.risk import assess_risk
 from ot_recon.core.scanner import (
     clear_artifacts, discover_hosts, get_nmap_version, scan_live_hosts,
@@ -59,6 +60,19 @@ class ExitCode(Exception):
     def __init__(self, code):
         super().__init__(code)
         self.code = code
+
+
+def run_indexed(work, args, job, **options):
+    """Keep catalog failures separate from the original command outcome."""
+    result = work(args, job, **options)
+    if getattr(result, "artifacts", None):
+        from . import artifacts
+        import sqlite3
+        try:
+            artifacts.record(OUTPUT_DIR, result, args)
+        except (OSError, sqlite3.Error, ValueError, TypeError, AttributeError) as exc:
+            _log(job, f"Artifact indexing unavailable: {exc}", level="stderr")
+    return result
 
 
 def _log(job, text, level="info"):
@@ -96,13 +110,29 @@ def open_audit(config, prefix="scan", audit_dir=None):
     return path
 
 
+def _job_config(args, job):
+    managed = getattr(args, "_site_config", None)
+    if managed is None:
+        return load_config(getattr(args, "config", None))
+    site = args._site_revision
+    job.log(f"[+] Managed site {site['name']} / revision {site['revision']}")
+    return managed
+
+
+def _record_site_revision(args, metadata):
+    """Keep web revision metadata separate from the CLI/desktop argument contract."""
+    revision = getattr(args, "_site_revision", None)
+    if revision:
+        metadata["site_configuration"] = dict(revision)
+
+
 def tags_job(args, job):
     """Read controller tags/blocks with read-only requests."""
 
     import ipaddress
 
     job.check_cancelled()
-    config = load_config(getattr(args, "config", None))
+    config = _job_config(args, job)
 
     try:
         addr = ipaddress.IPv4Address(str(args.target).strip())
@@ -171,6 +201,7 @@ def tags_job(args, job):
     finally:
         runner.reset()
 
+    _record_site_revision(args, result)
     out_fmt = args.format
     if args.out and out_fmt == "table":
         out_fmt = "json"
@@ -222,13 +253,13 @@ def resolve_output_base(base, extensions):
     stem = base.stem if base.suffix in extensions else (base.name if not base.suffix else base.stem)
     base_candidate = parent / stem
 
-    if not any((base_candidate.with_suffix(ext)).exists() for ext in extensions):
+    if not any(Path(str(base_candidate) + ext).exists() for ext in extensions):
         return base_candidate
 
     counter = 1
     while True:
         candidate = parent / f"{stem}_{counter}"
-        if not any((candidate.with_suffix(ext)).exists() for ext in extensions):
+        if not any(Path(str(candidate) + ext).exists() for ext in extensions):
             return candidate
         counter += 1
 
@@ -376,10 +407,14 @@ def deliver_drift_alert(result, args, baseline_ts=None, host_count=None, job=Non
     if not url:
         return
 
-    sent, detail = alerting.deliver_drift(
-        url, result, baseline_ts=baseline_ts, host_count=host_count,
-        timeout=getattr(args, "webhook_timeout", 5),
-    )
+    approved = getattr(args, "_notification_url", None)
+    try:
+        sent, detail = alerting.deliver_drift(
+            approved or url, result, baseline_ts=baseline_ts, host_count=host_count,
+            timeout=getattr(args, "webhook_timeout", 5), approved=bool(approved),
+        )
+    except (OSError, ValueError, OverflowError, HTTPException):
+        sent, detail = False, "delivery unavailable"
 
     # Keep stdout byte-clean for json/csv consumers; the confirmation is context.
     context_level = (
@@ -392,6 +427,19 @@ def deliver_drift_alert(result, args, baseline_ts=None, host_count=None, job=Non
         _log(job, "[i] No drift events this run: webhook not sent.", level=context_level)
     else:
         _log(job, f"[-] Drift webhook failed: {detail}", level="stderr")
+    return "sent" if sent else "skipped" if detail == "no drift events" else "failed"
+
+
+def _drift_outcome(result, threshold, notification=None):
+    """An assessment verdict is independent of successful job execution."""
+    met = drift.at_least(result, threshold)
+    return {
+        "state": "threshold_met" if met else "changes" if result["events"] else "no_changes",
+        "exit_code": 3 if met else 0,
+        **({"notification": notification} if notification else {}),
+        "threshold": threshold, "worst": result["worst"], "events": len(result["events"]),
+        "limitations": list(result.get("limitations", [])),
+    }
 
 
 def _report_drift(baseline_path, baseline_ts, diff, data, args, job=None):
@@ -403,15 +451,49 @@ def _report_drift(baseline_path, baseline_ts, diff, data, args, job=None):
     for line in drift.format_lines(result):
         _log(job, line)
 
-    deliver_drift_alert(result, args, baseline_ts=baseline_ts, host_count=len(data), job=job)
+    notification = deliver_drift_alert(result, args, baseline_ts=baseline_ts, host_count=len(data), job=job)
 
-    if drift.at_least(result, getattr(args, "fail_on_drift", "none")):
-        raise ExitCode(3)
+    return _drift_outcome(result, getattr(args, "fail_on_drift", "none"), notification)
 
 
 def export_outputs(data, scan_ctx, out_format, args, outfile=None, keep_snapshots=None,
                    output_dir=None, job=None):
-    """Write JSON/CSV/HTML and the history snapshot, for any pipeline source."""
+    """Compatibility API for callers expecting artifacts or ExitCode(3)."""
+    artifacts, outcome = _export_inventory(data, scan_ctx, out_format, args, outfile,
+                                           keep_snapshots, output_dir, job)
+    if outcome["exit_code"]:
+        raise ExitCode(outcome["exit_code"])
+    return artifacts
+
+
+def _export_reports(hosts, path, fmt, **options):
+    if fmt == "pdf":
+        from ot_recon.core.report_pdf import PDFError, export_pdf
+        try:
+            export_pdf(hosts, path, **options)
+        except (PDFError, OSError) as exc:
+            raise EngineError(str(exc)) from exc
+    else:
+        export_html(hosts, path, executive=True, **options)
+    return [{"kind": fmt, "path": str(path)},
+            {"kind": "executive_" + fmt, "path": str(executive_path(path, "." + fmt))}]
+
+
+def _report_destination(args, default):
+    fmt = getattr(args, "format", None) or "html"
+    base = Path(args.out) if getattr(args, "out", None) else OUTPUT_DIR / default
+    if fmt == "pdf":
+        base = base.with_suffix(".pdf")
+    elif base.suffix.lower() == ".pdf":
+        raise EngineError("Select --format pdf to write a .pdf file.")
+    path = available_report_path(base, "." + fmt)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return fmt, path
+
+
+def _export_inventory(data, scan_ctx, out_format, args, outfile=None, keep_snapshots=None,
+                      output_dir=None, job=None):
+    """Write all artifacts before evaluating the explicit comparison threshold."""
 
     base_dir = Path(output_dir) if output_dir else OUTPUT_DIR
     report_ts = datetime.now().astimezone().strftime("%Y%m%d_%H%M%S")
@@ -430,8 +512,9 @@ def export_outputs(data, scan_ctx, out_format, args, outfile=None, keep_snapshot
         active_exts.append(".json")
     if out_format in ("csv", "all"):
         active_exts.append(".csv")
-    if out_format in ("html", "all"):
-        active_exts.append(".html")
+    report_format = "html" if out_format == "all" else out_format
+    if report_format in ("html", "pdf"):
+        active_exts.extend(("." + report_format, ".executive." + report_format))
 
     if active_exts:
         base = resolve_output_base(base, tuple(active_exts))
@@ -445,23 +528,23 @@ def export_outputs(data, scan_ctx, out_format, args, outfile=None, keep_snapshot
             job.artifact(kind, str(path))
 
     compare = getattr(args, "compare", None)
+    comparison = f"Explicit baseline {compare}" if compare else None
     diff = prev_ts = None
     try:
         if compare:
             if reviews.approved(compare):
                 scan_ctx["review_run_id"] = uuid4().hex
             diff, prev_ts = compare_reference(compare, {"hosts": data, "scan": scan_ctx})
-        elif out_format in ("html", "all"):
-            snapshots = history.list_snapshots()
-            if snapshots:
-                diff, prev_ts = compare_reference(snapshots[-1], {"hosts": data, "scan": scan_ctx})
+        elif report_format in ("html", "pdf"):
+            diff, prev_ts, comparison = report_context.automatic({"hosts": data, "scan": scan_ctx})
     except (OSError, ValueError) as e:
         if compare and isinstance(e, history.SnapshotError):
             raise EngineError(f"Could not compare snapshots: {e}") from e
+        comparison = "Explicit baseline unavailable. No comparison was performed."
         _log(job, f"[-] Could not compare snapshots: {e}")
 
     if out_format in ("json", "all"):
-        path = base.with_suffix(".json")
+        path = Path(str(base) + ".json")
         report_ctx = scan_ctx
         if diff and diff.get("reviewed_drift"):
             report_ctx = dict(scan_ctx, change_review=diff["reviewed_drift"])
@@ -469,27 +552,42 @@ def export_outputs(data, scan_ctx, out_format, args, outfile=None, keep_snapshot
         _written("json", path)
 
     if out_format in ("csv", "all"):
-        path = base.with_suffix(".csv")
+        path = Path(str(base) + ".csv")
         export_csv(data, path)
         _written("csv", path)
 
-    if out_format in ("html", "all"):
-        path = base.with_suffix(".html")
-        export_html(data, path, scan_ctx=scan_ctx,
-                    diff=diff, previous_timestamp=prev_ts)
-        _written("html", path)
+    def save_history():
+        if not getattr(args, "no_history", False):
+            snap_path = history.save_snapshot(data, meta=scan_ctx, keep=keep_snapshots)
+            _written("snapshot", snap_path)
 
-    if not getattr(args, "no_history", False):
-        snap_path = history.save_snapshot(data, meta=scan_ctx, keep=keep_snapshots)
-        _written("snapshot", snap_path)
+    if report_format in ("html", "pdf"):
+        path = Path(str(base) + "." + report_format)
+        review = report_context.review({"hosts": data, "scan": scan_ctx})
+        try:
+            reports = _export_reports(data, path, report_format, scan_ctx=scan_ctx,
+                                      diff=diff, previous_timestamp=prev_ts, comparison=comparison,
+                                      review=review)
+        except EngineError:
+            # A missing optional renderer must not discard completed observations.
+            save_history()
+            raise
+        for artifact in reports:
+            _written(artifact["kind"], artifact["path"])
 
+    save_history()
+
+    outcome = {"state": "completed", "exit_code": 0}
     if compare and diff is not None:
         # Return the live review to the job without persisting decisions in raw history.
         if diff.get("reviewed_drift"):
             scan_ctx["change_review"] = diff["reviewed_drift"]
-        _report_drift(compare, prev_ts, diff, data, args, job=job)
+        outcome = _report_drift(compare, prev_ts, diff, data, args, job=job)
+    elif compare or getattr(args, "fail_on_drift", "none") != "none":
+        outcome.update(state="not_evaluated", threshold=getattr(args, "fail_on_drift", "none"),
+                       limitations=["Comparison unavailable." if compare else "No explicit comparison baseline."])
 
-    return artifacts
+    return artifacts, outcome
 
 
 def _cve_config(config, args):
@@ -521,6 +619,8 @@ def _assess_inventory(data, cve_config, args, job):
 
 def _finish_inventory(data, scan_ctx, config, args, job, on_report, *, flows=None):
     """Apply coverage and zone policy, then render and export exactly once."""
+    _record_site_revision(args, scan_ctx)
+    data = [components.view(host) for host in data]
     coverage.annotate(data, scan_ctx)
     policy = zones.load_policy(config)
     if policy:
@@ -545,13 +645,15 @@ def _finish_inventory(data, scan_ctx, config, args, job, on_report, *, flows=Non
     output = config["output"]
     out_format = args.format or output["format"]
     job.progress("export", 0, 1, "Writing reports")
-    artifacts = export_outputs(data, scan_ctx, out_format, args, args.outfile or output["outfile"],
-                               keep_snapshots=output.get("keep_snapshots"), job=job)
+    artifacts, outcome = _export_inventory(
+        data, scan_ctx, out_format, args, args.outfile or output["outfile"],
+        keep_snapshots=output.get("keep_snapshots"), job=job)
+    outcome["coverage_gaps"] = scan_ctx["coverage"].get("gaps", [])
     job.progress("export", 1, 1, "Reports written")
     return JobResult(command="scan" if scan_ctx["mode"] == "active" else "passive",
                      data={"hosts": data, "scan": scan_ctx, "iec62443": iec62443.assess(data, scan_ctx)},
                      artifacts=artifacts,
-                     output_format=out_format)
+                     output_format=out_format, outcome=outcome)
 
 
 def scan_job(args, job, on_report=None):
@@ -563,7 +665,7 @@ def scan_job(args, job, on_report=None):
     """
 
     job.check_cancelled()
-    config = load_config(args.config)
+    config = _job_config(args, job)
 
     # --- scan profile (CLI > explicit config value > profile) ---
     try:
@@ -595,6 +697,7 @@ def scan_job(args, job, on_report=None):
 
     deep_mode = bool(args.deep_inspection) if getattr(args, "deep_inspection", None) is not None else bool(config.get("scan", {}).get("deep_inspection", False))
 
+    inventory_path = getattr(args, "snmp_inventory", None)
     # --- dry run: show the plan, touch nothing ---
     if args.dry_run:
         local_ips = get_local_ips() if exclude_self else set()
@@ -604,9 +707,20 @@ def scan_job(args, job, on_report=None):
             config["scan"]["tcp_ports"], config["scan"]["udp_ports"],
             deep_inspection=deep_mode,
         )
+        if inventory_path:
+            steps.append({"step": "Attach existing SNMP monitoring inventory",
+                          "when": "local JSON, matched by IP after assessment, no additional requests",
+                          "command": None})
         text = plan.format_plan(steps, settings, scope_info, exclude, local_ips)
         job.log(text)
         return JobResult(command="scan", data={"plan": text}, output_format="dry-run")
+
+    inventory = None
+    if inventory_path:
+        try:
+            inventory = snmp_inventory.load(inventory_path)
+        except ValueError as exc:
+            _refuse(config, args, str(exc))
 
     audit_path = open_audit(config)
 
@@ -694,6 +808,12 @@ def scan_job(args, job, on_report=None):
             "commands_run": runner.command_count(),
             "audit_log": str(audit_path) if audit_path else None,
         }
+        if inventory is not None:
+            summary = snmp_inventory.attach(data, inventory)
+            scan_ctx["snmp_inventory"] = summary
+            runner.log_event("snmp_inventory_import", **summary)
+            job.log(f"[+] SNMP monitoring export matched {summary['matched_hosts']} host(s) by IP "
+                    f"from {summary['records']} record(s). No additional requests.")
         result = _finish_inventory(data, scan_ctx, config, args, job, on_report)
 
         runner.log_event(
@@ -711,7 +831,7 @@ def scan_job(args, job, on_report=None):
 def passive_job(args, job, on_report=None):
     """Analyse a capture with the shared assessment and reporting pipeline."""
     job.check_cancelled()
-    config = load_config(args.config)
+    config = _job_config(args, job)
     cve_config = _cve_config(config, args)
     scope = config.get("scope", {}).get("allowed") or None
 
@@ -872,6 +992,16 @@ def diff_job(args, job):
     return JobResult(command="diff", data=data, output_format="json")
 
 
+def drift_export_lines(result, fmt):
+    """Render only the requested drift payload, independent of job logs."""
+    if fmt == "json":
+        yield json.dumps(result, indent=2, default=str)
+    elif fmt == "csv":
+        yield alerting.events_csv(result["events"], result.get("review")).rstrip("\r\n")
+    else:
+        yield from drift.format_lines(result)
+
+
 def drift_job(args, job):
     """Prioritised changes between two snapshots (default: two most recent)."""
 
@@ -896,24 +1026,20 @@ def drift_job(args, job):
     job.log(f"[+] Baseline: {baseline_ts}", level=context)
     job.log(f"[+] Latest:   {latest_ts} ({len(new_hosts)} host(s))", level=context)
 
-    if args.format == "json":
-        job.log(json.dumps(result, indent=2, default=str))
-    elif args.format == "csv":
+    if args.format == "csv":
         for reason in result.get("limitations", []):
             job.log(f"[i] Limited comparison: {reason}", level="stderr")
-        csv_text = alerting.events_csv(result["events"], result.get("review"))
-        job.log(csv_text.rstrip("\r\n"))
-    else:
-        for line in drift.format_lines(result):
-            job.log(line)
+    for line in drift_export_lines(result, args.format):
+        job.log(line)
 
-    deliver_drift_alert(result, args, baseline_ts=baseline_ts,
-                        host_count=len(new_hosts), job=job)
+    notification = deliver_drift_alert(result, args, baseline_ts=baseline_ts,
+                                       host_count=len(new_hosts), job=job)
 
     data = {"baseline": baseline_ts, "latest": latest_ts, "drift": result}
     if result.get("review"):
         data["latest_file"] = str(latest_path)
-    return JobResult(command="drift", data=data, output_format=args.format)
+    return JobResult(command="drift", data=data, output_format=args.format,
+                     outcome=_drift_outcome(result, getattr(args, "fail_on", "none"), notification))
 
 
 def report_comparison(args, snap):
@@ -926,7 +1052,7 @@ def report_comparison(args, snap):
 
 
 def report_job(args, job):
-    """Render an HTML report from a saved snapshot, with no rescan."""
+    """Render HTML or PDF reports from a saved snapshot, with no rescan."""
 
     job.check_cancelled()
     snapshots = history.list_snapshots()
@@ -951,47 +1077,43 @@ def report_job(args, job):
     scan_ctx = snap.get("scan")
 
     diff = prev_ts = None
+    comparison = None
     if getattr(args, "baseline", None):
         diff, prev_ts = report_comparison(args, snap)
+        comparison = f"Explicit baseline {args.baseline}"
     elif not args.no_diff:
-        try:
-            idx = [s.resolve() for s in snapshots].index(path.resolve())
-        except ValueError:
-            idx = -1
-        if idx > 0:
-            try:
-                prev = history.load_current_snapshot(snapshots[idx - 1])
-                diff = history.compare_snapshots(prev, snap)
-                prev_ts = prev.get("timestamp")
-            except (OSError, ValueError) as exc:
-                job.log(f"[-] Cannot compare previous snapshot: {exc}", level="stderr")
+        diff, prev_ts, comparison = report_context.automatic(snap, path)
 
-    base = Path(args.out) if args.out else OUTPUT_DIR / "report.html"
-    out = unique_path(base)
-    out.parent.mkdir(parents=True, exist_ok=True)
-
-    export_html(hosts, out, scan_ctx=scan_ctx, diff=diff,
-                previous_timestamp=prev_ts, snapshot_timestamp=snap.get("timestamp"))
-    job.artifact("html", str(out))
+    fmt, out = _report_destination(args, "report.html")
+    hosts = [components.view(host) for host in hosts]
+    reports = _export_reports(hosts, out, fmt, scan_ctx=scan_ctx, diff=diff,
+                              previous_timestamp=prev_ts, snapshot_timestamp=snap.get("timestamp"),
+                              comparison=comparison, show_changes=not args.no_diff,
+                              review=report_context.review(snap, path))
+    for artifact in reports:
+        job.artifact(**artifact)
 
     return JobResult(command="report",
-                     data={"path": str(out), "snapshot": str(path), "hosts": len(hosts),
+                     data={"path": str(out), "executive_path": reports[1]["path"],
+                           "snapshot": str(path), "hosts": len(hosts),
+                           "component_hosts": [{"ip": h["ip"], "component_inventory": h["component_inventory"]}
+                                               for h in hosts if h.get("component_inventory")],
+                           "protocol_hosts": [{"ip": h["ip"], "protocol_evidence": h["protocol_evidence"]}
+                                              for h in hosts if h.get("protocol_evidence")],
                            "iec62443": iec62443.assess(hosts, scan_ctx)},
-                     artifacts=[{"kind": "html", "path": str(out)}],
-                     output_format="html")
+                     artifacts=reports, output_format=fmt)
 
 
 def demo_job(args, job):
-    """Generate the demonstration HTML report from synthetic data."""
-
+    """Generate demonstration reports from synthetic data."""
     job.check_cancelled()
-    out = getattr(args, "out", None) or OUTPUT_DIR / "demonstration_ot_recon_report.html"
-    path, hosts, _scan_ctx = demo.generate_demo_report(str(out))
-    job.artifact("html", str(path))
+    fmt, path = _report_destination(args, "demonstration_ot_recon_report.html")
+    hosts, scan_ctx = demo.build_demo_data()
+    reports = _export_reports(hosts, path, fmt, scan_ctx=scan_ctx)
+    for artifact in reports:
+        job.artifact(**artifact)
     job.log(f"[+] Demonstration report written to {path} ({len(hosts)} synthetic asset(s))")
-
     return JobResult(command="demo",
-                     data={"path": str(path), "hosts": len(hosts),
-                           "iec62443": iec62443.assess(hosts, _scan_ctx)},
-                     artifacts=[{"kind": "html", "path": str(path)}],
-                     output_format="html")
+                     data={"path": str(path), "executive_path": reports[1]["path"], "hosts": len(hosts),
+                           "iec62443": iec62443.assess(hosts, scan_ctx)},
+                     artifacts=reports, output_format=fmt)

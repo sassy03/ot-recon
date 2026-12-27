@@ -3,9 +3,10 @@ from rich.markup import escape as _e
 from rich.table import Table
 from rich import box
 
-from ot_recon.core import assurance, iec62443
-from ot_recon.core.coverage import cve_lines, cve_source
+from ot_recon.core import assurance, components, iec62443
+from ot_recon.core.coverage import cve_lines, cve_source, finding_for_display, nvd_basis
 from ot_recon.core.identity import source_label
+from ot_recon.core.protocol_evidence import counts_text, describe
 from ot_recon.core.drift import evidence_notes, format_lines
 
 # Explicit width rather than auto-detecting the terminal: headless/CI
@@ -116,6 +117,19 @@ def generate_report(data):
                       "Review coverage, pending matches and site consequences.")
 
     for host in sorted_data:
+        inventory = components.inventory(host)
+        if inventory:
+            for item in inventory["items"]:
+                console.print(f"{host['ip']} Component | " + " | ".join(components.describe(item)), markup=False)
+            if inventory["unresolved"]:
+                console.print("  Unresolved: " + ", ".join(inventory["unresolved"]), markup=False)
+            if inventory["truncated"]:
+                console.print("  Component evidence truncated.")
+        for protocol, entry in (host.get("protocol_evidence") or {}).items():
+            console.print(f"{host['ip']} {protocol} identity evidence | {counts_text(entry['counts'])}", markup=False)
+            for row in entry["observations"]:
+                subject, values, source, count, times = describe(row)
+                console.print(f"  {subject} | {values} | {source} | count {count} | {times}", markup=False)
         for line in cve_lines(host):
             console.print(f"{host['ip']} {line}", markup=False)
         conflicts = host.get("identity_conflicts") or {}
@@ -166,6 +180,8 @@ def generate_report(data):
                 key=lambda f: list(SEVERITY_STYLE.keys()).index(f["severity"])
                 if f["severity"] in SEVERITY_STYLE else 99
             ):
+                basis = nvd_basis(r)
+                r = finding_for_display(r)
                 style = SEVERITY_STYLE.get(r["severity"], "white")
                 prio = r.get("remediation_priority", "-")
                 line = f"  [{style}]{_e('[' + r['severity'] + ' | ' + str(prio) + ']')}[/{style}] {_e(str(r['finding']))}"
@@ -177,6 +193,8 @@ def generate_report(data):
 
                 if cve_source(r):
                     line += f"  [dim]{cve_source(r)}[/dim]"
+                if basis:
+                    line += f"\n        [dim]{basis}[/dim]"
                 if r.get("detection"):
                     line += f"\n        [dim]Detection: {_e(str(r['detection']))}[/dim]"
 

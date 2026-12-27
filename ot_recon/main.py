@@ -13,7 +13,7 @@ from ot_recon.core.reporter import (
 )
 from ot_recon.core.paths import OUTPUT_DIR, AUDIT_DIR, PROJECT_ROOT
 from ot_recon.core.config import load_config
-from ot_recon.core import applicability, assets, drift, engine, history, jobs, remediation, reviews, runner
+from ot_recon.core import applicability, assets, engine, history, jobs, remediation, reviews, runner
 
 
 def banner():
@@ -53,8 +53,8 @@ def add_review_parser(subparsers, **kwargs):
     parser.add_argument("--event", help="Event ID for ack or reopen")
 
 
-def build_parser():
-    parser = argparse.ArgumentParser(
+def build_parser(*, parser_class=argparse.ArgumentParser):
+    parser = parser_class(
         prog="ot-recon",
         description="OT Network Recon Tool (Safe & OT-aware)",
         epilog=f"Author: Abhinav | Version: v{__version__}"
@@ -62,6 +62,9 @@ def build_parser():
     parser.add_argument("--version", action="version", version=f"ot-recon v{__version__}")
 
     return register_commands(parser)
+
+
+DRIFT_THRESHOLDS = ("none", "low", "medium", "high", "critical")
 
 
 def register_commands(parser):
@@ -81,9 +84,9 @@ def register_commands(parser):
         help="Concurrent fingerprinting workers (default: set by the scan profile)"
     )
     scan_p.add_argument(
-        "--format", choices=["table", "json", "csv", "html", "all"], default=None,
-        help="Output format(s). 'table' prints to console; 'json'/'csv'/'html'/'all' "
-             "also write report file(s) to the output dir. (default: from config)"
+        "--format", choices=["table", "json", "csv", "html", "pdf", "all"], default=None,
+        help="Output format(s). 'table' prints to console; 'json'/'csv'/'html'/'pdf'/'all' "
+             "write files. PDF is opt-in and excluded from all. Default from config."
     )
     scan_p.add_argument(
         "--report-name", type=str, default=None,
@@ -93,7 +96,7 @@ def register_commands(parser):
     scan_p.add_argument(
         "--outfile", type=str, default=None,
         help="Base path/name for exported report file(s) (extension is added "
-             "automatically). Takes precedence over --report-name."
+             "automatically). --report-name takes precedence when both are supplied."
     )
     scan_p.add_argument(
         "--config", type=str, default=None,
@@ -111,7 +114,7 @@ def register_commands(parser):
     )
     scan_p.add_argument(
         "--fail-on-drift", type=str, default="none",
-        choices=["none", "low", "medium", "high", "critical"],
+        choices=DRIFT_THRESHOLDS,
         help="Exit 3 when drift against --compare reaches this severity (for scheduled runs)."
     )
     scan_p.add_argument(
@@ -174,6 +177,11 @@ def register_commands(parser):
              "Default: from config (false by default for standard/gentle operation)."
     )
 
+    scan_p.add_argument(
+        "--snmp-inventory", metavar="FILE",
+        help="Attach existing SNMP monitoring records from local JSON by IP. No additional requests."
+    )
+
     # --- passive ---
     passive_p = subparsers.add_parser(
         "passive",
@@ -189,8 +197,8 @@ def register_commands(parser):
     )
     passive_p.add_argument(
         "--format", type=str, default=None,
-        choices=["table", "json", "csv", "html", "all"],
-        help="Export format. 'table' (default) prints to the console only."
+        choices=["table", "json", "csv", "html", "pdf", "all"],
+        help="Export format. PDF is opt-in and excluded from all."
     )
     passive_p.add_argument(
         "--outfile", type=str, default=None,
@@ -229,7 +237,7 @@ def register_commands(parser):
     )
     passive_p.add_argument(
         "--fail-on-drift", type=str, default="none",
-        choices=["none", "low", "medium", "high", "critical"],
+        choices=DRIFT_THRESHOLDS,
         help="Exit 3 when drift against --compare reaches this severity (for scheduled runs)."
     )
     passive_p.add_argument(
@@ -269,6 +277,7 @@ def register_commands(parser):
     asset.add_argument("--state", choices=remediation.STATES)
     asset.add_argument("--owner", help="Remediation owner")
     asset.add_argument("--until", help="Expiry with UTC offset for acceptance")
+    asset.add_argument("--due", help="Optional remediation deadline with UTC offset for planned, controlled or pending work")
     asset.add_argument("--note", help="Reason or ticket for operator decisions")
     add_review_parser(subparsers)
 
@@ -291,7 +300,7 @@ def register_commands(parser):
     )
     drift_p.add_argument(
         "--fail-on", type=str, default="none",
-        choices=["none", "low", "medium", "high", "critical"],
+        choices=DRIFT_THRESHOLDS,
         help="Exit 3 when drift reaches this severity (for scheduled runs / CI gates)."
     )
     drift_p.add_argument(
@@ -327,15 +336,17 @@ def register_commands(parser):
 
     # --- report ---
     report_p = subparsers.add_parser(
-        "report", help="Render a detailed HTML report from a saved scan snapshot (no rescan)"
+        "report", help="Render HTML or PDF reports from a saved scan snapshot (no rescan)"
     )
     report_p.add_argument(
         "--snapshot", type=str, default=None,
         help="Snapshot to render (default: most recent in output/history/)"
     )
+    report_p.add_argument("--format", choices=["html", "pdf"], default="html",
+                          help="Engineering and executive reports. PDF requires the pdf extra and Chromium.")
     report_p.add_argument(
         "--out", type=str, default=None,
-        help="Where to write the HTML file (default: output/report.html)"
+        help="Engineering report path. PDF uses .pdf (default: output/report.html)"
     )
     report_p.add_argument(
         "--no-diff", action="store_true",
@@ -346,11 +357,13 @@ def register_commands(parser):
 
     # --- demo ---
     demo_p = subparsers.add_parser(
-        "demo", help="Generate a demonstration HTML report (no network scan)"
+        "demo", help="Generate demonstration HTML or PDF reports (no network scan)"
     )
+    demo_p.add_argument("--format", choices=["html", "pdf"], default="html",
+                          help="Engineering and executive reports. PDF requires the pdf extra and Chromium.")
     demo_p.add_argument(
         "--out", type=str, default=None,
-        help="Where to write the HTML file (default: output/demonstration_ot_recon_report.html)"
+        help="Engineering report path. PDF uses .pdf (default: output/demonstration_ot_recon_report.html)"
     )
 
     # --- tags: read-only controller tags / blocks ---
@@ -490,7 +503,7 @@ def _console_job(command, args, **options):
     """Translate engine outcomes to the existing CLI and desktop conventions."""
     job = jobs.Job(command) if command == "diff" else jobs.ConsoleJob(command)
     try:
-        result = getattr(engine, f"{command}_job")(args, job, **options)
+        result = engine.run_indexed(getattr(engine, f"{command}_job"), args, job, **options)
     except engine.ExitCode as exc:
         raise SystemExit(exc.code) from exc
     except engine.EngineError as exc:
@@ -500,6 +513,8 @@ def _console_job(command, args, **options):
             return None
         raise SystemExit(exc.code) from exc
     job.emit("result", **result.to_dict())
+    if result.outcome["exit_code"]:
+        raise SystemExit(result.outcome["exit_code"])
     return result
 
 
@@ -520,9 +535,7 @@ def run_review(args):
 
 
 def run_drift(args):
-    result = _console_job("drift", args)
-    if drift.at_least(result.data["drift"], args.fail_on):
-        raise SystemExit(3)
+    _console_job("drift", args)
 
 
 def _export(data, scan_ctx, out_format, args, outfile=None, keep_snapshots=None):

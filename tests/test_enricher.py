@@ -144,5 +144,5 @@ def test_authentication_profiles():
 
     assert s_by_port[80]["authentication"] == "cleartext"
     assert s_by_port[443]["authentication"] == "encrypted"
-    assert s_by_port[161]["authentication"] == "weak"
+    assert s_by_port[161]["authentication"] == "unknown"
     assert s_by_port[4840]["authentication"] == "configurable"

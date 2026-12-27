@@ -75,8 +75,8 @@ AUTH_MAP = {
     # Encrypted IT protocols
     "HTTPS": "encrypted",
     "SSH": "encrypted",
-    # Weak authentication
-    "SNMP": "weak",
+    # A service label alone does not establish the SNMP security model.
+    "SNMP": "unknown",
     "VNC": "weak",
     # Configurable security policies (e.g. None vs. Basic256Sha256)
     "OPC UA": "configurable",

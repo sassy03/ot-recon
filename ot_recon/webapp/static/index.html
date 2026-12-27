@@ -7,11 +7,329 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+<aside>
+  <div class="brand"><span aria-hidden="true">OT</span> OT-Recon</div>
+  <nav aria-label="Workspace" id="sidebar">
+    <a href="#overview">Overview</a>
+    <a href="#explorer">Asset explorer</a>
+    <a href="#findings">Findings</a>
+    <a href="#quality">Assessment quality</a>
+    <a href="#trends">Historical trends</a>
+    <a href="#governance">Change review</a>
+    <a href="#reports">Reports &amp; evidence</a>
+    <a href="#job-center">Jobs</a>
+    <a href="#workflows">Workflows &amp; jobs</a>
+    <a href="#settings">Settings</a>
+  </nav>
+  <small>Local workspace <span id="app-version"></span></small>
+</aside>
 <main>
-  <header><div><span class="eyebrow">LOCAL WORKSPACE</span><h1>OT-Recon</h1></div>
-    <button type="button" id="theme">Switch theme</button></header>
+  <header>
+    <h1 id="page-title" tabindex="-1">Overview</h1>
+    <div class="actions">
+      <button type="button" id="reload">Refresh data</button>
+      <button type="button" id="theme">Switch theme</button>
+    </div>
+  </header>
+  <p id="dashboard-status" role="status"></p>
+  <div id="overview">
+    <div id="metrics"></div>
+    <section>
+      <header><h2>Recent observations</h2><a href="#trends">All trends</a></header>
+      <div id="recent-chart"></div>
+    </section>
+    <section>
+      <h2>Continue your review</h2>
+      <div id="latest-actions"></div>
+      <div class="actions">
+        <a href="#explorer">Explore assets</a>
+        <a href="#quality">Review quality</a>
+        <a href="#governance">Change review</a>
+        <a href="#reports">Manage reports</a>
+        <a href="#workflows">Open workflows</a>
+      </div>
+    </section>
+  </div>
+  <div id="job-center" hidden>
+    <section>
+      <header><h2>Job Management Center</h2><a href="#workflows">New workflow</a></header>
+      <p id="center-status" role="status"></p>
+      <div id="center-active"></div>
+    </section>
+    <section>
+      <h2>Execution history</h2>
+      <p class="hint">Web jobs in this output folder. Open restores recorded work without running it again.
+        Detailed logs, tag results and results with snapshot storage skipped stay in the original session.</p>
+      <div class="filters">
+        <label>Outcome<select id="center-filter">
+          <option value="">All outcomes</option><option value="done">Completed</option>
+          <option value="threshold_met">Drift threshold met</option>
+          <option value="failed">Failed</option><option value="interrupted">Interrupted</option>
+          <option value="cancelled">Cancelled</option>
+        </select></label>
+        <label>Workflow<select id="center-command"><option value="">All workflows</option></select></label>
+      </div>
+      <div id="center-history"></div>
+    </section>
+  </div>
+  <div id="explorer" hidden>
+    <div class="actions">
+      <button id="show-snapshot">Snapshot inventory</button>
+      <button id="show-registry">Persistent assets</button>
+    </div>
+    <section id="persistent-assets" hidden>
+      <header><h2>Persistent assets</h2><button id="registry">Prepare registry workflow</button></header>
+      <div class="filters">
+        <label>Registry site<select id="registry-site"></select></label>
+        <label>View<select id="registry-view">
+          <option value="all">All assets</option><option value="active">Active assets</option>
+          <option value="retired">Retired assets</option><option value="unlinked">Unlinked assets</option>
+          <option value="conflicts">Identity conflicts</option>
+          <option value="pending">Unresolved observations</option>
+        </select></label>
+      </div>
+      <p id="registry-status" role="status"></p>
+      <div id="registry-list"></div>
+      <div id="registry-detail" tabindex="-1"></div>
+    </section>
+    <section id="snapshot-assets">
+      <header><h2>Snapshot inventory</h2><button id="link-snapshot">Prepare reconciliation</button></header>
+      <div class="filters">
+        <label>Snapshot<select id="explore-source"></select></label>
+        <label>Severity<select id="severity"><option value="">All severities</option></select></label>
+      </div>
+      <p class="hint">Observations belong to one snapshot. Reconcile a saved snapshot to add observations to a registry site. Component evidence appears below the inventory when available.</p>
+      <div id="explore-result"></div>
+    </section>
+  </div>
+  <div id="governance" hidden>
+    <section>
+      <h2>Change review and remediation</h2>
+      <p class="hint">Review saved evidence here. Decision buttons prepare workflows for explicit submission with a fresh note.</p>
+      <div class="filters">
+        <label>Approved baseline<select id="gov-baseline"></select></label>
+        <label>Saved snapshot<select id="gov-snapshot"></select></label>
+        <button id="gov-approve">Approve as new baseline</button>
+      </div>
+      <p id="gov-status" role="status"></p>
+      <div id="gov-actions"></div>
+      <div id="gov-comparison"></div>
+      <div id="gov-calendar"></div>
+      <div id="gov-journal"></div>
+    </section>
+    <section>
+      <h2>Remediation and risk acceptance</h2>
+      <div class="filters">
+        <label>Registry site<select id="gov-site"></select></label>
+        <label>Owner<select id="gov-owner"></select></label>
+        <label>Queue<select id="gov-filter">
+          <option value="all">All findings</option><option value="unowned">Unassigned</option>
+          <option value="expiring">Expiring within 30 days</option><option value="expired">Expired</option>
+          <option value="ready">Verification supported</option><option value="verified">Verified</option>
+          <option value="reopened">Reopened</option>
+        </select></label>
+      </div>
+      <p id="gov-risk-status" role="status"></p>
+      <div id="gov-risks"></div>
+      <div id="gov-decisions"></div>
+    </section>
+  </div>
+  <div id="findings" hidden>
+    <section>
+      <h2>Findings &amp; remediation</h2>
+      <div class="filters">
+        <label>Review scope<select id="finding-site"><option value="">Saved snapshot</option></select></label>
+        <label id="finding-source-row">Assessment<select id="finding-source"></select></label>
+        <button id="finding-reconcile" type="button" hidden>Prepare reconciliation</button>
+      </div>
+      <p id="finding-hint" class="hint"></p>
+      <p id="finding-status" role="status"></p>
+      <div id="finding-cards"></div>
+    </section>
+    <section id="finding-panel" hidden>
+      <header><h2 id="finding-title"></h2><button id="finding-close" type="button">Close</button></header>
+      <div id="finding-context"></div>
+      <form id="finding-edit" hidden>
+        <div class="filters">
+          <label><span id="finding-action"></span><select id="finding-choice" required></select></label>
+          <label id="finding-owner-row">Owner<input id="finding-owner" maxlength="200"></label>
+          <label id="finding-date-row"><span id="finding-date-label"></span><input id="finding-date" placeholder="2027-05-01T09:00:00Z"></label>
+        </div>
+        <label>Evidence or rationale<textarea id="finding-note" rows="3" required maxlength="2000"></textarea></label>
+        <div class="actions"><button id="finding-save" type="submit">Save decision</button>
+          <span id="finding-error" role="alert"></span></div>
+      </form>
+    </section>
+    <section>
+      <h2>Review queue</h2>
+      <div class="filters" id="finding-filters"></div>
+      <div id="finding-results"></div>
+    </section>
+  </div>
+  <div id="quality" hidden>
+    <section>
+      <header><h2>Assessment quality</h2>
+        <label>Snapshot<select id="quality-source"></select></label>
+        <button id="quality-open" disabled>Explore snapshot</button>
+      </header>
+      <p id="quality-status" role="status"></p>
+      <div id="quality-summary"></div>
+    </section>
+    <div id="quality-body" hidden>
+      <section>
+        <h2>Identity evidence</h2>
+        <p class="hint">Each row counts all hosts, including those outside OT checks. Recorded means a value without matching provenance. Select a count to inspect the hosts.</p>
+        <div class="scroll" id="quality-matrix"></div>
+      </section>
+      <section>
+        <header><h2>Host review</h2>
+          <label>Show hosts<select id="quality-filter"></select></label>
+        </header>
+        <p class="hint">Full coverage describes the checks recorded for this run. Identity gaps and pending findings can still apply.</p>
+        <div id="quality-hosts"></div>
+      </section>
+      <section>
+        <header><h2>Operator verification</h2>
+          <label>Show findings<select id="decision-filter"></select></label>
+        </header>
+        <p class="hint">Earlier decisions apply only when the asset and finding match. Inspect linked evidence before confirming or reopening a review. Scores and remediation records stay unchanged.</p>
+        <p id="decision-status" role="status"></p>
+        <div id="quality-queue"></div>
+        <form id="decision-form" hidden>
+          <div id="decision-context"></div>
+          <label>Disposition<select id="decision-state" required></select></label>
+          <label>Evidence and rationale<textarea id="decision-note" rows="4" maxlength="2000" required
+            placeholder="Record the evidence or reference used for this decision. Omit secrets."></textarea></label>
+          <p class="hint">This entry is retained with the local OS account and UTC time. Reopening preserves earlier decisions.</p>
+          <div class="actions">
+            <button id="decision-save" type="submit">Save decision</button>
+            <button id="decision-cancel" type="button">Cancel</button>
+          </div>
+          <p id="decision-error" role="alert"></p>
+        </form>
+      </section>
+    </div>
+  </div>
+  <div id="trends" hidden>
+    <section>
+      <header><h2>Observed hosts</h2>
+        <label>Source and target<select id="series"></select></label>
+      </header>
+      <p class="hint">Counts reflect each run's coverage. Changes in scope, capture quality or scoring can affect comparisons.</p>
+      <div id="chart"></div>
+    </section>
+    <section id="trend-table"></section>
+  </div>
+  <div id="reports" hidden>
+    <section>
+      <h2>Generate engineering and executive reports</h2>
+      <div class="filters">
+        <label>Source snapshot<select id="report-source"></select></label>
+        <label>Report format<select id="report-format"><option value="html">HTML</option><option value="pdf">PDF</option></select></label>
+        <button id="prepare-report">Prepare report</button>
+        <button id="prepare-demo">Prepare demo</button>
+      </div>
+      <p class="hint">Review output and baseline options in Workflows before starting. PDF requires the pdf extra and local Chromium, Chrome or Edge.</p>
+    </section>
+    <section>
+      <h2>Report and Evidence Center</h2>
+      <p id="artifact-storage"></p>
+      <div class="filters">
+        <label>Collection<select id="artifact-collection">
+          <option value="active">Active</option><option value="archived">Archived</option>
+          <option value="all">All files</option></select></label>
+        <label>Format<select id="artifact-format"><option value="">All formats</option>
+          <option value="html">HTML</option><option value="pdf">PDF</option><option value="json">JSON</option>
+          <option value="csv">CSV</option><option value="zip">Evidence ZIP</option></select></label>
+        <label>Integrity<select id="artifact-integrity"><option value="">All states</option>
+          <option>unchecked</option><option>recorded</option><option>verified</option>
+          <option>changed</option><option>mismatch</option><option>invalid</option></select></label>
+      </div>
+      <p class="hint">Search file names, sites, snapshots and digests below. Verify checks ZIP members
+        and compares SHA-256. Without a known digest, the first check records one locally.
+        Treat downloads as sensitive.</p>
+      <p id="download-status" role="status"></p>
+      <div id="report-table"></div>
+    </section>
+  </div>
+  <div id="settings" hidden>
+    <section id="site-editor">
+      <header><h2>Site configurations</h2>
+        <div class="actions">
+          <button id="site-new">New</button>
+          <button id="site-copy">Duplicate</button>
+          <button id="site-import">Import YAML</button>
+          <input id="site-file" type="file" accept=".yaml,.yml" hidden>
+          <button id="site-export">Export YAML</button>
+        </div>
+      </header>
+      <div class="filters">
+        <label>Saved configuration<select id="site-list"><option value="">New configuration</option></select></label>
+        <button id="site-open">Load</button>
+        <label>Site name<input id="site-name" maxlength="64" autocomplete="off" placeholder="Example plant"></label>
+        <button id="site-use">Use in workflow</button>
+      </div>
+      <p id="site-version" class="hint"></p>
+      <p class="hint">Only site overrides are saved. Leave fields blank to inherit. Never paste secrets into YAML or notes. Base policy, probe settings and credentials are read-only.</p>
+      <div class="actions">
+        <button id="visual-tab" aria-pressed="true">Structured</button>
+        <button id="yaml-tab" aria-pressed="false">YAML</button>
+      </div>
+      <div id="visual-panel">
+        <fieldset><legend>Scope restrictions</legend>
+          <label>Allowed IPv4 networks<input id="edit-allowed" placeholder="Comma-separated CIDRs"></label>
+          <label>Excluded addresses and networks<input id="edit-exclude" placeholder="Include base exclusions"></label>
+          <label>Maximum addresses<input id="edit-max" type="number" min="1"></label>
+        </fieldset>
+        <fieldset><legend>Reports and storage</legend>
+          <label>Output format<select id="edit-format"><option value="">Inherit</option><option>table</option><option>html</option><option>pdf</option><option>csv</option><option>json</option><option>all</option></select></label>
+          <label>Export base name<input id="edit-filename" placeholder="No extension or folders"></label>
+          <label>Snapshots to retain<input id="edit-keep" type="number" min="1"></label>
+        </fieldset>
+        <p class="hint">Retention can prune older snapshots in shared history when a job writes a new snapshot.</p>
+        <fieldset><legend>CVE and NVD</legend>
+          <label>Online lookup<select id="edit-live"><option value="">Inherit</option><option value="false">Off</option><option value="true">On (sends vendor and model)</option></select></label>
+          <label>Cache lifetime (days)<input id="edit-ttl" type="number" min="0"></label>
+          <label>Request timeout (seconds)<input id="edit-timeout" type="number" min="0.01" step="any"></label>
+        </fieldset>
+        <details><summary>Zones, conduits and exceptions</summary>
+          <p>Zones merge by name. Conduit and exception lists replace inherited lists. Empty ports permit any port.</p>
+          <div id="policy-rows"></div>
+        </details>
+        <p class="hint">Structured changes regenerate YAML formatting and may remove comments. Review the diff before saving. Use YAML mode to preserve comments.</p>
+      </div>
+      <div id="yaml-panel" hidden>
+        <label for="site-yaml">Site overrides (UTF-8, up to 128 KiB)</label>
+        <div class="code-editor"><pre id="line-numbers" aria-hidden="true"></pre><pre id="yaml-highlight" aria-hidden="true"></pre><textarea id="site-yaml" rows="15" wrap="off" spellcheck="false" autocomplete="off"></textarea></div>
+      </div>
+      <div class="filters">
+        <button id="site-check">Validate and preview</button>
+        <label>Change reason<input id="site-reason" maxlength="500" autocomplete="off" placeholder="Required for each revision"></label>
+        <button id="site-save" disabled>Save revision</button>
+      </div>
+      <p id="site-message" role="status"></p>
+      <details id="site-preview" hidden open><summary>Review changes</summary><pre id="site-diff"></pre></details>
+      <details id="site-effective" hidden><summary>Effective configuration and value sources</summary>
+        <p>Before per-run overrides. Tags use scope and audit settings. Passive analysis uses the allowed networks.</p>
+        <p id="credential"></p><div id="effective-table"></div>
+      </details>
+      <details id="site-history"><summary>Revision history and restore</summary><div id="revision-table"></div></details>
+      <details id="site-diagnostics"><summary>NVD cache and recent results</summary><p id="nvd-status"></p></details>
+    </section>
+    <details id="system-info"><summary>Optional Python packages</summary><p id="packages" role="status"></p></details>
+    <form id="preferences">
+      <h2>Workspace preferences</h2>
+      <p class="hint">Saved in this browser for this server address. Site YAML and operational controls stay unchanged.</p>
+      <label>Theme<select id="pref-theme"><option value="dark">Dark</option><option value="light">Light</option></select></label>
+      <label>Startup page<select id="pref-page"></select></label>
+      <label>Recent snapshot files<select id="pref-limit"><option>10</option><option>30</option><option>90</option></select></label>
+      <label>Rows per page<select id="pref-rows"><option>25</option><option>50</option><option>100</option></select></label>
+      <div class="actions"><button>Save preferences</button><button type="button" id="defaults">Restore defaults</button></div>
+      <p role="status" id="saved"></p>
+    </form>
+  </div>
+  <div id="workflows" hidden>
   <p class="hint">Localhost only. The same guardrails and parser as the CLI apply.</p>
-
   <nav aria-label="Investigation shortcuts">
     <button type="button" id="fleet">All sites</button>
     <button type="button" id="inventory">Asset inventory</button>
@@ -21,19 +339,25 @@
     <button type="button" id="verify">Verify package</button>
   </nav>
   <form id="job-form">
-    <label>Command
+    <label>Workflow
       <select id="command">
-        <option value="scan">scan</option>
-        <option value="tags">tags</option>
-        <option value="passive">passive</option>
-        <option value="history">history</option>
-        <option value="diff">diff</option>
-        <option value="drift">drift</option>
-        <option value="evidence">evidence</option>
-        <option value="assets">assets</option>
-        <option value="review">review</option>
-        <option value="report">report</option>
-        <option value="demo">demo</option>
+        <optgroup label="Collect">
+          <option value="scan">Active scan</option>
+          <option value="passive">Analyze capture</option>
+          <option value="tags">Tag inventory</option>
+        </optgroup>
+        <optgroup label="Investigate">
+          <option value="history">Snapshot history</option>
+          <option value="diff">Compare snapshots</option>
+          <option value="drift">Review drift</option>
+          <option value="assets">Assets and risks</option>
+          <option value="review">Baseline decisions</option>
+        </optgroup>
+        <optgroup label="Deliver">
+          <option value="evidence">Evidence packages</option>
+          <option value="report">HTML or PDF reports</option>
+          <option value="demo">Demo report</option>
+        </optgroup>
       </select>
     </label>
     <label id="target-row">Target
@@ -42,22 +366,53 @@
     <label id="pcap-row" hidden>Capture file
       <input id="pcap" placeholder="path/to/capture.pcap">
     </label>
-    <label id="format-row">Format
+    <label id="managed-row" hidden>Managed site
+      <select id="managed-site"><option value="">Base or file</option></select>
+    </label>
+    <label id="config-row" hidden>Site configuration file
+      <input id="config" placeholder="Optional YAML path">
+    </label>
+    <label id="scope-row" hidden>Restrict scope
+      <input id="scope" placeholder="Comma-separated networks">
+    </label>
+    <label id="exclude-row" hidden>Additional exclusions
+      <input id="exclude" placeholder="IPs or networks, comma-separated">
+    </label>
+    <label id="format-row">Output format
       <select id="format"></select>
     </label>
     <label id="profile-row">Profile
       <select id="profile">
+        <option value="">Use configuration (default safe)</option>
         <option value="safe">safe</option>
         <option value="standard">standard</option>
         <option value="fast">fast</option>
+        <option value="custom">Named site profile</option>
       </select>
     </label>
+    <label id="custom-profile-row" hidden>Site profile name
+      <input id="custom-profile" placeholder="Name in site YAML" pattern=".*\S.*">
+    </label>
+    <label id="report-name-row" hidden>Report name in output folder
+      <input id="report-name" placeholder="Optional name without extension" pattern="[^\/\\:]+">
+    </label>
+    <label id="outfile-row" hidden>Export base path
+      <input id="outfile" placeholder="Optional path without extension">
+    </label>
+    <label id="no-history-row" hidden><input type="checkbox" id="no-history"> Skip snapshot storage</label>
     <label id="nvd-row">NVD enrichment (online queries send vendor and model)
       <select id="nvd">
         <option value="">Use configuration (default off)</option>
         <option value="live">Enable, use fresh cache first</option>
         <option value="refresh">Refresh from NVD</option>
       </select>
+    </label>
+    <label id="verbose-row" hidden><input type="checkbox" id="verbose"> Detailed job log</label>
+    <label id="cve-timeout-row" hidden>NVD timeout (seconds)
+      <input type="number" id="cve-timeout" min="1" max="3600" placeholder="Inherit (default 30)">
+    </label>
+    <label id="snmp-row">SNMP monitoring export (optional local JSON path)
+      <input id="snmp-inventory" type="text" autocomplete="off">
     </label>
     <label id="deep-row"><input type="checkbox" id="deep"> Deep inspection</label>
     <label id="vendor-row" hidden>Vendor
@@ -119,6 +474,7 @@
     </label>
     <label id="owner-row" hidden>Owner<input id="owner"></label>
     <label id="until-row" hidden>Expiry (ISO time with offset)<input id="until"></label>
+    <label id="due-row" hidden>Optional work deadline (ISO time with offset)<input id="due"></label>
     <label id="site-row" hidden>Site<input id="site" value="default"></label>
     <label id="asset-id-row" hidden>Asset ID<input id="asset-id" placeholder="ASSET-000001"></label>
     <label id="observation-row" hidden>Observation<input id="observation" type="number" min="1"></label>
@@ -161,14 +517,24 @@
     <label id="baseline-row" hidden>Baseline snapshot
       <input id="baseline" placeholder="File, timestamp or approved:line1">
     </label>
+    <label id="threshold-row" hidden>Drift threshold
+      <select id="threshold"></select>
+    </label>
+    <label id="webhook-row" hidden>Send drift events to
+      <select id="webhook"><option value="">Off</option></select>
+      <small id="notification-note">Only configured destinations are available.</small>
+    </label>
+    <label id="webhook-timeout-row" hidden>Delivery timeout (seconds)
+      <input id="webhook-timeout" type="number" min="0.01" step="any" max="3600" placeholder="Default 5">
+    </label>
     <label id="latest-row" hidden>Latest snapshot
       <input id="latest" placeholder="optional: default newest">
     </label>
     <label id="from-row" hidden>From snapshot
-      <input id="from" placeholder="optional: older snapshot">
+      <input id="from" placeholder="Older file or approved:name">
     </label>
     <label id="to-row" hidden>To snapshot
-      <input id="to" placeholder="optional: newer snapshot">
+      <input id="to" placeholder="Newer file (leave both blank for latest pair)">
     </label>
     <label id="history-action-row" hidden>History action
       <select id="history-action">
@@ -192,25 +558,79 @@
       <input id="out" placeholder="optional: default under output/">
     </label>
     <label id="nodiff-row" hidden><input type="checkbox" id="nodiff"> Skip changes section</label>
+    <label id="dry-run-row"><input type="checkbox" id="dry-run"> Preview only (dry run)</label>
+    <details id="workload" hidden>
+      <summary>Advanced workload limits <span id="workload-count"></span></summary>
+      <div class="filters">
+        <label id="workers-row" hidden>Fingerprinting concurrency
+          <select id="workers"><option value="">Inherit profile or configuration</option>
+            <option value="1">One worker</option></select>
+        </label>
+        <label id="timeout-row" hidden>Per-request timeout (seconds)
+          <input id="timeout" type="number">
+        </label>
+        <label id="max-value-tags-row" hidden>Maximum Rockwell values
+          <input id="max-value-tags" type="number">
+        </label>
+        <label id="no-blocks-row" hidden><input type="checkbox" id="no-blocks"> Skip Siemens block inventory</label>
+        <button id="reset-workload" class="secondary" type="button">Reset limits</button>
+      </div>
+      <p class="hint" id="workload-hint"></p>
+    </details>
+    <details id="run-review">
+      <summary>Review workflow settings</summary>
+      <p class="hint">Review the current form before submitting. Inherited configuration is resolved by the server.
+        Operator notes and delivery destinations are masked.</p>
+      <div id="review-settings"></div>
+    </details>
+    <details id="managed-preview" hidden>
+      <summary>Review managed settings and run overrides</summary>
+      <div id="run-settings"></div>
+    </details>
+    <details id="workflow-help"><summary>Workflow options</summary><pre id="command-help"></pre></details>
+    <div class="submit-bar">
     <button type="submit" id="start">Start</button>
     <button type="button" id="cancel" class="secondary" disabled>Cancel</button>
+    </div>
   </form>
 
+  <details id="recent">
+    <summary>Recent jobs on this server</summary>
+    <p><a href="#job-center">Open Job Management Center</a> for persistent history across sessions.</p>
+    <div class="actions">
+      <button type="button" id="refresh-jobs">Refresh</button>
+      <select id="jobs" aria-label="Recent job"></select>
+      <button type="button" id="open-job" disabled>View job</button>
+    </div>
+    <p id="jobs-message" role="status"></p>
+  </details>
   <section id="status-box" hidden>
-    <p>Job <code id="job-id"></code>: <strong id="job-status">starting</strong></p>
+    <p role="status">Job <code id="job-id"></code>: <strong id="job-status">starting</strong></p>
+    <p role="status" id="outcome" hidden></p>
+    <p class="hint" id="job-recovery"></p>
     <progress id="progress" max="1" value="0"></progress>
     <details id="logs" open><summary>Job log</summary><pre id="log"></pre></details>
   </section>
 
   <section id="result-box" hidden>
     <header><h2 tabindex="-1" id="result-heading">Result</h2>
+      <button type="button" id="drift-download" hidden>Save drift</button>
       <button type="button" id="download" hidden>Save result JSON</button></header>
     <div id="workspace"></div>
     <div id="review-events"></div>
     <details id="raw"><summary>JSON preview</summary><pre id="result"></pre></details>
   </section>
+  </div>
 </main>
+<script src="/static/commands.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/workspace.js"></script>
+<script src="/static/registry.js"></script>
+<script src="/static/governance.js"></script>
+<script src="/static/job-center.js"></script>
+<script src="/static/quality.js"></script>
+<script src="/static/findings.js"></script>
+<script src="/static/dashboard.js"></script>
+<script src="/static/settings.js"></script>
 </body>
 </html>

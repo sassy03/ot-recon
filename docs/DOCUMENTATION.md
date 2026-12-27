@@ -52,7 +52,7 @@ OT-Recon executes a deterministic 9-stage assessment pipeline:
 │ 3. Paced Service Enumeration                               │
 │    • TCP Connect Scanning (Polite Pacing / T2 Timing)      │
 │    • Targeted OT Ports: 102, 502, 44818, 4840, 20000, etc. │
-│    • Selective UDP Discovery (Port 161, 47808)             │
+│    • Selective UDP Discovery (Port 161, 2222)              │
 └─────────────────────────────┬──────────────────────────────┘
                               │
                               ▼
@@ -154,8 +154,8 @@ self-reported. See [Modbus Application Protocol V1.1b3, section 6.21](https://ww
 
 The active path prefers product code for the selected model. The passive
 path prefers model, then product name, then code. Comparing these different
-representations can produce apparent identity changes. Check the source
-before concluding that hardware changed.
+representations can produce apparent identity changes in historical data.
+See [identity comparison](#35-protocol-identity-evidence) for the evidence checks.
 
 The passive parser validates the first declared message and every counted
 object before accepting fields. Duplicate object identifiers invalidate
@@ -176,13 +176,73 @@ when an address mapping is available. These signals cannot establish device
 role, firmware or authenticated identity. OPC UA service recognition alone
 does not establish configured security policies.
 
-### 3.5 Proposed metadata changes for review
+### 3.5 Protocol identity evidence
 
-These proposals apply to records already available to OT-Recon. They
-require no additional device requests. They are outside the current schema.
+Each host can carry an optional `protocol_evidence` object. The existing
+inspection and capture paths populate it from records they already receive.
+These changes add no device requests. Older snapshots can omit the object.
+Omission means no diagnostics were recorded. Regenerating a report reads
+the saved observations without backfilling values or contacting equipment.
 
-| Priority | Improvement | Acceptance criteria |
+| Entry | Reported fields | Attribution |
 | --- | --- | --- |
+| `SNMP` | `sysName`, `sysDescr`, `sysObjectID`, `sysUpTime` | Historical monitoring export matched by IP. The original observation time stays with the record. |
+| `Modbus` | `vendor`, `product_code`, `product_name`, `model`, `firmware` | Original fields are independent. A product name used as the display model does not create a reported model. |
+| `CIP` | `vendor_id`, `vendor`, `device_type_id`, `device_type`, `product_code`, `product_name` | Numeric codes survive missing label translations. No slot means the endpoint. Slot zero is a module. |
+| `S7` | `as_name`, `module_name`, `module_type`, `mlfb`, `mlfb_record_id` | The source identifies the status list and the component record where applicable. The order number retains its record ID. |
+
+S7 plant identifiers and location designations are omitted from the new
+records. Review system names and module labels before sharing reports.
+Names can contain site-specific text. Existing raw capture files and
+historical evidence retain their original contents.
+
+**Reading the evidence**
+
+Each protocol contains `observations` and `counts`. Rows include the source,
+a field map, occurrence count, earliest and latest UTC times when known,
+and a chassis slot or capture section and interface when available. Active
+time describes local collection. Passive time comes from the capture.
+Identical rows from the same source and subject coalesce. Distinct capture
+interfaces remain separate. Each host retains at most 32 distinct rows per
+protocol. The cap applies to this supplementary metadata. The existing
+inventory, identity history and conversation tables have independent sizes.
+
+| Counter | Meaning |
+| --- | --- |
+| `observed` | Accepted records, including repetitions and rows beyond the retention limit. One device reply can contain several records. |
+| `incomplete` | A recognizable record failed a length or completeness check, or additional Modbus pages would be needed. |
+| `unsupported` | An unhandled or refused response supplied no usable fields for the check. |
+| `conflicting` | A new retained row disagreed with an earlier field for the same subject, or a Modbus object identifier was repeated within one message. |
+| `absent` | No usable reply, or service traffic without identity data. This can include transport failures when no response detail survived. |
+| `overflow` | A nonmatching observation arrived after the row limit. Already retained rows still accumulate occurrences. |
+
+Counters can overlap. Do not add them to estimate packet or device counts.
+Rejected messages supply no identity fields. A separate valid observation or
+fallback can still identify the device. No packet bodies are copied into
+these records. Capture truncation and packet decoding statistics remain in
+`scan.passive.quality`.
+
+**Operator workflow**
+
+Open the protocol identity section on a host in HTML or filter **Protocol
+identity evidence** in the web workspace. The console lists the same source
+and subject information. Assessment JSON and snapshots retain structured
+rows. Assessment CSV adds `protocol_evidence` as JSON when available.
+Scan coverage aggregates outcomes in `scan.coverage.protocol_counts`.
+Asset observations and timelines retain their source rows. SDK v1 and its
+fixed CMDB projection keep their existing columns.
+
+**Identity comparison**
+
+The selected host model keeps its existing precedence. History, lifecycle
+and replacement review suppress a model-only difference when both selected
+values are attributable to Modbus, one is the shared product code and the
+other is a corroborated product label. Missing evidence, mixed model
+sources, conflicts, overflow or contradictory labels disable this exception.
+Serial, MAC and vendor changes remain independent. Label equivalence alone
+cannot link assets. The new fields do not feed CVE lookup or host scoring.
+
+--- | --- | --- |
 | 1 | Preserve separate Modbus product code, product name and model fields with their original labels. | Paired active and passive fixtures show each field. Different labels alone cannot trigger a replacement decision. |
 | 2 | Keep the CIP vendor, device type and product codes alongside translated labels, with endpoint and slot clearly distinguished. | Unknown numeric values survive export. A module cannot overwrite the parent identity. |
 | 3 | Retain separate S7 system and module names, module type and order-number record source. | Repeated observations retain provenance. Plant and location strings stay out of shared exports by default. |
@@ -192,6 +252,118 @@ Keep additions separate from asset matching, vulnerability correlation and
 risk scoring until representative multi-vendor fixtures establish stability.
 Validate against operator-approved inventories before changing the canonical
 model field. Retain compatibility with older snapshots that lack these fields.
+
+### 3.6 SNMP monitoring inventory
+
+Use the scan option `--snmp-inventory FILE` to attach a local UTF-8 JSON
+export from an existing SNMP monitoring system. The GUI file chooser and
+local web scan form use the same parser. In the web form, enter a path
+accessible to the OT-Recon server process. The importer does no polling,
+credential testing or device writes. The surrounding scan still performs
+its usual network operations.
+
+**Example file**
+
+```json
+[
+  {
+    "ip": "192.0.2.10",
+    "observed_at": "2026-05-02T07:30:00Z",
+    "sysName": "Example device",
+    "sysDescr": "Example monitoring record",
+    "sysObjectID": "1.3.6.1.4.1.32473",
+    "sysUpTime": 450000
+  }
+]
+```
+
+Use one record per address, with an explicit UTC offset or `Z` and at least
+one of the four optional system fields. Text must be printable and at most
+255 characters. Object identifiers use dotted numbers. `sysUpTime` is an
+unsigned 32-bit count of hundredths of a second since management subsystem
+initialization. It cannot establish controller restart time.
+[SNMPv2-MIB definitions in RFC 3418](https://www.rfc-editor.org/rfc/rfc3418.html#section-5)
+
+Files are limited to 4 MiB and 10,000 records. Validation rejects duplicate
+addresses, duplicate keys and unexpected fields before discovery. Dry run
+shows the import step without opening the file. Supply a sanitized export.
+Remove credentials, operator contact details and sensitive site text from
+free-text fields. Field validation cannot detect secrets embedded in names
+or descriptions. The scan audit can include the command-line file path.
+
+Only addresses present in the final scoped inventory receive evidence.
+Unmatched rows cannot create hosts. The audit and scan metadata retain
+a SHA-256 digest, input record count and matched host count. Inspect
+`protocol_evidence.SNMP` for the `import:snmp-monitor` source, timestamp and
+fields. IP association has no automatic freshness guarantee. Confirm the
+site and address assignment at the observation time. Imports leave current
+identity, device coverage, vulnerability queries and scores unchanged.
+
+**Interpreting service labels**
+
+An SNMP service label alone leaves authentication unknown. A potential
+management service enters verification review. Notification port 162
+alone does not establish management access. Filtered ports supply no
+open-service finding. [SNMP transport mapping in RFC 3417](https://www.rfc-editor.org/rfc/rfc3417.html#section-3.1)
+
+**Implementation choice**
+
+| Approach | Tradeoff for this project |
+| --- | --- |
+| [Nmap scripting engine](https://nmap.org/book/nse.html) | Reuses subprocess execution and XML processing. Script outputs need normalization. Command arguments may enter audit records. |
+| [Native Python SNMP library](https://docs.lextudio.com/pysnmp/v7.1/) | Provides a structured API. A live client adds dependency, credential management and network lifecycle responsibilities. |
+| Local monitoring export | Keeps credentials with the monitoring system and works across vendors. Depends on an existing export and trustworthy timestamps. |
+
+---
+
+### 3.7 Component inventory
+
+The shared inventory pipeline projects evidence already present in active
+and passive results. No manual export, additional scan option, diagnostic
+download or new device request is involved. A component is local to a host
+observation. Its key consists of its kind and ID. A slot number only has
+meaning within that asset.
+
+| Existing evidence | Interpretation |
+|---|---|
+| Confirmed B&R and recognized SDM, mapp View or mapp Cockpit labels | Service presence under `br.sdm`, `br.mapp-view` or `br.mapp-cockpit` |
+| B&R port signature or unstructured page title alone | No B&R component inferred |
+| Explicit B&R CPU and Automation Runtime records, when available | CPU model, serial, hardware revision and firmware under `cpu`. Runtime version and build under `br.ar` |
+| S7 installed firmware, basic hardware order number and bootloader | Separate CPU and bootloader records |
+| Chassis modules | Module model, type and firmware per reported slot, including slot zero |
+| Observed endpoint identity | Model, serial and firmware under `hardware/endpoint` when recorded. Inferred attributes are excluded. B&R generic firmware stays outside the component records. |
+
+The current B&R collector supplies service labels. It does not read CPU
+or runtime versions from SDM. The component view lists unresolved CPU and
+runtime fields explicitly. A legacy host firmware string, a service name
+or an engineering project label cannot establish the Automation Runtime
+version. Existing host fields, vulnerability matching, scores, drift
+thresholds and SDK v1 columns retain their previous semantics. Component
+records alone do not establish advisory applicability.
+
+**Where to review**
+
+- CLI output and HTML reports show component IDs, attributes, disputed
+  fields and sources. Expand **Attribute evidence** for individual records.
+- The Web UI shows a searchable component table in results and snapshot
+  inventory. In **Persistent assets**, choose **Inspect > Components** for
+  linked records. **Lifecycle timeline** shows changes to comparable fields.
+- JSON reports and new snapshots use the optional `component_inventory`
+  object. CSV includes a JSON column when any host has an inventory.
+  The component format has its own version, currently 1. Snapshot schema
+  version 2 remains unchanged.
+- Older snapshots can be projected in memory when reopened or reconciled.
+  Stored snapshot bytes, approval digests and existing registry entries
+  remain unchanged. Older registry entries may lack component evidence.
+
+The projection considers up to 256 input observations per host. Repeated
+identical observations collapse. Disagreements are retained in `conflicts`
+and the disputed field is omitted from selected `fields`. The original
+source values remain in `sources`. If the limit is exceeded, `truncated`
+is true. Timeline comparisons skip truncated projections, disputed
+components and missing values. Disappearance from one observation does
+not establish removal. Existing host-level transitions continue to cover
+the endpoint without duplicate component events.
 
 ---
 
@@ -580,11 +752,12 @@ ot-recon scan [OPTIONS] TARGET
 | `--profile <name>` | Scan pacing profile: `safe`, `standard`, `fast`. | From config (`safe`) |
 | `--dry-run` | Prints all commands that would execute without sending a single packet. | False |
 | `--verbose` | Shows detailed scan and CVE output. | False |
+| `--snmp-inventory FILE` | Attach a local SNMP monitoring export to existing scan hosts by IP. | Disabled |
 | `--udp` | Enables UDP port scanning (EtherNet/IP I/O, SNMP). Requires root/admin. | False |
 | `--workers <n>` | Concurrent fingerprinting workers. | From profile |
-| `--format <type>` | Output format: `table`, `json`, `csv`, `html`, or `all`. | From config (`table`) |
+| `--format <type>` | Output format: `table`, `json`, `csv`, `html`, `pdf`, or `all`. PDF is opt-in and excluded from `all`. | From config (`table`) |
 | `--report-name <name>` | Custom filename stem for exported files. | Timestamped |
-| `--outfile <path>` | Base path for exported files (wins over `--report-name`). | Auto-generated |
+| `--outfile <path>` | Base path for exported files. An explicit `--report-name` takes precedence. | Auto-generated |
 | `--config <path>` | Site config YAML layered over `data/config.yaml`. | None |
 | `--no-history` | Do not save a history snapshot. | False |
 | `--compare <snapshot>` | Report changes against a saved snapshot and feed the HTML delta view. | None |
@@ -659,11 +832,109 @@ precision. Use the ISO strings in JavaScript to avoid integer precision loss.
 ---
 
 ### 10.3 `ot-recon report`
-Re-renders the most recent scan snapshot into a standalone HTML report without re-scanning the network.
+Re-renders a saved snapshot without re-scanning the network. The newest
+snapshot is the default. Both formats produce a detailed engineering report
+and an aggregate executive brief.
 
 ```bash
-ot-recon report [--snapshot <path>] [--out <path>] [--baseline <snapshot-or-approved-name> | --no-diff]
+ot-recon report [--snapshot <path>] [--format html|pdf] [--out <path>] [--baseline <snapshot-or-approved-name> | --no-diff]
 ```
+
+#### Exporting PDF reports
+
+Install `python -m pip install ".[pdf]"` from the repository and provision
+Chromium with `python -m playwright install chromium` or use a local installation
+of Chrome or Edge. Provision dependencies before taking the workstation offline.
+The renderer uses a sandboxed browser with offline pages and no intermediate
+HTML files. A browser launch failure stops PDF export. Completed inventory
+observations still go to history unless history is disabled.
+
+Select `--format pdf` on `report`, `demo`, `scan` or `passive`. Inventory jobs
+also accept `output.format: pdf` in YAML. The Web UI exposes PDF in Reports &
+evidence, Workflows and Settings. Existing `all` exports remain JSON, CSV and HTML.
+
+For `--out review.pdf`, the A4 landscape engineering report is `review.pdf`.
+It expands technical details and includes controller identity and component
+evidence when available. The portrait `review.executive.pdf` summarizes
+severity, evidence gaps, reviews and changes without embedding host inventory
+or operator notes. Handle both as sensitive assessment data. Each page carries
+the report variant and page number with the total. Document properties record
+the title, subject, author, tool version and UTC export time. The assessment
+date in the report comes from the saved evidence.
+
+HTML uses the same naming convention. If either filename exists, both new files
+receive the same numbered stem. Scripts that use wildcards should exclude
+`*.executive.*` when selecting only engineering reports.
+
+#### Reading the HTML report
+
+The report is a standalone, script-free file. Use the navigation rail or
+scroll the section links horizontally on a narrow screen. Wide tables scroll
+independently. The print layout requests landscape A4. Expand the evidence
+you need and check print preview before sharing a PDF.
+
+- **Assessment finished** shows the recorded assessment time when available.
+  **Report generated** shows when the HTML was rendered. Regenerating a
+  snapshot retains its observations and cannot recover missing device data.
+- **Executive Summary** shows each severity count, including informational
+  and unrated items. One-host reports using the current scoring model show
+  host triage, the original pending count, coverage and the leading score
+  driver when available. The highest severity can include unverified items.
+  The review summary shows open and reopened findings at export time.
+- **Evidence & reviews** counts each host once per identity attribute.
+  Expand **Evidence by host** to inspect missing, inferred, recorded,
+  observed or conflicting values alongside coverage gaps. The decision
+  table puts reopened findings first. Follow a finding to its host card
+  or use the link on that card to return to the decision.
+- **Host findings** distinguishes observed service exposure from product
+  and firmware matches. Review the prerequisites and coverage gaps before
+  acting. Full coverage applies to the checks recorded for the assessment.
+- **Change review** identifies the chosen baseline, selection method
+  and comparison limitations. When no compatible assessment is available,
+  the report explains the gap without asserting that nothing changed.
+
+##### Automatic HTML comparison
+
+HTML generated with a new assessment and HTML regenerated from local
+history use the same selection rules. Selection happens before retention
+can remove a baseline. Automatic selection never activates a drift gate.
+
+1. Consider readable, direct local history files. Exclude the current
+   snapshot and repeated snapshot IDs. Use the latest strictly earlier
+   assessment finish time, comparing absolute instants across time zones.
+   If both finish times are absent, use history filename order.
+2. Match mode and site. Active assessments require the same target.
+   Passive assessments require a matching named site or, without a site,
+   the same capture path. Capture silence still cannot prove removal.
+3. Match scope, exclusions, self-exclusion, inspection depth, profile,
+   live lookup setting, active port plan and saved settings and policy
+   fingerprints. Rule and knowledge changes are flagged by the comparison
+   engine when the fingerprints are available. Two pre-metadata snapshots
+   need a shared host address and get an explicit legacy warning.
+4. Use `report --baseline` or the acquisition command's explicit
+   `--compare` to override selection, including approved baselines.
+   `report --no-diff` omits the change section and navigation entry.
+   The separate diff and drift commands retain their own selection rules.
+
+##### Dispositions in exported HTML
+
+Local report jobs read the same assessment quality and disposition data
+as the dashboard at generation time. The original scoring requests,
+scores and remediation guidance remain intact. Local history, prior
+decision sources, reasons for reopening, operator accounts, UTC timestamps
+and plaintext notes can appear in the file. Protect it as sensitive evidence.
+
+[Carry-forward](#carrying-decisions-across-assessments) checks the retained
+assessment sequence independently of the comparison baseline. Choosing
+`--no-diff` still includes operator reviews. Fresh exports can inherit
+earlier decisions before a new snapshot is saved. Missing scoring metadata
+or a journal read error produces a warning. A report rendered from outside
+managed history does not automatically join local history or operator notes.
+Standalone rendering without a supplied review context uses snapshot
+evidence only.
+
+Regenerate HTML after a decision changes. Existing files remain static.
+Rendering does not rescore findings, acknowledge changes or write decisions.
 
 ---
 
@@ -868,6 +1139,38 @@ truncated. **Save result JSON** exports the full result, including hidden rows
 and administrative notes. Store downloads securely. The interface uses
 bundled static assets and supports light and dark themes.
 
+### Findings and Remediation Center
+
+Open **Findings** in the Web UI. The **Saved snapshot** view works before any
+asset reconciliation. Use **Review** to confirm a finding, record a false
+positive, mark it inapplicable, request evidence or reopen a closed decision.
+These are the same operator decisions and carry-forward checks used in
+Assessment quality. The two pages share one review journal.
+
+Choose **Prepare reconciliation**, check the site and snapshot in Workflows,
+then submit the job. Resolve ambiguous asset links in Asset explorer. Select
+the site in Findings to see the last occurrence of each linked asset finding,
+including previously observed findings. Select **Manage** to assign work or
+accept risk. **Details** shows the evidence and both decision histories.
+Filter by asset, severity, evidence completeness, review, owner, deadline,
+remediation, acceptance or observation status. Counts summarize the selected
+scope before filtering. A missing finding alone cannot verify closure.
+
+The site view matches the recorded source filename and full normalized
+snapshot digest before joining an observation to a unique host and finding.
+Pruned or changed snapshots leave remediation history available but disable
+local technical review for that occurrence. Repeated keys within an observation
+require individual snapshot review. Site rows show the last recorded host
+coverage and conflicts, not a guarantee of complete evidence. Site-level
+segmentation events remain in Change review.
+
+Work and acceptance are displayed separately. A new occurrence requires a
+fresh acceptance review. Original severity and technical decisions remain
+unchanged. A stale work form must be refreshed after another decision or
+observation. The existing register's `state` and `decision` fields retain
+their latest-event semantics. Use `work_state`, `acceptance_state`,
+`overdue` and `history` for the separate views.
+
 ### Remediation register
 
 Each reconciliation retains assessment evidence in the site registry. Replay
@@ -877,7 +1180,7 @@ finding identifiers returned by `risks`. The asset form exposes these actions.
 ```bash
 ot-recon assets risks --site line1 --id ASSET-000001
 ot-recon assets criticality --site line1 --id ASSET-000001 --level critical --note "Safety interlock"
-ot-recon assets disposition --site line1 --id ASSET-000001 --observation 7 --finding FINDING_ID --state planned --owner engineering --note "WO-418"
+ot-recon assets disposition --site line1 --id ASSET-000001 --observation 7 --finding FINDING_ID --state planned --owner engineering --due 2027-05-01T09:00:00Z --note "WO-418"
 ```
 
 Supported decisions are `reviewed`, `planned`, `controlled`, `accepted`, `pending`,
@@ -885,6 +1188,9 @@ Supported decisions are `reviewed`, `planned`, `controlled`, `accepted`, `pendin
 evidence in the note. Acceptance requires a future `--until` ISO time with
 offset and becomes expired at that instant. Refresh the register if another
 observation arrived. Asset timelines retain the operator, owner and reasons.
+An optional `--due` with an explicit UTC offset applies to planned, controlled
+and pending work. At the deadline, the work becomes overdue. Each new work
+decision replaces the prior deadline. Acceptance uses its own `--until`.
 
 Verification requires a later active assessment with comparable inputs,
 sufficient coverage, consistent identity and an evidence-qualified resolution.
@@ -1053,6 +1359,636 @@ ot-recon demo [--out <path>]
 
 ### 10.8 Desktop GUI
 Launch the Gooey form with `ot-recon-gui`, `python -m ot_recon.gui`, or `run-gui.bat` on Windows. The GUI needs the `gui` extra: `python -m pip install -e ".[gui]"`.
+
+---
+
+### Local web workspace
+
+Start `ot-recon-web` with the `web` extra installed and use the token-bearing
+localhost link. Treat that link as private. File fields refer to paths on
+the machine running OT-Recon.
+
+#### Restarting the local web UI
+
+On Windows, launch `run-web.bat` and keep its terminal window open.
+Closing a browser tab leaves the server running. Reopen the link printed
+in that terminal to resume the same session. Press Ctrl+C in the terminal
+to stop the server when jobs have finished.
+
+If you accidentally close the terminal, run the launcher again. It opens
+a new session with a fresh token after the server starts listening. Use
+the newly printed URL if the browser does not open automatically. An old
+bookmark may fail authentication. Keep the token private.
+
+By default the server tries `127.0.0.1:8765`. If that port is busy, it
+announces a separate session on an available loopback port. It leaves
+the previous listener alone. A previous instance may still be running
+jobs. Check **Jobs** before resubmitting work. Web servers sharing a local
+output root share execution history. Browser preferences remain specific
+to the port.
+
+Use `run-web.bat --port 8765` to require the exact port, or
+`run-web.bat --port 0 --no-browser` to select an available port and
+print the private link without opening a browser.
+
+#### Job Management Center
+
+Open **Jobs** in the sidebar. The center lists Web executions from this
+output folder, including previous launcher sessions. CLI and Gooey jobs
+are outside this history and its execution lock. Avoid concurrent CLI
+work that modifies the same files.
+
+- **Follow** opens the current workflow and polls for new events. The
+  progress bar measures the current stage. Some stages have no total.
+  The center refreshes while open. **Refresh data** requests an immediate
+  update.
+- **Cancel** in the center asks for confirmation and records a cooperative
+  request, including for a job owned by another local launcher. Wait for
+  the terminal status. Work can finish before the next checkpoint. Files
+  written, notifications sent and operator decisions made before a
+  cancellation or interruption can remain in effect.
+- Filter history by workflow or outcome. **Open result** displays retained
+  output. **Open record** shows execution information for a job without a
+  saved body. Expand the record to inspect timestamps, stage, verdict,
+  diagnostic code and artifact paths. Paths are historical references.
+  A file might since have moved, changed or been deleted.
+- If the server closes, launch it again with the same output root. On
+  history access or submission, a free execution lock allows recovery to
+  mark abandoned queued or running jobs **Interrupted**. Inspect partial
+  artifacts and the relevant decision history before manually preparing
+  any new job. Recovery does not resume a stopped process or repeat work.
+  A surviving worker continues to hold the lock, even during long stages.
+
+**Storage and privacy**
+
+The authenticated jobs API uses `jobs.sqlite3` in the configured output
+root. The separate `.job-lock.sqlite3` coordinates one Web worker per
+local root using a SQLite write transaction. Leave both files in place
+while servers are running. Use local storage with reliable SQLite locking.
+An unavailable ledger or lock prevents new submissions. A persistence
+failure during work can leave incomplete history. Check the original
+session and its artifacts if a storage warning appears.
+
+History records command names, times, stage progress, artifact paths,
+cancellation requests, terminal outcomes and eligible results. It excludes
+raw argument lists, raw logs and detailed exception text. Tag jobs and
+runs with **Skip snapshot storage** retain metadata and outcomes but omit
+result bodies and progress labels from the ledger. Other results can
+contain inventories, operator notes and evidence. Restrict access to the
+output folder. Job data has no automatic purge and survives snapshot
+retention and report deletion. There is no backfill of earlier in-memory
+sessions.
+
+Existing `/api/jobs` routes remain available. List and detail records add
+`created`, `started` and `finished` (Unix seconds), `progress`, `artifacts`,
+`cancel_requested`, `restored` and `result_available`. A restored event
+stream has state, progress and artifact checkpoints. Sequence numbers
+can have gaps. Read the terminal status and `/result` for the outcome.
+Interrupted jobs use the existing `failed` status with outcome state
+`interrupted` and a null exit code. A second Web submission during active
+work returns HTTP 409. Unavailable job storage returns HTTP 503.
+
+#### Dashboard
+
+- **Overview** reads the newest 30 JSON files in the history directory by
+  default, ordered by filename. Unreadable entries are named and skipped.
+  Latest counts come from the newest readable entry in that window.
+  **Refresh data** reloads files written by other processes.
+- **Asset explorer** opens one snapshot at a time. Search the projected
+  inventory and narrow by severity, or switch to the
+  [persistent asset workspace](#persistent-asset-workspace) for site history.
+  Reconciliation is explicit. An address alone does not establish identity.
+- [Assessment quality](#assessment-quality) shows saved checks, gaps,
+  identity evidence and findings awaiting operator verification.
+- **Historical trends** plots each run from oldest to newest. The first
+  count is observed hosts and the second counts hosts rated High or Critical.
+  Missing ratings are reported separately in the table. Select a bar to
+  inspect its hosts. Filter by mode and target before using **Compare**,
+  which prepares a diff against the preceding run in the selected series.
+  Identical targets can still have different coverage or scoring rules.
+- **Change review** opens the [Change Review and Remediation Center](#change-review-and-remediation-center)
+  for approved snapshot comparisons and site-level risk decisions.
+- **Reports & evidence** opens the [Report and Evidence Center](#report-and-evidence-center).
+  Existing HTML report links and the `#reports` route remain available.
+- **Settings** saves the theme, startup view, history window (10, 30 or 90
+  files) and table page size in browser storage for the current origin.
+  With storage disabled, changes last until reload. These preferences do
+  not store tokens or inventory, edit YAML or change snapshot retention.
+
+#### Assessment quality
+
+Choose a snapshot from the dashboard history window. The page reads one
+saved run through the authenticated `GET /api/dashboard/quality?name=<filename>`
+endpoint. It performs no acquisition, rescoring, acknowledgement or snapshot
+writes. **Explore snapshot** opens the same run in Asset explorer.
+
+**Coverage** counts host records in the selected snapshot. Full and partial
+describe the assessment recorded for that run. Limited indicates little
+authoritative evidence, and n/a means OT checks did not apply. Unknown
+includes absent or unrecognized status and a full status without an explicit
+empty gap list. Inspect scan gaps, capture warnings and notes before interpreting
+the totals. A full host can still lack a serial number or have a pending finding.
+
+**Identity evidence** counts every host once per row, including n/a hosts.
+Presence of a field depends on protocol and visibility. A missing field does
+not by itself indicate a failed check.
+
+| State | Interpretation |
+| --- | --- |
+| Observed | A saved observation matches the selected value. |
+| Inferred | The value matches an inference or is an unconfirmed B&R signature. |
+| Recorded | A value exists without matching provenance. |
+| Missing | No usable selected value, including unknown placeholders. |
+| Conflict | A saved conflict, distinct observed values, or a mismatch between selected and observed values takes precedence. |
+
+Select a count to filter **Host review**, then expand **Inspect evidence**
+to see values, sources, checks, gaps and conflicts. The host conflict count
+includes other identity fields, protocol disagreements and component conflicts.
+A host with several disputes counts once. Component gaps also include unresolved
+labels and truncation from the component inventory, which may be derived from
+older evidence. These gaps leave the saved coverage classification unchanged.
+
+#### Operator verification
+
+In **Assessment quality**, choose a snapshot and scroll to **Operator
+verification**. The host filter does not restrict this table. Search by host,
+rule, CVE, reason or decision. Select **Review** to inspect the host evidence
+and finding details. Choose a disposition, enter the evidence or rationale
+(up to 2,000 characters) and select **Save decision**.
+
+| Disposition | Effect on this finding |
+| --- | --- |
+| Confirmed | The operator substantiated the finding. Completes the review. |
+| Not applicable | The finding does not apply in this context. Completes the review. |
+| False positive | The operator found the detection incorrect. Completes the review. |
+| Needs evidence | Keeps or places the finding in open reviews. |
+| Reopened | Returns a completed review to the open queue. |
+
+**Open reviews** starts with the scoring contributions marked `review`.
+**All findings** also includes individually identifiable saved host findings
+without review requests, including legacy records. These start as unreviewed.
+**Completed** shows closed reviews. Use **History & review** to inspect,
+revise or reopen a decision. Each save appends an entry with the local server
+OS account and UTC time. A shared OS account cannot distinguish operators.
+
+**Original review requests** and the host table's **Requested** column retain
+the assessment counts after decisions. Advisory severity can differ from
+scored severity. Unmatched requests stay visible and read-only when their
+saved index and rule cannot be reconciled. Missing review metadata triggers
+a warning. Zero open reviews does not establish coverage or remediation.
+
+Decisions are scoped to the snapshot filename, digest of the loaded snapshot,
+host position and finding position. Duplicate occurrences remain independent.
+Renaming or changing a snapshot can break the association. Review decisions
+leave scores, previously generated reports, baseline acknowledgements and linked asset dispositions
+unchanged. Confirming applicability does not verify a fix.
+Use the asset register for remediation verification against later evidence.
+
+The authenticated quality GET adds `findings` with history and `open_reviews`.
+Saving uses `POST /api/dashboard/quality/dispositions?name=<filename>` with
+the `X-OT-Token` header and JSON fields `id`, `revision` (initially zero),
+`state` and `note`. States are `confirmed`, `not_applicable`, `false_positive`,
+`needs_evidence` and `reopened`. When a row includes `carry`, send its
+`carry.token` as `basis` with the first local decision. Local revision numbering
+still starts at zero. A changed snapshot, stale revision or changed carry
+basis returns HTTP 409. Refresh and review the latest history before resubmitting.
+
+Protect `dispositions.sqlite3` in the configured output directory alongside
+the original snapshots. Notes are stored locally in plaintext. Omit secrets.
+If the journal cannot be read, the dashboard keeps the original assessment
+available and disables decisions.
+
+#### Carrying decisions across assessments
+
+Select **Carried forward** or **Reopened by evidence** under **Operator
+verification**. **History & review** shows the source snapshot, prior operator,
+decision time, rationale and any reasons for reopening. A decision saved on
+the selected snapshot always takes precedence. For example, a false positive
+on firmware 1.0 reopens when firmware 1.1 appears. Returning to 1.0 does not
+restore the closure while that intervening run remains in history.
+
+The dashboard compares retained snapshots using these rules.
+
+- Order by offset-aware assessment finish time. Use the same acquisition
+  mode and site context. Active runs must share the exact target. Passive
+  runs can use different capture paths within a named site. Without a site,
+  the target or capture path scopes the comparison.
+- Require a unique IP, matching vendor and usable serial number. Duplicate
+  serials or MACs prevent automatic matching. An IP alone is insufficient.
+  Match the rule or canonical CVE set, slot and subject. Duplicate keys and
+  findings identified only by display text remain independent.
+- Start with the most recent matching explicit decision. Check the selected
+  run and intervening runs against it. Changes in finding details, related
+  services, CVE applicability, scoring basis, asset identity, firmware,
+  evidence sources, component or protocol data, coverage or assessment
+  fingerprints can reopen a completed review. Observation counts and
+  first/last seen times alone do not reopen it.
+- Missing assessment fingerprints or coverage, conflicting or truncated
+  evidence, and an intervening missing or ambiguous occurrence prevent
+  automatic closure. A different vendor or serial at the same address
+  breaks the association. Needs evidence and reopened decisions stay open.
+
+Carry-forward is computed when loading the dashboard and checked again on
+the first local save. The history window limits the selector only. Earlier
+retained files can contribute even outside that window. A link does not
+append a journal entry. Revising a source decision or pruning, replacing or
+renaming retained files can change the displayed result. Keep the journal
+and relevant snapshots together for reproducible reviews. A warning means
+the comparison could not be established. Explicit local decisions remain
+available. Original review requests always reflect the saved scoring run.
+
+#### Persistent asset workspace
+
+In **Asset explorer**, select **Persistent assets** and choose a registry
+site. The site list comes from imported runs, independently of YAML site
+configurations. To populate it, open **Snapshot inventory**, select a saved
+snapshot and choose **Prepare reconciliation**. Check the destination site
+in Workflows before submitting. Use **Refresh data** after external changes.
+
+- **All assets** includes active, retired and unlinked identities. Search
+  by asset ID, latest address, serial, vendor, model, firmware or recorded
+  protocol. Use **Inspect** to open one identity. An unlinked asset has
+  no current observation and can still have journal entries.
+- **Identity** shows the latest linked observation in import order.
+  **Observed protocols** shows retained protocol records. Missing records
+  cannot establish that a protocol was absent. **Firmware history** shows
+  disputed values and transitions. **Evidence provenance** includes source
+  records, digests and side-by-side observation comparison.
+- **Risk register** uses the CLI register and its existing decision rules.
+  **Decide** prepares a disposition against the current observation, even
+  when the finding was last seen earlier. **Lifecycle timeline** shows
+  linked transitions and score models. **Operator decisions** shows the
+  asset journal. Review model changes before comparing scores.
+- **Identity conflicts** includes original matching disputes such as
+  duplicate identifiers and possible replacements. Linked rows retain
+  that history. **Unresolved observations** includes every unlinked
+  observation, including cases with insufficient identity evidence.
+  Choose **Review** to inspect candidates, select an existing asset for
+  **Associate**, or prepare **Create separate asset**. No candidate is
+  selected automatically.
+
+Actions prepare existing workflows. Verify the site, asset and observation
+before submitting. Supply a fresh operator note for decisions. The registry
+rechecks links and rejects incompatible decisions. **Unlink** returns the
+observation to review. **Retire** applies to the whole asset. **Export
+timeline** requires a new HTML output path to write a file.
+
+Authenticated `GET /api/registry` returns site counts. Add `?site=SITE`
+for inventory, pending rows and conflict history, or add both `site` and
+`id` for a linked timeline, journal and risk register in one read transaction.
+Browsing does not create or migrate the SQLite registry. Older databases
+without assessments return a null register. The workspace reads retained
+observations independently of snapshot retention and does not contact devices.
+
+#### Change Review and Remediation Center
+
+Open **Change review** in the sidebar. The two sections use independent
+records. Approved baselines belong to the `review` command. Remediation
+uses persistent assets imported into a registry site. Selecting a baseline
+does not select or change a site. Site archive baselines remain in the
+`assets` workflows.
+
+**Review a change**
+
+1. Choose an approved baseline and a saved snapshot. The snapshot selector
+   uses the dashboard history limit. To create a baseline, choose a snapshot
+   and **Approve as new baseline**, then enter a unique name and reason.
+2. Check the comparison limitations and the side-by-side values. The queue
+   defaults to pending events for this exact pair. Select **Acknowledged**
+   or **All changes** to inspect prior decisions. Unobserved hosts and
+   unverified findings can reflect coverage gaps.
+3. Expand **Review** for observation times, window IDs and acknowledgement
+   evidence. **Acknowledge** or **Reopen** fills in the baseline, snapshot
+   path and event ID. Add a fresh operator note and submit in Workflows.
+   The backend recomputes the comparison and rejects stale event IDs.
+   Acknowledging an event preserves its severity and drift threshold effect.
+4. **Baseline decision history** retains approvals, cancellations, acknowledgements,
+   reopenings and revocations. Revoked baselines remain available for history only.
+
+**Maintenance calendar**
+
+Each day shows the number of uncancelled windows touching that UTC day.
+Select a day for its agenda or **All windows** for the complete list,
+including past windows. **Add window** accepts absolute times with explicit
+offsets and optional address and event-kind restrictions. The start is
+inclusive and the end exclusive. A window ending at exactly midnight does
+not count on the following day. **Cancel** prepares the selected window ID.
+Window changes can alter the current classification. The acknowledgement
+retains the classification recorded at decision time.
+
+**Remediation and risk acceptance**
+
+Select a registry site, then filter by owner and queue. Counts reflect the
+owner selection. **Assign** prepares a planned disposition. **Review**
+prepares a reviewed disposition. **Accept** requires an owner, a fresh
+reason and a future expiry with an explicit offset. The upcoming queue
+covers the next 30 days including its upper boundary. Acceptance expires
+at the exact deadline. These values use the server clock at refresh.
+Use **Refresh data** after external decisions or when a deadline passes.
+
+The queue includes linked retired assets and labels them. Expand a finding
+to compare its last observed number with the current register observation.
+**Verify** appears only for an unverified finding with supporting assessment
+evidence. Submission checks both the current observation and evidence again.
+Missing or incomplete observations alone cannot prove remediation.
+The site decision history shows criticality and disposition records,
+including the operator and original note. For linked observation history
+use **Asset explorer > Persistent assets**.
+
+Authenticated read-only endpoints are `GET /api/governance/reviews`
+(optional `name` and a direct history filename in `snapshot` when a name is
+provided) and `GET /api/governance/remediation?site=SITE`. Responses contain
+sensitive local evidence. Baseline and linked asset changes use the existing job API.
+
+#### Report and Evidence Center
+
+Use a dedicated output root (`OT_RECON_OUTPUT_ROOT`). Authenticated users
+can download existing HTML, CSV, JSON and ZIP files directly in that folder,
+including files created outside OT-Recon. The center skips dotfiles,
+`cve_cache.json`, nested directories, links and Windows reparse points.
+Downloads are attachments. Custom destinations elsewhere remain available
+through job results. Treat the files and index as sensitive.
+
+Filter by collection, format and integrity. Search the selected rows by
+filename, site, target, command, snapshot, date or digest. Expand a filename
+to see recorded metadata. Site, revision, target and source depend on the
+job. Legacy files have no inferred provenance. **Regenerate** prepares an
+HTML report from an associated history snapshot whose file metadata still
+matches. Review the baseline and output options in Workflows before running.
+A regenerated report may differ after configuration or software changes.
+**Prepare report** also works independently of source associations.
+
+CLI and Web jobs record SHA-256 and metadata in `.artifacts.sqlite3` after
+writing supported outputs. A new job writing the same name replaces the
+entry. Index failures leave the job result intact. Listing uses file stats.
+Click **Verify** to read the current bytes and optionally enter an independent
+64-digit hexadecimal SHA-256. For ZIPs this also checks the evidence manifest
+and member digests without extracting files. Ordinary ZIP archives are
+unsupported.
+
+| State | Interpretation |
+| --- | --- |
+| unchecked | No integrity reference or check yet. |
+| recorded | A job or first local check established a reference digest. |
+| verified | The last check matched an existing reference or supplied digest. |
+| changed | File metadata changed since recording or checking. Verify again. |
+| mismatch | The bytes disagree with a supplied or recorded digest. The recorded digest is preserved. |
+| invalid | The ZIP failed evidence validation. |
+
+A local match cannot establish origin or detect an attacker who replaces
+both file and index. Keep independent digests separately. A displayed
+result reflects the last check. Verify again before relying on a file.
+
+Storage totals include archived files and exclude history and the index.
+**Archive** moves an entry to the Archived view after confirmation. **Restore**
+returns it to Active. Neither moves the file or protects it from overwrite.
+There is no automatic report purge. Snapshot retention can remove a source
+independently. For permanent deletion, archive a job-generated output,
+verify it, click **Delete** and type its exact filename. The server checks
+the file version and digest again. Legacy files cannot be deleted here.
+
+The authenticated API lists files at `GET /api/artifacts`. Use the returned
+`name` and `version` as query parameters for `GET /api/artifacts/download`
+or JSON fields for `POST /api/artifacts` with `action` set to `verify`
+(optional `expected`), `archive`, `restore` or `delete` (required `confirmation`).
+Refresh after a version conflict (HTTP 409).
+
+#### Managed site YAML
+
+**Settings > Site configurations** stores named YAML overrides independently
+of browser preferences. The base `data/config.yaml` stays on disk. The CLI,
+Gooey and the existing **Site configuration file** field keep their normal
+file-based behavior.
+
+1. Choose **New**, **Import YAML**, or select a saved configuration and
+   click **Load**. Imports start a new draft. **Duplicate** copies the
+   current draft to a new site. Edit the name on a loaded site to rename it.
+2. Use **Structured** for fields and policy rows or **YAML** for direct edits.
+   Enter only overrides. An empty mapping `{}` inherits everything. Switching
+   views validates the draft first. Structured changes can reformat YAML
+   and remove comments. Stay in YAML mode to preserve submitted text.
+3. Select **Validate and preview**. Review the diff and expand **Effective
+   configuration and value sources**. Values come from built-in defaults,
+   base YAML and the draft, in that order. Maps merge recursively and
+   lists replace inherited lists. The editor shows credentials by source
+   only. Never put secrets in names, YAML comments, policy fields or notes.
+4. Enter a change reason and select **Save revision**. Use **Revision
+   history and restore** to review an older version, enter a reason and
+   restore its YAML as a new revision under the current name. A concurrent
+   edit prevents a stale save. Export a draft before reloading if needed.
+5. **Use in workflow** or choose **Managed site** in Active scan, Analyze
+   capture or Tag inventory. This replaces the optional file selection.
+   Expand **Review managed settings and run overrides** before starting.
+   Job submission rechecks the current revision against the current base
+   and freezes the result for the job. If the revision changed, refresh
+   and reselect it. A saved revision alone does not freeze the base YAML.
+
+Example site override
+
+```yaml
+output:
+  format: html
+cve:
+  live_lookup: false
+  cache_ttl_days: 7
+```
+
+| Managed section | Rules |
+|---|---|
+| `scope` | Use aligned IPv4 CIDRs or addresses. The site can narrow the base allowlist, retain or expand exclusions and lower the address limit. |
+| `output` | Format, simple export base name and snapshot retention. Managed base names resolve under the output root. A smaller retention count can prune shared snapshot history on the next write. |
+| `cve` | Live lookup, cache lifetime and HTTP timeout. Live lookup can send vendor and model to NVD. Use `NVD_API_KEY` in the server environment for credentials. |
+| `zones`, `conduits` | Zones merge by name. Every conduit references two known zones. Empty port lists permit all ports between those zones. |
+| `segmentation_exceptions` | Supply the finding ID, ticket, approver and quoted ISO start and end times with offsets. |
+
+Use UTF-8 YAML up to 128 KiB. Duplicate keys, aliases, unknown fields and
+changes to audit, probe, profile, fingerprint or lab configuration are
+rejected. Import a partial override instead of the whole base file.
+Only fields consumed by a workflow apply. Tags use scope and audit settings,
+and passive filtering uses the allowlist. **NVD cache and recent results**
+reads local cache timestamps and the latest live-enabled snapshot among the
+last ten files. A cached success time is not a live connectivity test.
+
+The store is `site-configs.sqlite3` under the output root (including
+`OT_RECON_OUTPUT_ROOT`). Transactions store the original YAML and revision
+metadata together. The operator is the OS account running the server.
+Protect this database and its backups like other site evidence. **Export
+YAML** downloads the validated override without the history. Back up the
+database with the server stopped to retain all revisions. Browser storage
+holds workspace preferences only.
+
+#### Workflows and jobs
+
+- **Active scan** defaults to the configured profile (normally safe). Select
+  a built-in profile or choose **Named site profile** and enter its YAML key.
+  In Gooey, leave the dropdown unset to use `scan.profile` from the configuration.
+  Check the configured pacing before running. Previous web forms forced safe.
+- **Restrict scope** and **Additional exclusions** apply the CLI restrictions.
+  Select **Preview only** and submit to inspect a dry run. Clear it and submit
+  separately to execute. A preview does not guarantee a subsequent job will succeed.
+- **Analyze capture** and **Active scan** inherit the configured output format.
+  Choose a file format to write exports. Table output still saves a snapshot
+  unless **Skip snapshot storage** is selected. Output settings are remembered
+  separately per workflow while the page is open.
+- **Recent jobs on this server** includes local and restored Web jobs.
+  **View job** resumes polling or displays saved results without submitting
+  work. Open **Jobs** to filter history and see active progress.
+- Filter **Host inventory** and expand **Inspect** to review evidence. A snapshot
+  in **Local files** or **Snapshot history** can prepare a report, reconciliation
+  or evidence package. Review the inputs and submit explicitly.
+- **Compare snapshots** accepts two paths, two empty fields for the latest pair,
+  or an `approved:name` baseline with an optional newer file. Review limitations
+  before interpreting missing observations as removals.
+
+#### Advanced workflow configuration
+
+In **Workflows & jobs**, expand **Review workflow settings** to inspect the
+current selections. The panel updates with the form and uses the same field
+selection as submission. It marks inherited settings, masks notes and
+delivery destinations, and flags incomplete inputs. Paths, addresses and
+other form values can still be sensitive. Reviewing the form is local and
+does not create a job, resolve YAML or check file availability.
+
+For a managed site, expand **Review managed settings and run overrides**
+to inspect the selected revision and applicable run overrides. Editing the
+form closes this preview. Reopen it to refresh the displayed settings.
+
+**Advanced workload limits** is available for Active scan and Tag inventory.
+Leaving a limit unset preserves the original parser or configuration default.
+The summary counts applicable overrides even when collapsed. **Reset limits**
+clears the current workflow's limits, including hidden vendor-specific limits.
+It leaves other options, including the existing value-read checkbox, alone.
+These overrides do not edit configuration files or persist across page reloads.
+
+| Web control | Parser field | Browser choices |
+| --- | --- | --- |
+| Fingerprinting concurrency | `workers` | Inherit the configured value or use one worker |
+| Per-request timeout | `timeout` | 0.01 to 3 seconds, default 3 |
+| Maximum Rockwell values | `max_value_tags` | 1 to 200 whole values, default 200 |
+| Skip Siemens block inventory | `no_blocks` | Off by default |
+
+The value cap applies only when value reads are selected. Selecting Siemens
+disables Rockwell value controls. Selecting Rockwell disables the Siemens
+block option. Auto detection allows both sets of limits, and the identified
+vendor determines which ones apply. Short timeouts can leave evidence
+incomplete. The worker control only affects fingerprinting concurrency.
+
+**Parity limits.** The Web form has no controls for UDP expansion, inclusion
+of the local host, force overrides, custom controller ports or slots, program
+selection or raw data-block reads. The lab harness remains excluded from the
+Web application. Existing CLI and direct API parsing are unchanged. The
+browser limits apply only to the form. Server authorization is unchanged.
+Managed-site scope protections still apply.
+
+#### Report options
+
+**Active scan** and **Analyze capture** support a detailed job log and a
+per-request NVD timeout in whole seconds (1 to 3600). A blank field inherits
+the configured timeout. Setting a timeout alone does not enable online
+lookup. The two workflows remember these settings separately while the page
+is open. Review the selected configuration and run overrides before starting.
+
+For file exports, enter a **Report name** without an extension to save under
+the output root, or leave it blank to choose an export base path. An explicit
+name hides the path and takes precedence. Table format ignores both fields
+and still saves history unless disabled. When inheriting the format, the
+effective configuration determines whether export files are written.
+
+For **Review drift**, select text, CSV or JSON. **Save drift** renders the
+completed job's verdict in that format without rerunning the comparison or
+sending another notification. The full JSON result remains available.
+The authenticated endpoint `GET /api/jobs/<job_id>/drift-export` serves an
+attachment for completed drift jobs with a retained result, including after restart. CSV
+includes event rows. Review comparison limitations in the job outcome.
+
+#### Web notifications
+
+Before starting the server, set `OT_RECON_WEBHOOKS` in its environment to a
+JSON object mapping destination names to approved HTTPS endpoints. Example
+with a placeholder destination
+
+```json
+{"operations":"https://alerts.example.invalid/drift"}
+```
+
+Restart the web server after changing this value. Names must start with an
+ASCII letter or digit and contain up to 64 letters, digits, hyphens or
+underscores. Keep real URLs and credentials outside site YAML and source
+control. URLs with embedded user information or fragments are rejected.
+The server does not follow redirects for named deliveries.
+
+- The selector defaults to off. For scan and capture jobs, provide an explicit
+  baseline. Dry runs do not send notifications. For drift, the usual default
+  comparison is available. Choose a destination for each job.
+- Delivery can include sensitive addresses and event details. Any drift
+  event is eligible regardless of the severity threshold. An empty event
+  list skips delivery. The outcome reports `sent`, `skipped` or `failed` when
+  delivery is evaluated. A delivery error does not change the verdict or
+  discard the assessment. Delivery timeout defaults to 5 seconds.
+- Authenticated `GET /api/notifications` returns names and policy status.
+  When the variable is set, web job requests must use a configured name
+  with `--webhook`. An empty object disables web delivery. Malformed settings
+  block delivery and show a configuration error. Leaving the variable
+  **unset** preserves legacy URL-based direct API requests and leaves the
+  browser selector empty. Set it explicitly to enforce an allowlist.
+  The CLI retains its existing direct URL behavior.
+- Web API timeouts must be positive and no greater than 3600 seconds.
+  The web service stores no raw argument list for jobs with webhooks.
+
+#### Command parity and job outcomes
+
+**Workflow options** shows help for the selected form. The sidebar shows
+the application version. **Settings > Optional Python packages** checks
+whether Flask, requests, pycomm3 and Gooey are discoverable in the server's
+interpreter. This check does not import them or test connectivity.
+
+**Drift threshold** is available for drift and for scan or capture jobs
+with a comparison baseline. The default is `none`. Selecting a severity
+uses the existing CLI comparison rules. Equality reaches the threshold.
+A dry run only previews the plan. Automatic HTML comparisons do not enable
+the threshold. Both inventory export paths preserve the existing precedence
+of `--report-name` over `--outfile`.
+
+The job API retains its existing status values. Terminal job information,
+events and results also include an `outcome` object. Before completion it
+can be null. The CLI retains its existing JSON and CSV payloads.
+
+| Job status | Outcome state | Meaning |
+|---|---|---|
+| `done` | `completed` | Completed without an explicit drift verdict |
+| `done` | `no_changes`, `changes` | No events, or events without a threshold hit |
+| `done` | `threshold_met` | CLI exit code 3. Assessment data and artifacts remain available |
+| `done` | `not_evaluated` | A requested inventory comparison could not be evaluated, or a threshold lacked an explicit baseline |
+| `failed` | `failed` | Execution error. See the job error and diagnostic code |
+| `cancelled` | `cancelled` | Operator cancellation. No exit code |
+| `failed` | `interrupted` | Worker exited before recording completion. No exit code |
+
+Check `outcome.limitations` and `outcome.coverage_gaps` when present.
+An exit code of zero alone does not establish complete observation. A drift
+verdict also records `threshold`, `worst` and the event count in `events`.
+Legacy CLI diagnostics for unavailable diff/report snapshots are unchanged.
+
+The CLI and desktop use `register_commands` in `ot_recon/main.py`. The web
+policy in `ot_recon/webapp/commands.py` explicitly classifies form fields,
+existing API-only options and excluded commands. The lab harness stays
+outside the web API. Authenticated `GET /api/commands` returns form metadata,
+version and package availability, with no configuration values.
+
+After changing the command definitions, classify each new destination,
+update the form and conditional controls as needed, then run
+
+```bash
+python -m ot_recon.webapp.commands
+python -m pytest -q tests/test_command_parity.py
+node tests/web_form.cjs
+node tests/web_dashboard.cjs
+```
+
+Commit the regenerated `static/commands.js`. Tests check for stale metadata
+and unclassified options. With Flask and Node installed, pytest also runs
+`tests/web_parity.cjs` and replays the resulting arguments through both
+parsers without submitting any jobs. With Node installed, pytest also
+runs the offline form and dashboard harnesses.
 
 ---
 
@@ -1291,6 +2227,7 @@ Reverse-order replays must preserve the journal and exported identities.
 ```bash
 python -m pytest -q tests/test_replay.py tests/test_fleet.py tests/test_remediation.py
 node tests/web_form.cjs
+node tests/web_dashboard.cjs
 python -m pytest -q
 ```
 
