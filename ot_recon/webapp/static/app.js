@@ -90,6 +90,7 @@ function syncForm() {
   const fields = assets ? ($("asset-action").value === "fleet" ? [] : ["site", ...ASSET_FIELDS[$("asset-action").value]])
     : command === "review" ? REVIEW_FIELDS[action] : [];
   if (fields.includes("state") && $("state").value === "accepted") fields.push("until");
+  if (fields.includes("state") && ["planned","controlled","pending"].includes(val("state"))) fields.push("due");
   if (fields.includes("asset-format") && $("asset-format").value === "cmdb") fields.push("mapping");
   const visible = new Set(command === "review" || assets
     ? [assets ? "asset-action-row" : "action-row", ...fields.map(id => id + "-row")] : ROWS[command]);
@@ -181,6 +182,7 @@ function buildArgs(selected = null) {
       inputs = action === "fleet" ? [] : ["site", ...ASSET_FIELDS[action]];
       if (action === "export" && val("asset-format") === "cmdb") inputs.push("mapping");
       if (action === "disposition" && val("state") === "accepted") inputs.push("until");
+      if (action === "disposition" && ["planned","controlled","pending"].includes(val("state"))) inputs.push("due");
     } else if (command === "review") inputs = REVIEW_FIELDS[action];
     else inputs = action === "pack" ? ["snapshot", "out", "capture"] : ["bundle", "sha256"];
     for (const id of inputs) {

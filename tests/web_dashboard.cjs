@@ -70,6 +70,7 @@ vm.runInNewContext(read("registry.js"), context);
 vm.runInNewContext(read("governance.js"), context);
 vm.runInNewContext(read("job-center.js"), context);
 vm.runInNewContext(read("quality.js"), context);
+vm.runInNewContext(read("findings.js"), context);
 vm.runInNewContext(read("dashboard.js"), context);
 const find = (id, tag) => [...$(id).walk()].filter(el => el.tag === tag);
 async function test() {
@@ -100,6 +101,7 @@ async function test() {
   await pending;
   assert.equal(find("explore-result","tbody")[0].children.length, 2);
   await qualityTest();
+  await findingTest();
   await registryTest();
   await governanceTest();
   await centerTest();
@@ -269,6 +271,47 @@ async function governanceTest() {
   $("gov-owner").value = "qa";
   $("gov-owner").onchange();
   assert(!button("risks","Assign"));
+  context.api = api;
+}
+
+async function findingTest() {
+  const api = context.api;
+  const row = {ip:"192.0.2.2", asset:"ASSET-000001", site:"a", snapshot:"1.json", occurrences:1,
+    observation:3, finding:"F", revision:"version", technical:{id:"occ", state:"reopened", history:[],
+      carry:{token:"review-basis"}}, detail:{finding:"<img>", severity:"High"},
+    completeness:"unknown", work_state:"planned", acceptance_state:"none", present:true, history:[]};
+  let submitted;
+  context.api = async (url, opts) => {
+    if (opts) { submitted = JSON.parse(opts.body); return {}; }
+    if (url === "/api/registry") return {sites:[{site:"a"}]};
+    return {rows:[row], warnings:[]};
+  };
+  $("finding-site").value = "a";
+  context.navigate("findings");
+  await context.loadFindings();
+  assert.equal(find("finding-results","img").length, 0);
+  assert.equal(find("finding-results","strong")[0].textContent, "<img>");
+  const action = title => find("finding-results","button").find(b => b.textContent === title).onclick();
+  action("Review");
+  $("finding-note").value = "checked";
+  $("finding-choice").value = "confirmed";
+  await $("finding-edit").onsubmit({preventDefault() {}});
+  assert.equal(submitted.id, "occ");
+  assert.equal(submitted.basis, "review-basis");
+  action("Manage");
+  assert(!$("finding-choice").options.some(o => o.value === "verified"));
+  $("finding-note").value = "work order";
+  $("finding-owner").value = "Maintenance";
+  $("finding-choice").value = "planned";
+  $("finding-choice").onchange();
+  $("finding-date").value = "2027-01-01T00:00Z";
+  await $("finding-edit").onsubmit({preventDefault() {}});
+  assert.equal(submitted.revision, "version");
+  assert.equal(submitted.due, "2027-01-01T00:00Z");
+  const severity = find("finding-filters","select")[1];
+  severity.value = "Low";
+  severity.onchange();
+  assert.equal(find("finding-results","tbody")[0].children.length, 0);
   context.api = api;
 }
 

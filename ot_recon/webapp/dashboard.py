@@ -1,12 +1,13 @@
 """Local dashboard projections and explicit operator decisions."""
 
 import sqlite3
+from types import SimpleNamespace
 
 from datetime import datetime, timezone
 
 from flask import Blueprint, jsonify, request, send_file
 
-from ot_recon.core import components, dispositions, engine, history
+from ot_recon.core import assets, components, dispositions, engine, findings, history, remediation
 
 dashboard = Blueprint("dashboard", __name__, url_prefix="/api/dashboard")
 HOST_FIELDS = ("component_inventory", "ip", "type", "vendor", "model", "firmware", "zone", "protocols",
@@ -78,6 +79,56 @@ def inventory():
             return jsonify(hosts=[{k: h[k] for k in HOST_FIELDS if k in h}
                                   for h in map(components.view, snapshot["hosts"])])
     return jsonify(error="Snapshot unavailable. Refresh the dashboard."), 404
+
+
+@dashboard.get("/findings")
+def finding_center():
+    site, name = request.args.get("site"), request.args.get("name")
+    if bool(site) == bool(name):
+        return jsonify(error="Select one site or one snapshot."), 400
+    try:
+        if site:
+            return jsonify(findings.site_view(site))
+        path = next((p for p in _files(history.HISTORY_DIR, ".json") if p.name == name), None)
+        if not path or path.stat().st_nlink != 1:
+            return jsonify(error="Snapshot unavailable."), 404
+        return jsonify(findings.snapshot_view(history.load_current_snapshot(path), name))
+    except (KeyError, IndexError, ValueError, TypeError, AttributeError, RecursionError):
+        return jsonify(error="Unreadable assessment data."), 422
+    except LookupError:
+        return jsonify(error="Site unavailable."), 404
+    except (sqlite3.Error, OSError):
+        return jsonify(error="Finding records unavailable. Check local storage."), 503
+
+
+@dashboard.post("/findings/remediation")
+def save_remediation():
+    if not request.headers.get("X-OT-Token"):
+        return jsonify(error="Token header required."), 401
+    if request.content_length is None or request.content_length > 32768:
+        return jsonify(error="Invalid decision size."), 413
+    data = request.get_json(silent=True)
+    required = {"site", "id", "finding", "revision", "owner", "state", "note"}
+    if (not isinstance(data, dict) or set(data) - {"until", "due", "observation"} != required
+            or type(data.get("observation")) is not int
+            or any(not isinstance(data[k], str) or not data[k].strip() or "\0" in data[k]
+                   or len(data[k]) > 2000 for k in required)
+            or any(data.get(k) is not None and not isinstance(data[k], str) for k in ("until", "due"))):
+        return jsonify(error="Supply a current finding, owner, state and rationale."), 400
+    if not assets.DATABASE.exists() or assets.DATABASE.is_symlink():
+        return jsonify(error="Registry unavailable."), 404
+    try:
+        args = SimpleNamespace(action="disposition", until=data.get("until"), due=data.get("due"),
+                               observation=data["observation"], remediation_revision=data["revision"],
+                               **{k: data[k].strip() for k in required if k != "revision"})
+        remediation.execute(args)
+        return jsonify(saved=True), 201
+    except remediation.StaleRemediation as exc:
+        return jsonify(error=str(exc)), 409
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    except (sqlite3.Error, OSError):
+        return jsonify(error="Cannot save remediation. Check the local registry."), 503
 
 
 @dashboard.get("/quality")

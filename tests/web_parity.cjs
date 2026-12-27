@@ -45,7 +45,7 @@ for (const [command, fields] of Object.entries(spec)) {
       controls.nvd.value = alternate ? "refresh" : "live";
       controls["dry-run"].checked = alternate;
       controls.nodiff.checked = alternate;
-      controls.state.value = "accepted";
+      controls.state.value = alternate ? "accepted" : "planned";
       controls["asset-format"].value = "cmdb";
       ctx.syncForm();
       const args = [...ctx.buildArgs()];

@@ -88,6 +88,7 @@ async function loadDashboard() {
   resetRegistry();
   resetGovernance();
   resetQuality();
+  resetFindings();
   $("link-snapshot").disabled = true;
   requestId++;
   $("dashboard-status").textContent = "Reading local history...";
@@ -104,7 +105,7 @@ async function loadDashboard() {
       total ? snapshots.length + " of " + total + " snapshots shown" : "No saved snapshots yet. Use Workflows to analyze a capture.",
       skipped.length ? "Unreadable files skipped: " + skipped.join(", ") : ""
     ].filter(Boolean).join(" / ");
-    for (const id of ["explore-source", "report-source", "quality-source"]) {
+    for (const id of ["explore-source", "report-source", "quality-source", "finding-source"]) {
       const select = $(id);
       const previous = select.value;
       select.replaceChildren();
@@ -149,6 +150,7 @@ function paintPage() {
       $("latest-actions").append(snapshotActions(latest.path));
     }
   } else if (page === "quality") loadQuality();
+  else if (page === "findings") loadFindings();
   else if (page === "explorer") showExplorer(!$("persistent-assets").hidden);
   else if (page === "trends") paintTrends();
   else if (page === "governance") loadGovernance(snapshots);

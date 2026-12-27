@@ -19,7 +19,7 @@ FORM = {
     "diff": "from_snapshot to_snapshot",
     "drift": "baseline latest fail_on format " + ALERT_FIELDS,
     "assets": ("action site id snapshot observation out format mapping keep run name bundle sha256 "
-               "level finding state owner until note"),
+               "level finding state owner until due note"),
     "review": "action name snapshot note start end ip kind window_id event",
     "evidence": "action snapshot out capture bundle sha256",
     "report": "snapshot format out no_diff baseline",

@@ -88,6 +88,7 @@ const COMMAND_FIELDS = {
     {"id": "state", "flag": "--state", "default": null, "help": "", "choices": ["reviewed", "planned", "controlled", "accepted", "pending", "verified", "reopened"]},
     {"id": "owner", "flag": "--owner", "default": null, "help": "Remediation owner"},
     {"id": "until", "flag": "--until", "default": null, "help": "Expiry with UTC offset for acceptance"},
+    {"id": "due", "flag": "--due", "default": null, "help": "Optional remediation deadline with UTC offset for planned, controlled or pending work"},
     {"id": "note", "flag": "--note", "default": null, "help": "Reason or ticket for operator decisions"},
   ],
   review: [

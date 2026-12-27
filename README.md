@@ -248,6 +248,12 @@ and its CMDB exports retain the old scale.
 
 ### Risk register
 
+In the Web UI open **Findings** to review saved occurrences. Choose
+**Prepare reconciliation** to link an assessment to a site through Workflows.
+Select that site in **Findings** to manage ownership, deadlines, expiring
+acceptances and evidence-based closure. Technical decisions and remediation
+remain independent. See the [Findings workflow](docs/DOCUMENTATION.md#findings-and-remediation-center).
+
 Use `ot-recon assets risks --site line1 --id ASSET-000001` after reconciliation
 to inspect evidence, score contributions and decisions. The [remediation
 workflow](docs/DOCUMENTATION.md#remediation-register) covers ownership, expiring

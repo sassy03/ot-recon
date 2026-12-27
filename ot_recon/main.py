@@ -277,6 +277,7 @@ def register_commands(parser):
     asset.add_argument("--state", choices=remediation.STATES)
     asset.add_argument("--owner", help="Remediation owner")
     asset.add_argument("--until", help="Expiry with UTC offset for acceptance")
+    asset.add_argument("--due", help="Optional remediation deadline with UTC offset for planned, controlled or pending work")
     asset.add_argument("--note", help="Reason or ticket for operator decisions")
     add_review_parser(subparsers)
 

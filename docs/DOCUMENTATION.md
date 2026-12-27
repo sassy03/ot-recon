@@ -1139,6 +1139,38 @@ truncated. **Save result JSON** exports the full result, including hidden rows
 and administrative notes. Store downloads securely. The interface uses
 bundled static assets and supports light and dark themes.
 
+### Findings and Remediation Center
+
+Open **Findings** in the Web UI. The **Saved snapshot** view works before any
+asset reconciliation. Use **Review** to confirm a finding, record a false
+positive, mark it inapplicable, request evidence or reopen a closed decision.
+These are the same operator decisions and carry-forward checks used in
+Assessment quality. The two pages share one review journal.
+
+Choose **Prepare reconciliation**, check the site and snapshot in Workflows,
+then submit the job. Resolve ambiguous asset links in Asset explorer. Select
+the site in Findings to see the last occurrence of each linked asset finding,
+including previously observed findings. Select **Manage** to assign work or
+accept risk. **Details** shows the evidence and both decision histories.
+Filter by asset, severity, evidence completeness, review, owner, deadline,
+remediation, acceptance or observation status. Counts summarize the selected
+scope before filtering. A missing finding alone cannot verify closure.
+
+The site view matches the recorded source filename and full normalized
+snapshot digest before joining an observation to a unique host and finding.
+Pruned or changed snapshots leave remediation history available but disable
+local technical review for that occurrence. Repeated keys within an observation
+require individual snapshot review. Site rows show the last recorded host
+coverage and conflicts, not a guarantee of complete evidence. Site-level
+segmentation events remain in Change review.
+
+Work and acceptance are displayed separately. A new occurrence requires a
+fresh acceptance review. Original severity and technical decisions remain
+unchanged. A stale work form must be refreshed after another decision or
+observation. The existing register's `state` and `decision` fields retain
+their latest-event semantics. Use `work_state`, `acceptance_state`,
+`overdue` and `history` for the separate views.
+
 ### Remediation register
 
 Each reconciliation retains assessment evidence in the site registry. Replay
@@ -1148,7 +1180,7 @@ finding identifiers returned by `risks`. The asset form exposes these actions.
 ```bash
 ot-recon assets risks --site line1 --id ASSET-000001
 ot-recon assets criticality --site line1 --id ASSET-000001 --level critical --note "Safety interlock"
-ot-recon assets disposition --site line1 --id ASSET-000001 --observation 7 --finding FINDING_ID --state planned --owner engineering --note "WO-418"
+ot-recon assets disposition --site line1 --id ASSET-000001 --observation 7 --finding FINDING_ID --state planned --owner engineering --due 2027-05-01T09:00:00Z --note "WO-418"
 ```
 
 Supported decisions are `reviewed`, `planned`, `controlled`, `accepted`, `pending`,
@@ -1156,6 +1188,9 @@ Supported decisions are `reviewed`, `planned`, `controlled`, `accepted`, `pendin
 evidence in the note. Acceptance requires a future `--until` ISO time with
 offset and becomes expired at that instant. Refresh the register if another
 observation arrived. Asset timelines retain the operator, owner and reasons.
+An optional `--due` with an explicit UTC offset applies to planned, controlled
+and pending work. At the deadline, the work becomes overdue. Each new work
+decision replaces the prior deadline. Acceptance uses its own `--until`.
 
 Verification requires a later active assessment with comparable inputs,
 sufficient coverage, consistent identity and an evidence-qualified resolution.

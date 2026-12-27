@@ -12,6 +12,7 @@
   <nav aria-label="Workspace" id="sidebar">
     <a href="#overview">Overview</a>
     <a href="#explorer">Asset explorer</a>
+    <a href="#findings">Findings</a>
     <a href="#quality">Assessment quality</a>
     <a href="#trends">Historical trends</a>
     <a href="#governance">Change review</a>
@@ -131,6 +132,38 @@
       <p id="gov-risk-status" role="status"></p>
       <div id="gov-risks"></div>
       <div id="gov-decisions"></div>
+    </section>
+  </div>
+  <div id="findings" hidden>
+    <section>
+      <h2>Findings &amp; remediation</h2>
+      <div class="filters">
+        <label>Review scope<select id="finding-site"><option value="">Saved snapshot</option></select></label>
+        <label id="finding-source-row">Assessment<select id="finding-source"></select></label>
+        <button id="finding-reconcile" type="button" hidden>Prepare reconciliation</button>
+      </div>
+      <p id="finding-hint" class="hint"></p>
+      <p id="finding-status" role="status"></p>
+      <div id="finding-cards"></div>
+    </section>
+    <section id="finding-panel" hidden>
+      <header><h2 id="finding-title"></h2><button id="finding-close" type="button">Close</button></header>
+      <div id="finding-context"></div>
+      <form id="finding-edit" hidden>
+        <div class="filters">
+          <label><span id="finding-action"></span><select id="finding-choice" required></select></label>
+          <label id="finding-owner-row">Owner<input id="finding-owner" maxlength="200"></label>
+          <label id="finding-date-row"><span id="finding-date-label"></span><input id="finding-date" placeholder="2027-05-01T09:00:00Z"></label>
+        </div>
+        <label>Evidence or rationale<textarea id="finding-note" rows="3" required maxlength="2000"></textarea></label>
+        <div class="actions"><button id="finding-save" type="submit">Save decision</button>
+          <span id="finding-error" role="alert"></span></div>
+      </form>
+    </section>
+    <section>
+      <h2>Review queue</h2>
+      <div class="filters" id="finding-filters"></div>
+      <div id="finding-results"></div>
     </section>
   </div>
   <div id="quality" hidden>
@@ -441,6 +474,7 @@
     </label>
     <label id="owner-row" hidden>Owner<input id="owner"></label>
     <label id="until-row" hidden>Expiry (ISO time with offset)<input id="until"></label>
+    <label id="due-row" hidden>Optional work deadline (ISO time with offset)<input id="due"></label>
     <label id="site-row" hidden>Site<input id="site" value="default"></label>
     <label id="asset-id-row" hidden>Asset ID<input id="asset-id" placeholder="ASSET-000001"></label>
     <label id="observation-row" hidden>Observation<input id="observation" type="number" min="1"></label>
@@ -595,6 +629,7 @@
 <script src="/static/governance.js"></script>
 <script src="/static/job-center.js"></script>
 <script src="/static/quality.js"></script>
+<script src="/static/findings.js"></script>
 <script src="/static/dashboard.js"></script>
 <script src="/static/settings.js"></script>
 </body>
