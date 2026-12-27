@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from ot_recon.core import assurance, components, iec62443
 from ot_recon.core.coverage import cve_lines, cve_source
 from ot_recon.core.identity import source_label
+from ot_recon.core.report_style import CSS
 from ot_recon.core.protocol_evidence import counts_text, describe
 from ot_recon import __version__
 from ot_recon.core.drift import evidence_notes
@@ -155,127 +156,6 @@ def _compute_iec62443_matrix(data, scan_ctx=None):
 
 
 # --------------------------------------------------------------------------
-# CSS
-# --------------------------------------------------------------------------
-
-CSS = """
-body{margin:0;background:#0f172a;color:#1e293b;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.5}
-.page{max-width:1120px;margin:24px auto;padding:32px 40px;background:#ffffff;border-radius:10px;box-shadow:0 10px 25px -5px rgba(0,0,0,0.1),0 8px 10px -6px rgba(0,0,0,0.1)}
-h1{font-size:26px;margin:0 0 4px;color:#0f172a;letter-spacing:-.02em}
-h2{font-size:19px;margin:36px 0 12px;padding-bottom:6px;border-bottom:2px solid #0f172a;color:#0f172a;display:flex;align-items:center;justify-content:space-between}
-h3{font-size:15px;margin:20px 0 8px;color:#1e293b}
-.sub{color:#64748b;margin:0 0 6px}
-table.data{border-collapse:collapse;width:100%;font-size:13px;margin:10px 0}
-table.data th{background:#0f172a;color:#f8fafc;text-align:left;padding:8px 10px;font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.03em}
-table.data td{border-bottom:1px solid #e2e8f0;padding:8px 10px;vertical-align:top}
-table.data tr:hover td{background:#f8fafc}
-table.kv td:first-child{width:220px;color:#475569;font-weight:600}
-table.tiles{border-collapse:separate;border-spacing:10px;width:100%;margin:10px -10px}
-table.tiles td{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;text-align:center;padding:12px 6px;box-shadow:0 1px 3px rgba(0,0,0,0.05)}
-.tile-n{font-size:28px;font-weight:700;color:#0f172a}
-.tile-l{font-size:11px;color:#64748b;text-transform:uppercase;letter-spacing:.04em;margin-top:2px;font-weight:600}
-.badge{display:inline-block;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:700;white-space:nowrap}
-.sev-critical{background:#dc2626;color:#fff}
-.sev-high{background:#ea580c;color:#fff}
-.sev-medium{background:#f59e0b;color:#1f2937}
-.sev-low{background:#2563eb;color:#fff}
-.sev-info{background:#64748b;color:#fff}
-.cov-full{background:#16a34a;color:#fff}
-.cov-partial{background:#f59e0b;color:#1f2937}
-.cov-limited{background:#dc2626;color:#fff}
-.cov-na{background:#94a3b8;color:#0f172a}
-.det{background:#f1f5f9;color:#334155;border:1px solid #cbd5e1}
-.posture{padding:14px 18px;margin:12px 0;font-size:16px;font-weight:700;border-radius:6px;display:flex;align-items:center;justify-content:space-between}
-.security-posture{background:#f8fafc;border-left:4px solid #0f172a;padding:10px 14px;margin:10px 0;font-size:13px;border-radius:4px;line-height:1.5}
-.callout{border-left:4px solid #f59e0b;background:#fffbeb;padding:12px 16px;margin:14px 0;border-radius:4px;color:#78350f}
-.note{border-left:4px solid #64748b;background:#f8fafc;padding:10px 14px;margin:10px 0;font-size:13px;border-radius:4px;color:#334155}
-.host{border:1px solid #e2e8f0;margin:24px 0;border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,0.05);overflow:hidden}
-.host-head{background:#f8fafc;padding:12px 16px;border-bottom:1px solid #e2e8f0;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
-.host-body{padding:14px 18px 18px}
-.finding{border-left:4px solid #cbd5e1;margin:12px 0;padding:8px 14px;background:#f8fafc;border-radius:4px}
-.finding.sev-critical-b{border-color:#dc2626}.finding.sev-high-b{border-color:#ea580c}
-.finding.sev-medium-b{border-color:#f59e0b}.finding.sev-low-b{border-color:#2563eb}
-.muted{color:#64748b}.small{font-size:12px}
-code{background:#f1f5f9;color:#0f172a;padding:2px 5px;border-radius:3px;font-size:12px;word-break:break-all}
-pre{background:#0f172a;color:#e2e8f0;padding:10px 14px;font-size:11px;white-space:pre-wrap;word-break:break-all;margin:6px 0;border-radius:6px}
-details{margin:8px 0}summary{cursor:pointer;color:#0f172a;font-weight:600}
-a{color:#0284c7;text-decoration:none}a:hover{text-decoration:underline}
-.gap{color:#b45309}
-.footer{margin-top:40px;padding-top:14px;border-top:1px solid #e2e8f0;color:#64748b;font-size:12px;text-align:center}
-
-/* Navigation Bar */
-.report-nav{background:#0f172a;padding:10px 18px;border-radius:8px;margin-bottom:24px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
-.nav-brand{font-weight:700;color:#38bdf8;font-size:13px;letter-spacing:.05em;text-transform:uppercase}
-.nav-links{display:flex;flex-wrap:wrap;gap:10px}
-.nav-links a{color:#cbd5e1;text-decoration:none;font-size:12px;font-weight:600;padding:3px 8px;border-radius:4px;transition:background .15s}
-.nav-links a:hover{color:#ffffff;background:#1e293b}
-
-/* Executive Header Banner */
-.exec-header{background:linear-gradient(135deg, #0f172a 0%, #1e3a5f 100%);color:#fff;padding:24px 28px;border-radius:8px;margin-bottom:24px}
-.exec-title{font-size:24px;font-weight:700;margin:0 0 4px;letter-spacing:-.02em}
-.exec-sub{font-size:13px;color:#94a3b8;margin:0 0 16px}
-.exec-meta-grid{display:grid;grid-template-columns:repeat(auto-fit, minmax(170px, 1fr));gap:12px;border-top:1px solid #334155;padding-top:14px;font-size:12px}
-.exec-meta-label{color:#94a3b8;text-transform:uppercase;font-size:10px;font-weight:700;letter-spacing:.05em;margin-bottom:2px}
-.exec-meta-val{color:#f8fafc;font-weight:600}
-
-/* Severity Progress Bar */
-.sev-bar-container{margin:14px 0 20px;background:#e2e8f0;border-radius:6px;height:16px;display:flex;overflow:hidden;box-shadow:inset 0 1px 2px rgba(0,0,0,0.1)}
-.sev-bar-seg{height:100%}
-
-/* Purdue Hierarchy Elements */
-.purdue-l1{background:#0284c7;color:#fff}
-.purdue-l1-safety{background:#7c3aed;color:#fff}
-.purdue-l2{background:#059669;color:#fff}
-.purdue-l3{background:#d97706;color:#fff}
-.purdue-na{background:#64748b;color:#fff}
-.purdue-grid{display:grid;grid-template-columns:repeat(auto-fit, minmax(210px, 1fr));gap:12px;margin:12px 0 18px}
-.purdue-card{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;justify-content:space-between}
-.purdue-card-header{font-size:11px;font-weight:700;padding:2px 6px;border-radius:4px;display:inline-block;width:fit-content;margin-bottom:6px}
-.purdue-card-val{font-size:22px;font-weight:700;color:#0f172a}
-.purdue-card-desc{font-size:11px;color:#64748b;margin-top:2px}
-
-.alignment td{vertical-align:top;overflow-wrap:anywhere}
-.alignment ul{margin:4px 0;padding-left:18px}
-.alignment details{margin-top:6px}
-.alignment .adverse{color:#991b1b;font-weight:700}
-@media print{.alignment details>ul{display:block}}
-
-
-/* Operational Risk Alerts */
-.op-alert{border-left:4px solid;padding:12px 16px;margin:12px 0;border-radius:6px;font-size:13px;line-height:1.45}
-.op-alert-danger{border-color:#dc2626;background:#fef2f2;color:#7f1d1d}
-.op-alert-warning{border-color:#f59e0b;background:#fffbeb;color:#78350f}
-.op-alert-info{border-color:#0284c7;background:#f0f9ff;color:#0c4a6e}
-.op-alert-title{font-weight:700;margin-bottom:4px}
-
-/* Visual Rack Chassis */
-.rack-enclosure{background:#0f172a;border:2px solid #334155;border-radius:8px;padding:14px;margin:14px 0;color:#f8fafc}
-.rack-header{font-weight:700;color:#94a3b8;font-size:12px;margin-bottom:10px;display:flex;justify-content:space-between;border-bottom:1px solid #1e293b;padding-bottom:6px}
-.rack-slots{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px}
-.rack-card{min-width:130px;max-width:145px;background:#1e293b;border:1px solid #334155;border-radius:6px;padding:10px 8px;display:flex;flex-direction:column;justify-content:space-between;font-size:11px}
-.rack-card.is-cpu{border-top:4px solid #38bdf8;background:linear-gradient(180deg,#1e3a5f 0%,#1e293b 100%)}
-.rack-card.is-comm{border-top:4px solid #34d399;background:linear-gradient(180deg,#134e4a 0%,#1e293b 100%)}
-.rack-card.is-io{border-top:4px solid #94a3b8;background:linear-gradient(180deg,#334155 0%,#1e293b 100%)}
-.rack-slot-label{font-size:10px;font-weight:700;color:#94a3b8;margin-bottom:4px}
-.rack-slot-model{font-size:12px;font-weight:700;color:#f8fafc;word-break:break-all}
-.rack-slot-type{font-size:10px;color:#cbd5e1;margin:4px 0}
-.rack-slot-fw{font-size:10px;color:#94a3b8}
-.rack-led{display:inline-block;width:6px;height:6px;border-radius:50%;background:#4ade80;box-shadow:0 0 5px #4ade80;margin-right:4px}
-
-@media print{
-  body{background:#fff !important;padding:0}
-  .page{max-width:none;box-shadow:none;padding:0;margin:0}
-  .report-nav{display:none !important}
-  h2{page-break-before:always}
-  h2:first-of-type{page-break-before:avoid}
-  table,tr,td,th{page-break-inside:avoid}
-  .host{page-break-inside:avoid}
-  details>*{display:block}
-}
-"""
-
-
-# --------------------------------------------------------------------------
 # Sections
 # --------------------------------------------------------------------------
 
@@ -299,40 +179,94 @@ def _posture(counts):
     return "No findings among the checks that could be performed - see Coverage", "sev-info"
 
 
-def _render_executive_header(ctx, target, snapshot_timestamp):
+def _render_executive_header(ctx, target, snapshot_timestamp, data=(), *, generated=None):
     now = datetime.now().astimezone()
-    tz_name = now.strftime("%Z") or now.strftime("%z")
-    generated = now.strftime(f"%Y-%m-%d %H:%M ({tz_name})")
-
-    out = [
-        '<div class="exec-header">',
-        '<div class="exec-title">OT / ICS Cybersecurity Assessment Report</div>',
-        '<div class="exec-sub">Industrial Network Reconnaissance, Hardware Inventory &amp; Risk Audit</div>',
-        '<div class="exec-meta-grid">',
-        f'<div class="exec-meta-item"><span class="exec-meta-label">Target Scope</span><span class="exec-meta-val">{_e(target or "Subnet scan")}</span></div>',
-        f'<div class="exec-meta-item"><span class="exec-meta-label">Assessment Operator</span><span class="exec-meta-val">{_e(ctx.get("operator") or "Operator")}</span></div>',
-        f'<div class="exec-meta-item"><span class="exec-meta-label">Pacing Profile</span><span class="exec-meta-val">{_e((ctx.get("profile") or {}).get("name", "safe").capitalize())}</span></div>',
-        f'<div class="exec-meta-item"><span class="exec-meta-label">Generated Timestamp</span><span class="exec-meta-val">{_e(generated)}</span></div>',
-        '</div></div>',
+    generated = generated or now.strftime("%Y-%m-%d %H:%M") + f" ({now.strftime('%Z') or now.strftime('%z')})"
+    title = "OT / ICS Cybersecurity Assessment Report"
+    device = data[0] if len(data) == 1 else {}
+    profile = (ctx.get("profile") or {}).get("name")
+    acquisition = ("Scan profile", str(profile).capitalize() if profile else None)
+    if ctx.get("mode") == "passive":
+        acquisition = ("Acquisition", "Passive")
+    items = [
+        ("Target scope", target),
+        ("Operator", ctx.get("operator")),
+        acquisition,
+        ("Assessment finished", ctx["finished"]) if ctx.get("finished") else ("Snapshot", snapshot_timestamp),
     ]
+    out = ['<header class="exec-header">', f'<div class="kicker">{title}</div>']
+    if device:
+        out.append(f'<h1>{_e(device.get("model") or device.get("ip") or "Asset assessment")}</h1>')
+        subtitle = [device.get("vendor"), device.get("type"), "Firmware " + str(device.get("firmware") or "unknown")]
+    else:
+        out.append('<h1>Network assessment</h1>')
+        subtitle = ["Asset inventory", "Exposure review", "Evidence coverage"]
+    out.append('<div class="exec-sub">' + " &middot; ".join(_e(v) for v in subtitle if v) + '</div>')
+    out.append('<div class="exec-meta-grid">')
+    for label, value in items:
+        out.append(f'<div><span class="exec-meta-label">{label}</span>'
+                   f'<span class="exec-meta-val">{_e(value or "Not recorded")}</span></div>')
+    out.append(f'</div></header><div class="stamp">Report generated {_e(generated)}</div>')
     return "".join(out)
 
 
-def _render_nav_bar():
+def _render_nav_bar(segmentation=False):
+    links = [("exec", "Executive Summary"), ("methodology", "Scope & methods"),
+             ("inventory", "Asset inventory"), ("iec62443", "IEC 62443 evidence")]
+    if segmentation:
+        links.append(("segmentation", "Zones & conduits"))
+    links.extend([("remediation", "Remediation plan"), ("coverage", "Coverage & limits"),
+                  ("hosts", "Host findings"), ("changes", "Change review"), ("appendix", "Definitions")])
+    out = ['<nav class="report-nav" aria-label="Report sections"><div class="nav-brand">'
+           '<span class="mark" aria-hidden="true"></span>OT-RECON</div><div class="nav-links">']
+    numbering = {"exec": "01", "methodology": "02", "inventory": "03", "remediation": "04",
+                 "coverage": "05", "hosts": "06", "changes": "07", "appendix": "A"}
+    for key, label in links:
+        index = numbering.get(key, "+")
+        out.append(f'<a href="#section-{key}"><span>{index}</span>{_e(label)}</a>')
+    return "".join(out) + '</div><div class="nav-foot">Industrial security<br>Assessment report</div></nav>'
+
+
+def _overview(metrics, counts):
+    out = ['<div class="metrics">']
+    for number, label in metrics:
+        out.append(f'<div class="metric"><div class="tile-n">{_e(number)}</div>'
+                   f'<div class="tile-l">{_e(label)}</div></div>')
+    out.append('</div>')
+    total = sum(counts.values())
+    if total:
+        bands = [(name, css, counts[name]) for name, css in SEV_CLASS.items()]
+        other = total - sum(n for _, _, n in bands)
+        if other:
+            bands.append(("Unrated", "sev-info", other))
+        out.append('<div class="spectrum"><div class="spectrum-title">Findings by severity</div>'
+                   '<div class="sev-bar-container" aria-hidden="true">')
+        for _, css, n in bands:
+            if n:
+                out.append(f'<div class="sev-bar-seg {css}" style="flex:{n}"></div>')
+        out.append('</div><div class="legend">')
+        for label, css, n in bands:
+            out.append(f'<span><i class="{css}"></i>{label} <b>{n}</b></span>')
+        out.append('</div></div>')
+    return "".join(out)
+
+
+def _driver_card(host, driver):
+    basis = driver.get("detection")
+    explanation = {
+        "product_matched": "Product match. Verify the affected function and its configuration on this asset.",
+        "version_matched": "Firmware match. Verify the advisory prerequisites for this installation.",
+        "observed": "Observed during this assessment. Confirm whether the exposure is expected in this zone.",
+    }.get(basis, "Check the recorded evidence and applicability conditions.")
+    gap = ((host.get("coverage") or {}).get("gaps") or [None])[0]
+    warning = f'<p class="gap"><b>Coverage gap</b> &middot; {_e(gap)}</p>' if gap else ""
     return (
-        '<div class="report-nav">'
-        '<div class="nav-brand">OT-RECON &middot; ICS Assessment</div>'
-        '<div class="nav-links">'
-        '<a href="#section-exec">Executive Summary</a>'
-        '<a href="#section-methodology">Scope &amp; Methodology</a>'
-        '<a href="#section-inventory">Asset Inventory</a>'
-        '<a href="#section-iec62443">IEC 62443 evidence</a>'
-        '<a href="#section-segmentation">Zones &amp; Conduits</a>'
-        '<a href="#section-remediation">Remediation Plan</a>'
-        '<a href="#section-coverage">Coverage &amp; Limitations</a>'
-        '<a href="#section-hosts">Detailed Host Assessments</a>'
-        '<a href="#section-appendix">Appendix</a>'
-        '</div></div>'
+        '<div class="driver"><h3>Host triage score driver</h3>'
+        f'<strong>{_e(driver.get("finding"))}</strong>'
+        f'<p>{_e(explanation)}</p>{warning}'
+        f'<a href="#{_anchor(host.get("ip"))}">Inspect host evidence</a> &nbsp; '
+        '<a href="#section-remediation">Review actions</a> &nbsp; '
+        '<a href="#section-coverage">Check coverage</a></div>'
     )
 
 
@@ -340,8 +274,7 @@ def _section_summary(data, ctx):
     counts = _severity_counts(data)
     counts.update(f.get("severity") for f in ctx.get("segmentation_findings") or [])
     label, css = _posture(counts)
-    ot_hosts = sum(1 for h in data if h.get("type") not in (None, "Unknown"))
-    l1_hosts = sum(1 for h in data if _purdue_level(h.get("type"))[0].startswith("L1"))
+    classified = sum(1 for h in data if h.get("type") not in (None, "", "Unknown"))
     cov = (ctx.get("coverage") or {}).get("host_status_counts")
     gap_hosts = (cov.get("partial", 0) + cov.get("limited", 0)) if cov else None
 
@@ -350,6 +283,8 @@ def _section_summary(data, ctx):
 
     violations = (ctx.get("segmentation") or {}).get("violations") or len(
         (ctx.get("assurance") or {}).get("violations") or [])
+    if sum(counts.values()) and not any(counts[s] for s in SEVERITY_ORDER if s != "Info"):
+        out[1] = '<div class="posture sev-info">Informational or unrated findings</div>'
     if not data and not sum(counts.values()):
         out[1] = '<div class="posture">Insufficient evidence. No assets recorded.</div>'
     if violations and not sum(counts.values()):
@@ -362,8 +297,8 @@ def _section_summary(data, ctx):
         if sum(counts.values()):
             out[1] = f'<div class="posture {css}">Highest reported finding severity: ' + _e(
                 next((s for s in SEVERITY_ORDER if counts[s]), "unknown")) + '</div>'
-        out.append('<p>Host triage uses the highest eligible severity band. Finding totals also include '
-                   'items awaiting verification. Zero means no scored exposure. Check coverage and site impact.</p>')
+        out.append('<p>Host triage uses the highest eligible severity band. Finding totals include '
+                   'items awaiting verification. A zero score can reflect missing evidence.</p>')
         pending = [h for h in current if h["score_explanation"].get("review_count")]
         if pending:
             out.append('<h3>Pending verification outside host scores</h3><ul>')
@@ -372,33 +307,23 @@ def _section_summary(data, ctx):
                 out.append(f'<li><a href="#{_anchor(host["ip"])}">{_e(host["ip"])}</a> &middot; '
                            f'{_e(summary["review_count"])} pending, highest {_e(summary.get("review_peak"))}</li>')
             out.append("</ul>")
-    tiles = [
-        (len(data), "Hosts discovered"),
-        (ot_hosts, "OT assets identified"),
-        (counts["Critical"], "Critical findings"),
-        (counts["High"], "High findings"),
-        (counts["Medium"] + counts["Low"], "Medium / Low"),
-        ("n/a" if gap_hosts is None else gap_hosts, "Hosts with coverage gaps"),
-    ]
-    out.append('<table class="tiles"><tr>' + "".join(
-        f'<td><div class="tile-n">{_e(n)}</div><div class="tile-l">{_e(l)}</div></td>' for n, l in tiles
-    ) + '</tr></table>')
-
-    # Severity distribution bar
-    total_findings = sum(counts.values())
-    if total_findings > 0:
-        c_pct = (counts["Critical"] / total_findings) * 100
-        h_pct = (counts["High"] / total_findings) * 100
-        m_pct = (counts["Medium"] / total_findings) * 100
-        l_pct = (counts["Low"] / total_findings) * 100
-        out.append(
-            '<div class="sev-bar-container">'
-            f'<div class="sev-bar-seg sev-critical" style="width:{c_pct:.1f}%" title="Critical: {counts["Critical"]}"></div>'
-            f'<div class="sev-bar-seg sev-high" style="width:{h_pct:.1f}%" title="High: {counts["High"]}"></div>'
-            f'<div class="sev-bar-seg sev-medium" style="width:{m_pct:.1f}%" title="Medium: {counts["Medium"]}"></div>'
-            f'<div class="sev-bar-seg sev-low" style="width:{l_pct:.1f}%" title="Low: {counts["Low"]}"></div>'
-            '</div>'
-        )
+    coverage = (data[0].get("coverage") or {}).get("status") if len(data) == 1 else None
+    metrics = [(len(data), "Hosts discovered"), (classified, "Classified hosts"),
+               (sum(counts.values()), "Reported findings"),
+               (COVERAGE_LABEL[coverage], "Host coverage") if coverage in COVERAGE_LABEL else
+               (gap_hosts if gap_hosts is not None else "Unknown", "Hosts with gaps")]
+    single = len(data) == len(current) == 1
+    if single:
+        host = current[0]
+        score = host.get("risk_score")
+        metrics = [(f"{score}/100" if score is not None else "Unknown", "Host triage"),
+                   (sum(counts.values()), "Reported findings"),
+                   (host["score_explanation"].get("review_count", "Unknown"), "Pending verification"),
+                   (COVERAGE_LABEL.get(coverage, "Unknown"), "Host coverage")]
+    out.append(_overview(metrics, counts))
+    driver = _top_finding(current[0]) if single else None
+    if driver:
+        out.append(_driver_card(current[0], driver))
 
     # Purdue Model Distribution
     levels = Counter()
@@ -406,16 +331,16 @@ def _section_summary(data, ctx):
         p_name, _ = _purdue_level(h.get("type"))
         levels[p_name] += 1
 
-    out.append('<h3>Purdue Model Asset Hierarchy (ISA-95 Distribution)</h3>')
+    out.append('<details><summary>Purdue Model Asset Hierarchy &middot; inferred from device type</summary>')
     out.append('<div class="purdue-grid">')
     purdue_cards = [
         ("Level 1: Basic Control & Field", "PLCs, Safety Systems, Remote I/O",
          levels["L1: Basic Control (PLC)"] + levels["L1: Safety / SIS"] + levels["L1: Field Device / I/O"], "purdue-l1"),
-        ("Level 2: Supervisory Control", "Operator Panels, HMIs, SCADA",
+        ("Level 2: Supervisory Control", "Operator panels and HMIs",
          levels["L2: Supervisory (HMI)"], "purdue-l2"),
         ("Level 3: Operations Infrastructure", "Historians, Industrial Servers",
          levels["L3: Operations Infrastructure"], "purdue-l3"),
-        ("Level 0 / Unclassified Hosts", "IT-side & General Network Hosts",
+        ("Unclassified hosts", "No level assigned",
          levels["Unclassified / IT Host"], "purdue-na"),
     ]
     for p_title, p_desc, p_count, p_css in purdue_cards:
@@ -426,9 +351,9 @@ def _section_summary(data, ctx):
             f'<div class="purdue-card-desc">{_e(p_desc)}</div>'
             f'</div>'
         )
-    out.append('</div>')
+    out.append('</div></details>')
 
-    if gap_hosts:
+    if gap_hosts and not (driver and (current[0].get("coverage") or {}).get("gaps")):
         out.append(
             f'<div class="callout"><b>Read this with the Coverage section.</b> {gap_hosts} host(s) were only '
             f'partially or minimally assessed. For those hosts, <b>no finding does not mean no vulnerability</b> '
@@ -440,7 +365,7 @@ def _section_summary(data, ctx):
     if current and len(current) != len(data):
         out.append('<p class="gap">Multiple score models. Ranking shows host-triage-v1 only.</p>')
     ranked = [h for h in _sorted_hosts(current or data) if (h.get("risk_score") or 0) > 0][:5]
-    if ranked:
+    if ranked and not single:
         out.append('<h3>Highest host triage scores before segmentation</h3><table class="data"><tr><th>Host</th><th>Type</th>'
                    '<th>Vendor / Model</th><th>Score</th><th>Top finding</th></tr>')
         for h in ranked:
@@ -496,7 +421,7 @@ def _section_methodology(ctx):
                 ("UDP scanned", f'yes ({ctx.get("udp_ports")})' if ctx.get("udp_scanned") else "no"),
                 ("NVD enrichment setting", "enabled" if ctx.get("cve_live") else "disabled (local database only)"),
                 ("Deep OT inspection", "enabled (CIP backplane, S7comm keyswitch/SZL, Modbus MEI)" if ctx.get("deep_inspection") else "disabled (standard fingerprinting)"),
-                ("Started / finished (UTC)", f'{ctx.get("started")} / {ctx.get("finished")}'),
+                ("Started / finished (as recorded)", f'{ctx.get("started")} / {ctx.get("finished")}'),
                 ("Operator", ctx.get("operator")),
                 ("OT-Recon / Nmap", f'{ctx.get("tool_version")} / {ctx.get("nmap_version") or "unknown"}'),
                 ("Commands executed", ctx.get("commands_run")),
@@ -703,7 +628,7 @@ def _section_coverage(data, ctx):
     else:
         counts = scov.get("host_status_counts", {})
         out.append('<p>' + " &nbsp; ".join(
-            f'{_badge(COVERAGE_LABEL[k], COVERAGE_CLASS[k])} {counts.get(k, 0)}'
+            f'{_badge(COVERAGE_LABEL[k], COVERAGE_CLASS[k])} {_e(counts.get(k, 0))}'
             for k in ("full", "partial", "limited", "n/a")) + '</p>')
         if scov.get("gaps"):
             out.append("<h3>Scan-wide gaps</h3><ul>" + "".join(
@@ -762,6 +687,7 @@ def _render_visual_chassis(h):
         f'<span><b>Modular Chassis Rack:</b> {_e(h.get("model", "Chassis Adapter"))} ({_e(h.get("ip"))})</span>',
         f'<span>{len(chassis)} Module(s) Enumerated</span>',
         '</div>',
+        '<p class="small">Only enumerated modules are shown. Slot occupancy elsewhere and module health remain unknown.</p>',
         '<div class="rack-slots">',
     ]
 
@@ -776,7 +702,7 @@ def _render_visual_chassis(h):
         out.append(
             f'<div class="rack-card {card_class}">'
             f'<div>'
-            f'<div class="rack-slot-label"><span class="rack-led"></span>SLOT {m.get("slot", 0)} '
+            f'<div class="rack-slot-label">SLOT {_e(m.get("slot", "-"))} '
             f'<span class="badge {badge_css}">{badge_text}</span></div>'
             f'<div class="rack-slot-model">{_e(m.get("model", "-"))}</div>'
             f'<div class="rack-slot-type">{_e(m.get("device_type", "-"))}</div>'
@@ -968,7 +894,7 @@ def _render_host(h):
             row_style = ' style="background:#f0f7fc;font-weight:600"' if is_cpu else ''
             cpu_badge = ' <span class="badge sev-low">CPU</span>' if is_cpu else ''
             out.append(
-                f'<tr{row_style}><td>Slot {m.get("slot", 0)}</td>'
+                f'<tr{row_style}><td>Slot {_e(m.get("slot", "-"))}</td>'
                 f'<td>{_e(m.get("model", "-"))}{cpu_badge}</td>'
                 f'<td>{_e(m.get("device_type", "-"))}</td>'
                 f'<td>{_e(m.get("firmware", "-"))}</td></tr>'
@@ -977,7 +903,10 @@ def _render_host(h):
 
     services = h.get("services") or h.get("ot_ports") or []
     if services:
-        out.append('<table class="data"><tr><th>Port</th><th>State</th><th>Protocol</th><th>Category</th>'
+        out.append('<h3>Service observations</h3>'
+                   '<p class="small">Filtered ports do not confirm a service. Authentication assumptions '
+                   'are protocol defaults, not verified access settings.</p>'
+                   '<table class="data"><tr><th>Port</th><th>State</th><th>Protocol</th><th>Category</th>'
                    '<th>Authentication assumption (unverified)</th></tr>' + "".join(
             f'<tr><td>{_e(s.get("port"))}/{_e(s.get("transport", "tcp"))}</td><td>{_e(s.get("state"))}</td>'
             f'<td>{_e(s.get("protocol") or s.get("service") or "-")}</td><td>{_e(s.get("category") or "-")}</td>'
@@ -1000,7 +929,9 @@ def _render_host(h):
             "unknown": "det",
             "not_applicable": "cov-full",
         }
-        out.append("<h3>CVE Applicability Preconditions</h3>")
+        out.append("<h3>CVE Applicability Preconditions</h3>"
+                   '<p class="small">Verdicts reflect recorded rule conditions. A confirmed match alone '
+                   'does not establish exploitability or feature access.</p>')
         out.append('<table class="data"><tr><th>CVE</th><th>Verdict</th><th>Confidence</th><th>Preconditions (vendor / model / port / evidence / firmware)</th></tr>')
         for item in app_items:
             v = item.get("status", "unknown")
@@ -1108,7 +1039,10 @@ def _section_changes(diff, previous_timestamp):
         out[0] = '<h2 id="section-changes">7. Change review</h2>'
         out.append(_review_table(diff["reviewed_drift"]))
     out.append(f'<p class="muted">Compared with the scan from {_e(previous_timestamp or "an earlier run")}.</p>')
-    for reason in diff.get("limitations", []):
+    if any("Target scope" in reason for reason in diff.get("limitations", [])):
+        out.append('<div class="callout"><b>Scope may differ.</b> Compare matching targets and exclusions '
+                   'before treating a newly observed or missing host as an asset change.</div>')
+    for reason in dict.fromkeys(diff.get("limitations", [])):
         out.append(f"<p><b>Limited comparison:</b> {_e(reason)}</p>")
     if diff.get("assurance"):
         out.append(f'<p>{_e(assurance.summary(diff["assurance"]))}</p>')
@@ -1171,7 +1105,8 @@ def _section_appendix():
         'not run. <b>Limited</b>: OT services present but nothing authoritative was learned. '
         '<b>No OT services</b>: OT checks do not apply.</td></tr>'
         '<tr><td>Purdue Model (ISA-95)</td><td><b>Level 1</b>: Basic control (PLCs, SIS, Remote I/O). '
-        '<b>Level 2</b>: Area supervisory (HMIs, SCADA). <b>Level 3</b>: Operations infrastructure (Historians, Engineering).</td></tr>'
+        '<b>Level 2</b>: Area supervisory (HMIs). <b>Level 3</b>: Operations infrastructure '
+        '(historians, SCADA servers and workstations). Confirm actual placement with site engineering.</td></tr>'
         '<tr><td>IEC 62443 Alignment</td><td>Review topics only. Formal assessment requires the applicable system scope, site records and controls.</td></tr>'
         '</table>'
         '<h3>Limitations</h3><p class="small">Results reflect the network as reachable from the scanning host at the '
@@ -1191,8 +1126,6 @@ def render_html(data, scan_ctx=None, diff=None, previous_timestamp=None, snapsho
     target = ctx.get("target")
 
     body = [
-        _render_nav_bar(),
-        _render_executive_header(ctx, target, snapshot_timestamp),
         _section_summary(data, ctx),
         _section_methodology(scan_ctx),
         _section_inventory(data),
@@ -1203,9 +1136,24 @@ def render_html(data, scan_ctx=None, diff=None, previous_timestamp=None, snapsho
         _section_hosts(data),
         _section_changes(diff, previous_timestamp),
         _section_appendix(),
+    ]
+    return _document(target, _render_nav_bar(bool(ctx.get("segmentation"))),
+                     _render_executive_header(ctx, target, snapshot_timestamp, data), body)
+
+
+def _document(target, navigation, header, sections):
+    body = [navigation, "<main>", header]
+    for section in sections:
+        if section:
+            # The report markup is trusted here. Device strings have already been escaped.
+            section = section.replace("<table ", '<div class="scroll" tabindex="0"><table ')
+            section = section.replace("</table>", "</table></div>")
+            body.append("<section>" + section + "</section>")
+    body.extend([
         '<div class="footer">Generated by OT-Recon. Contains industrial asset and security vulnerability data &mdash; '
         'handle in strict accordance with your organisation\'s cybersecurity data classification policy.</div>',
-    ]
+        '</main>',
+    ])
 
     return (
         '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
