@@ -214,10 +214,12 @@ def _render_executive_header(ctx, target, snapshot_timestamp, data=(), *, genera
     return "".join(out)
 
 
-def _render_nav_bar(segmentation=False, show_changes=True):
+def _render_nav_bar(segmentation=False, show_changes=True, controllers=False):
     links = [("exec", "Executive Summary"), ("methodology", "Scope & methods"),
              ("inventory", "Asset inventory"), ("evidence", "Evidence & reviews"),
              ("iec62443", "IEC 62443 evidence")]
+    if controllers:
+        links.insert(1, ("controllers", "Controller identity"))
     if segmentation:
         links.append(("segmentation", "Zones & conduits"))
     links.extend([("remediation", "Remediation plan"), ("coverage", "Coverage & limits"),
@@ -386,6 +388,148 @@ def _section_summary(data, ctx, review=None):
                 f'<td>{_sev_badge(top["severity"]) if top else ""} {_e(top["finding"][:140]) if top else "-"}</td></tr>'
             )
         out.append("</table>")
+    return "".join(out)
+
+
+_CONTROLLER_TYPES = {"plc", "safety plc", "pac", "rtu", "controller", "safety controller",
+                     "programmable logic controller", "programmable automation controller",
+                     "remote terminal unit"}
+_COMPONENT_KINDS = {"cpu": "CPU", "bootloader": "Bootloader", "runtime": "Runtime",
+                    "module": "Module", "hardware": "Hardware", "software": "Software", "service": "Service"}
+
+
+def _controller_record(host, items):
+    def classified(value):
+        return str(value or "").strip().casefold() in _CONTROLLER_TYPES
+
+    return (classified(host.get("type")) or classified(host.get("device_type"))
+            or any(item["kind"] == "cpu" or
+                   (item["kind"] == "module" and classified(item["fields"].get("device_type")))
+                   for item in items))
+
+
+def _component_order(item):
+    slot = re.fullmatch(r"slot\.([0-9]+)", item["id"])
+    return (list(_COMPONENT_KINDS).index(item["kind"]), int(slot[1]) if slot else -1, item["id"])
+
+
+def _component_summary(inventory):
+    items = inventory.get("items", [])
+    out = []
+    if inventory.get("truncated"):
+        out.append('<p class="gap">Component evidence truncated. This list is incomplete.</p>')
+    if inventory.get("unresolved"):
+        out.append('<p class="gap">Unresolved: ' + _e(", ".join(inventory["unresolved"])) + '</p>')
+    if not items:
+        return "".join(out) + '<p class="muted">No component records available.</p>'
+    out.append('<table class="data component-summary"><tr><th>Component</th><th>Identity</th>'
+               '<th>Revision / version</th><th>Sources</th></tr>')
+    for item in sorted(items, key=_component_order):
+        kind, key = item["kind"], item["id"]
+        label = _COMPONENT_KINDS[kind]
+        if kind == "module" and re.fullmatch(r"slot\.[0-9]+", key):
+            label = "Slot " + key[5:]
+        elif (kind, key) == ("hardware", "endpoint"):
+            label = "Endpoint"
+        identity, versions = [], []
+        for field in components.FIELDS:
+            values = item["conflicts"].get(field)
+            value = item["fields"].get(field)
+            if not values and not value:
+                continue
+            group = versions if field in ("firmware", "version", "hardware_revision", "build") else identity
+            caption = field.replace("_", " ").capitalize()
+            if values:
+                group.append(f'<span class="gap">{caption} conflict: {_e(" / ".join(values))}</span>')
+            else:
+                group.append(f'<span class="muted">{caption}</span> {_e(value)}')
+        sources = sorted({row["source"] for row in item["sources"]})
+        out.append(f'<tr><td><b>{_e(label)}</b><br><code>{_e(key)}</code></td>'
+                   f'<td>{"<br>".join(identity) or "&mdash;"}</td>'
+                   f'<td>{"<br>".join(versions) or "&mdash;"}</td>'
+                   f'<td class="small">{_e(", ".join(sources))}</td></tr>')
+    out.append('</table>')
+    return "".join(out)
+
+
+def _controller_facts(host, asset):
+    facts = [("Coverage", COVERAGE_LABEL.get(asset["coverage"], "Unknown"))]
+    for field, label in (("zone", "Zone"), ("component_name", "Component name"), ("mlfb", "MLFB"),
+                         ("s7_memory_card_serial_number", "Memory card serial"),
+                         ("rockwell_keyswitch", "Keyswitch"), ("cip_device_state", "Device state"),
+                         ("protection_level", "Reported protection")):
+        value = "Disputed" if field in asset["conflicts"] else host.get(field)
+        if value is not None and value != "":
+            facts.append((label, value))
+    statuses = host.get("s7_szl_status") or {}
+    if statuses or host.get("keyswitch_mode"):
+        if "0x0424" in statuses:
+            state = "Disputed" if "s7_cpu_state" in asset["conflicts"] else s7_cpu_state(host)
+            facts.append(("CPU state at last reported transition", state or "Not established"))
+        selector = "Disputed" if "keyswitch_mode" in asset["conflicts"] else host.get("keyswitch_mode")
+        facts.append(("Physical selector", selector or "Not assessed"))
+        status = statuses.get("0x0232")
+        if status and status != "ok":
+            facts.append(("Protection reply", s7_protection_reply_detail(host, str(status).replace("_", " "))))
+    return facts
+
+
+def _controller_card(host, asset, inventory, index):
+    ip = asset["ip"]
+    kind = asset["type"] or "Unknown"
+    classification = "Inferred" if host.get("evidence_based") is False else (
+        "Evidence based" if host.get("evidence_based") is True else "Recorded")
+    method = str(host.get("detection_method") or "").replace("_", " ")
+    confidence = host.get("confidence")
+    details = [classification, method, f"Confidence: {confidence}" if confidence else ""]
+    out = [f'<article id="controller-{index}" class="controller"><div class="controller-head">'
+           f'<div><h3>{_e(ip)} &middot; {_e(kind)}</h3>'
+           f'<span class="small">{" &middot; ".join(_e(v) for v in details if v)}</span></div>'
+           f'<a href="#{_anchor(ip)}">Host evidence &rarr;</a></div>',
+           '<dl class="identity-grid">']
+    for field, label in (("vendor", "Vendor"), ("model", "Endpoint model"), ("firmware", "Endpoint firmware"),
+                         ("serial_number", "Serial number"), ("mac", "MAC address")):
+        attr = asset["attributes"][field]
+        state = attr["state"]
+        value = attr["value"] or "Unknown"
+        if state == "conflict":
+            value = "Disputed"
+        sources = sorted({str(row["source"]) for row in attr["evidence"] if row["source"]})
+        provenance = " &middot; ".join(_e(v) for v in [state.capitalize(), *sources])
+        out.append(f'<div><dt>{label}</dt><dd>{_e(value)}</dd>'
+                   f'<dd class="identity-{_e(state)}">{provenance}</dd></div>')
+    out.append('</dl>')
+    if asset["conflicts"]:
+        out.append('<p class="gap"><b>Review conflicting evidence</b> &middot; '
+                   + _e(", ".join(asset["conflicts"])) + '</p>')
+
+    out.append('<dl class="controller-facts">')
+    for label, value in _controller_facts(host, asset):
+        out.append(f'<div><dt>{label}</dt><dd>{_e(value)}</dd></div>')
+    out.append('</dl>')
+    out.append(_component_summary(inventory))
+    out.append('</article>')
+    return "".join(out)
+
+
+def _section_controllers(data, review):
+    records = []
+    for index, host in enumerate(data):
+        inventory = components.inventory(host) or {}
+        if _controller_record(host, inventory.get("items", [])):
+            records.append((host, review["assets"][index], inventory, index))
+    if not records:
+        return ""
+    records.sort(key=lambda record: _host_order(record[0]))
+    out = ['<h2 id="section-controllers">Controller identity &amp; components</h2>',
+           '<p class="small">Endpoint values describe the network identity. CPU, runtime and slot versions '
+           'belong to their respective components. Only recorded observations are shown.</p>']
+    if len(records) > 1:
+        out.append('<div class="controller-index">')
+        for _, asset, _, index in records:
+            out.append(f'<a href="#controller-{index}">{_e(asset["ip"])}</a>')
+        out.append('</div>')
+    out.extend(_controller_card(*record) for record in records)
     return "".join(out)
 
 
@@ -1107,8 +1251,9 @@ def _render_host(h, decisions=None):
                       '<th>First seen (UTC)</th><th>Last seen (UTC)</th></tr>')
             for field, rows in sorted(observations.items()):
                 for row in rows:
-                    cells = (field, h.get(field) or "-", row["value"], source_label(row), row["kind"],
-                             row["count"], row.get("first_seen") or "-", row.get("last_seen") or "-")
+                    source = source_label(row) if row.get("source") else "-"
+                    cells = (field, h.get(field) or "-", row.get("value", "-"), source, row.get("kind", "-"),
+                             row.get("count", "-"), row.get("first_seen") or "-", row.get("last_seen") or "-")
                     ev.append("<tr>" + "".join(f"<td>{_e(cell)}</td>" for cell in cells) + "</tr>")
             ev.append("</table>")
         if evidence:
@@ -1285,8 +1430,10 @@ def render_html(data, scan_ctx=None, diff=None, previous_timestamp=None, snapsho
     if review is None:
         review = quality.assess({"hosts": data, "scan": ctx})
         review["journal_error"] = "Standalone rendering. Local decisions were not loaded."
+    controllers = _section_controllers(data, review)
     body = [
         _section_summary(data, ctx, review),
+        controllers,
         _section_methodology(scan_ctx),
         _section_inventory(data),
         _section_evidence(review),
@@ -1298,7 +1445,7 @@ def render_html(data, scan_ctx=None, diff=None, previous_timestamp=None, snapsho
         _section_changes(diff, previous_timestamp, comparison) if show_changes else "",
         _section_appendix(),
     ]
-    return _document(target, _render_nav_bar(bool(ctx.get("segmentation")), show_changes),
+    return _document(target, _render_nav_bar(bool(ctx.get("segmentation")), show_changes, bool(controllers)),
                      _render_executive_header(ctx, target, snapshot_timestamp, data), body)
 
 
