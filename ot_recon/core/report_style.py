@@ -132,8 +132,15 @@ body{font-size:14px}main{padding:12px}.exec-header,section{padding:18px 15px}
 h2{font-size:19px}.tile-n{font-size:26px}.legend{gap:6px 12px}
 .kv td:first-child{width:38%;min-width:0}.kv td{padding:8px}
 .data:not(.kv){min-width:550px}.scroll{max-width:100%}details{padding:10px}}
+.page.brief{display:block;max-width:1080px}
+.brief li{padding:5px 0 5px 6px}
+.brief li::marker{color:#14665f;font-weight:750}
+.brief ol{padding-left:22px;margin-bottom:0}
+.brief section p:last-child{margin-bottom:0}
 @page{size:A4 landscape;margin:13mm}
+@page executive{size:A4 portrait;margin:14mm}
 @media print{
+.brief{page:executive}.brief section{break-inside:avoid}.brief li{padding:2px}
 body,.page,main,section,.scroll,pre{display:block;background:white;margin:0;padding:0;border:0;max-height:none;overflow:visible}
 body{font-size:10pt;color:#172c31}.report-nav{display:none}
 .exec-header{border:1px solid #426368;padding:14px;background:white}

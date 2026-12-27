@@ -40,12 +40,14 @@ def test_active_scan_writes_matching_json_html_and_history(tmp_path, monkeypatch
     html_files = list(output.glob("report_*.html"))
     snapshots = history_module.list_snapshots(history_dir=output / "history")
     assert len(json_files) == 1
-    assert len(html_files) == 1
+    assert set(html_files) == {json_files[0].with_suffix(ext) for ext in (".html", ".executive.html")}
     assert len(snapshots) == 1
 
     payload = json.loads(json_files[0].read_text(encoding="utf-8"))
     snapshot = history_module.load_snapshot(snapshots[0])
-    html = html_files[0].read_text(encoding="utf-8")
+    html = json_files[0].with_suffix(".html").read_text(encoding="utf-8")
+    brief = json_files[0].with_suffix(".executive.html").read_text(encoding="utf-8")
+    assert "Executive brief" in brief and "10.0.0.1" not in brief
 
     host = payload["hosts"][0]
     assert host["ip"] == "10.0.0.1"
@@ -82,12 +84,14 @@ def test_passive_capture_writes_matching_json_html_and_history(tmp_path, monkeyp
     html_files = list(output.glob("report_*.html"))
     snapshots = history_module.list_snapshots(history_dir=output / "history")
     assert len(json_files) == 1
-    assert len(html_files) == 1
+    assert set(html_files) == {json_files[0].with_suffix(ext) for ext in (".html", ".executive.html")}
     assert len(snapshots) == 1
 
     payload = json.loads(json_files[0].read_text(encoding="utf-8"))
     snapshot = history_module.load_snapshot(snapshots[0])
-    html = html_files[0].read_text(encoding="utf-8")
+    html = json_files[0].with_suffix(".html").read_text(encoding="utf-8")
+    brief = json_files[0].with_suffix(".executive.html").read_text(encoding="utf-8")
+    assert "Passive observation" in brief and "192.168.10.5" not in brief
 
     host = payload["hosts"][0]
     assert host["ip"] == "192.168.10.5"

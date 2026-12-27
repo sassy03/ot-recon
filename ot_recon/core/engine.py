@@ -35,7 +35,7 @@ from ot_recon.core.jobs import JobResult
 from ot_recon.core.netutils import get_local_ips
 from ot_recon.core.parser import parse_results
 from ot_recon.core.paths import AUDIT_DIR, OUTPUT_DIR
-from ot_recon.core.report_html import export_html, render_asset_timeline
+from ot_recon.core.report_html import available_report_path, executive_path, export_html, render_asset_timeline
 from ot_recon.core.risk import assess_risk
 from ot_recon.core.scanner import (
     clear_artifacts, discover_hosts, get_nmap_version, scan_live_hosts,
@@ -253,13 +253,13 @@ def resolve_output_base(base, extensions):
     stem = base.stem if base.suffix in extensions else (base.name if not base.suffix else base.stem)
     base_candidate = parent / stem
 
-    if not any((base_candidate.with_suffix(ext)).exists() for ext in extensions):
+    if not any(Path(str(base_candidate) + ext).exists() for ext in extensions):
         return base_candidate
 
     counter = 1
     while True:
         candidate = parent / f"{stem}_{counter}"
-        if not any((candidate.with_suffix(ext)).exists() for ext in extensions):
+        if not any(Path(str(candidate) + ext).exists() for ext in extensions):
             return candidate
         counter += 1
 
@@ -488,7 +488,7 @@ def _export_inventory(data, scan_ctx, out_format, args, outfile=None, keep_snaps
     if out_format in ("csv", "all"):
         active_exts.append(".csv")
     if out_format in ("html", "all"):
-        active_exts.append(".html")
+        active_exts.extend((".html", ".executive.html"))
 
     if active_exts:
         base = resolve_output_base(base, tuple(active_exts))
@@ -518,7 +518,7 @@ def _export_inventory(data, scan_ctx, out_format, args, outfile=None, keep_snaps
         _log(job, f"[-] Could not compare snapshots: {e}")
 
     if out_format in ("json", "all"):
-        path = base.with_suffix(".json")
+        path = Path(str(base) + ".json")
         report_ctx = scan_ctx
         if diff and diff.get("reviewed_drift"):
             report_ctx = dict(scan_ctx, change_review=diff["reviewed_drift"])
@@ -526,16 +526,17 @@ def _export_inventory(data, scan_ctx, out_format, args, outfile=None, keep_snaps
         _written("json", path)
 
     if out_format in ("csv", "all"):
-        path = base.with_suffix(".csv")
+        path = Path(str(base) + ".csv")
         export_csv(data, path)
         _written("csv", path)
 
     if out_format in ("html", "all"):
-        path = base.with_suffix(".html")
-        export_html(data, path, scan_ctx=scan_ctx,
+        path = Path(str(base) + ".html")
+        export_html(data, path, scan_ctx=scan_ctx, executive=True,
                     diff=diff, previous_timestamp=prev_ts, comparison=comparison,
                     review=report_context.review({"hosts": data, "scan": scan_ctx}))
         _written("html", path)
+        _written("executive_html", executive_path(path))
 
     if not getattr(args, "no_history", False):
         snap_path = history.save_snapshot(data, meta=scan_ctx, keep=keep_snapshots)
@@ -1049,23 +1050,26 @@ def report_job(args, job):
         diff, prev_ts, comparison = report_context.automatic(snap, path)
 
     base = Path(args.out) if args.out else OUTPUT_DIR / "report.html"
-    out = unique_path(base)
+    out = available_report_path(base)
     out.parent.mkdir(parents=True, exist_ok=True)
 
     hosts = [components.view(host) for host in hosts]
-    export_html(hosts, out, scan_ctx=scan_ctx, diff=diff,
+    export_html(hosts, out, scan_ctx=scan_ctx, diff=diff, executive=True,
                 previous_timestamp=prev_ts, snapshot_timestamp=snap.get("timestamp"),
                 comparison=comparison, show_changes=not args.no_diff, review=report_context.review(snap, path))
     job.artifact("html", str(out))
+    job.artifact("executive_html", str(executive_path(out)))
 
     return JobResult(command="report",
-                     data={"path": str(out), "snapshot": str(path), "hosts": len(hosts),
+                     data={"path": str(out), "executive_path": str(executive_path(out)),
+                           "snapshot": str(path), "hosts": len(hosts),
                            "component_hosts": [{"ip": h["ip"], "component_inventory": h["component_inventory"]}
                                                for h in hosts if h.get("component_inventory")],
                            "protocol_hosts": [{"ip": h["ip"], "protocol_evidence": h["protocol_evidence"]}
                                               for h in hosts if h.get("protocol_evidence")],
                            "iec62443": iec62443.assess(hosts, scan_ctx)},
-                     artifacts=[{"kind": "html", "path": str(out)}],
+                     artifacts=[{"kind": "html", "path": str(out)},
+                                {"kind": "executive_html", "path": str(executive_path(out))}],
                      output_format="html")
 
 
@@ -1076,10 +1080,12 @@ def demo_job(args, job):
     out = getattr(args, "out", None) or OUTPUT_DIR / "demonstration_ot_recon_report.html"
     path, hosts, _scan_ctx = demo.generate_demo_report(str(out))
     job.artifact("html", str(path))
+    job.artifact("executive_html", str(executive_path(path)))
     job.log(f"[+] Demonstration report written to {path} ({len(hosts)} synthetic asset(s))")
 
     return JobResult(command="demo",
-                     data={"path": str(path), "hosts": len(hosts),
+                     data={"path": str(path), "executive_path": str(executive_path(path)), "hosts": len(hosts),
                            "iec62443": iec62443.assess(hosts, _scan_ctx)},
-                     artifacts=[{"kind": "html", "path": str(path)}],
+                     artifacts=[{"kind": "html", "path": str(path)},
+                                {"kind": "executive_html", "path": str(executive_path(path))}],
                      output_format="html")

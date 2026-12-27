@@ -96,13 +96,16 @@ def test_scan_scope_audit_and_exports(scan, source):
     assert not engine.scan_live_hosts.call_args.kwargs["udp"]
     assert not engine.runner.run.called
     output = engine.OUTPUT_DIR
-    recorded = json.loads(next(output.glob("report_*.json")).read_text())
+    report = next(output.glob("report_*.json"))
+    recorded = json.loads(report.read_text())
     snapshot = history.load_snapshot(history.list_snapshots()[-1])
     assert snapshot["hosts"][0]["protocol_evidence"] == recorded["hosts"][0]["protocol_evidence"]
     with next(output.glob("report_*.csv")).open() as stream:
         row, = csv.DictReader(stream)
     assert json.loads(row["protocol_evidence"]) == host["protocol_evidence"]
-    html = next(output.glob("report_*.html")).read_text(encoding="utf8")
+    html = report.with_suffix(".html").read_text(encoding="utf8")
+    brief = report.with_suffix(".executive.html").read_text(encoding="utf8")
+    assert "Imported IP match" not in brief and "img src=x" not in brief
     assert "Imported IP match" in html and "&lt;img src=x&gt;" in html
     audit = engine.Path(result.data["scan"]["audit_log"]).read_text()
     assert "snmp_inventory_import" in audit and "sysDescr" not in audit

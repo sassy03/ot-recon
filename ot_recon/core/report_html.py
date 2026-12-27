@@ -17,7 +17,9 @@ import html
 import json
 import re
 from collections import Counter
+from contextlib import contextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 
 from ot_recon.core import applicability, assurance, components, dispositions, iec62443, quality
 from ot_recon.core.coverage import cve_lines, cve_source, finding_for_display, nvd_basis
@@ -1449,7 +1451,9 @@ def render_html(data, scan_ctx=None, diff=None, previous_timestamp=None, snapsho
                      _render_executive_header(ctx, target, snapshot_timestamp, data), body)
 
 
-def _document(target, navigation, header, sections):
+def _document(target, navigation, header, sections, *, executive=False):
+    title = "OT Executive Brief" if executive else "OT Network Assessment"
+    layout = "page brief" if executive else "page"
     body = [navigation, "<main>", header]
     for section in sections:
         if section:
@@ -1468,18 +1472,147 @@ def _document(target, navigation, header, sections):
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         # Belt and braces: the page has no scripts, and this forbids any.
         '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">'
-        f'<title>OT Network Assessment{" - " + _e(target) if target else ""}</title>'
-        f'<style>{CSS}</style></head><body><div class="page">' + "".join(body) + "</div></body></html>"
+        f'<title>{title}{" - " + _e(target) if target else ""}</title>'
+        f'<style>{CSS}</style></head><body><div class="{layout}">' + "".join(body) + "</div></body></html>"
     )
 
 
+def executive_path(path):
+    path = Path(path)
+    return path.with_name(path.stem + ".executive.html")
+
+
+def available_report_path(path):
+    """Keep the engineering file and its executive companion on one revision."""
+    path = candidate = Path(path)
+    revision = 0
+    while candidate.exists() or executive_path(candidate).exists():
+        revision += 1
+        candidate = path.with_name(f"{path.stem}_{revision}{path.suffix}")
+    return candidate
+
+
+def _brief_changes(diff, previous_timestamp, comparison):
+    heading = '<h2>Change review</h2>'
+    if diff is None:
+        return heading + '<p>No comparison available. Change status is unknown.</p>'
+    baseline = "Explicit" if (comparison or "").startswith("Explicit") else "Previous"
+    lines = [heading, f'<p>{baseline} assessment &middot; {_e(previous_timestamp or "Date unavailable")}</p>']
+    if diff.get("limitations") or "legacy" in (comparison or "").lower():
+        lines.append('<p class="gap">Limited comparison. Verify scope and collection differences '
+                     'before acting on these counts.</p>')
+    labels = (("new_hosts", "newly observed"), ("host_changes", "changed"),
+              ("unobserved_hosts", "unobserved"), ("removed_hosts", "reported removed"))
+    lines.append('<p>Assets &middot; ' + ' &middot; '.join(
+        f'{len(diff.get(key) or [])} {label}' for key, label in labels) + '</p>')
+    if diff.get("assurance"):
+        lines.append('<p>See the engineering report for the policy comparison.</p>')
+    approvals = (diff.get("reviewed_drift") or {}).get("review")
+    if approvals:
+        lines.append(f'<p>Approved baseline events &middot; {_e(approvals["pending"])} pending '
+                     f'&middot; {_e(approvals["acknowledged"])} acknowledged</p>')
+    return "".join(lines)
+
+
+def render_executive_html(data, scan_ctx=None, diff=None, previous_timestamp=None, snapshot_timestamp=None,
+                          *, comparison=None, show_changes=True, review=None):
+    """Project aggregate evidence only. Never embed the engineering DOM or free-text findings."""
+    ctx = scan_ctx or {}
+    if review is None:
+        review = quality.assess({"hosts": data, "scan": ctx})
+    counts = _severity_counts(data)
+    counts.update(f.get("severity") for f in ctx.get("segmentation_findings") or [])
+    high = counts["Critical"] + counts["High"]
+    coverage = review["coverage"]
+    gaps = coverage["partial"] + coverage["limited"]
+    conflicts = review["conflicted_hosts"]
+    violations = (ctx.get("segmentation") or {}).get("violations") or len(
+        (ctx.get("assurance") or {}).get("violations") or [])
+    synthetic = " &middot; Synthetic demonstration" if ctx.get("synthetic") else ""
+    date = ctx.get("finished") or snapshot_timestamp or "Date unavailable"
+    header = (f'<header class="exec-header"><div class="kicker">OT-Recon / Executive brief{synthetic}</div>'
+              '<h1>Operational technology assessment</h1>'
+              f'<div class="exec-sub">{_e(date)} &middot; '
+              f'{"Passive observation" if ctx.get("mode") == "passive" else "Asset assessment"}</div></header>')
+    metrics = [(len(data), "Assets recorded"), (sum(counts.values()), "Reported findings"),
+               (high, "Critical or high"), (conflicts, "Assets with conflicts")]
+    controllers = sum(_controller_record(h, (components.inventory(h) or {}).get("items", [])) for h in data)
+    summary = ('<h2>Assessment overview</h2>'
+               f'<p>Assets with controller evidence &middot; {controllers} of {len(data)}</p>'
+               + _overview(metrics, counts)
+               + '<p class="small">Reported severities include unverified findings and retain the original '
+                 'ratings after review. Counts do not measure business impact or prove compliance.</p>')
+    actions = []
+    if not data:
+        actions.append("No assets recorded. Verify assessment scope and collection before drawing conclusions.")
+    if high:
+        actions.append("Have engineering check critical and high findings against operator decisions, "
+                       "then agree on owners and safe maintenance windows for confirmed exposures.")
+    if violations:
+        actions.append(f'Review recorded segmentation violations with network owners ({_e(violations)} recorded).')
+    evidence = ['<h2>Evidence and operator review</h2>',
+                f'<p>Asset coverage &middot; {coverage["full"]} full &middot; {gaps} partial or limited '
+                f'&middot; {coverage["unknown"]} unknown &middot; {coverage["n/a"]} not applicable</p>']
+    if review["gaps"]:
+        evidence.append(f'<p>Assessment-wide evidence gaps &middot; {len(review["gaps"])}</p>')
+    if not review["scan_coverage_recorded"]:
+        evidence.append('<p>Assessment-wide coverage was not recorded.</p>')
+    if gaps or coverage["unknown"] or review["gaps"] or not review["scan_coverage_recorded"] or any(
+            asset["gaps"] for asset in review["assets"]):
+        actions.append("Resolve collection gaps or document limitations before accepting residual risk.")
+    if conflicts:
+        actions.append("Reconcile conflicting asset evidence before approving device-specific changes.")
+    if review.get("findings") is None:
+        evidence.append('<p>Operator decisions unavailable for this export.</p>')
+    else:
+        states = Counter(row["state"] for row in review["findings"])
+        evidence.append(f'<p>Open reviews &middot; {review["open_reviews"]} (including {states["reopened"]} reopened)'
+                        f' &middot; {states["confirmed"]} confirmed &middot; '
+                        f'{states["false_positive"] + states["not_applicable"]} dismissed or inapplicable '
+                        f'&middot; {states["unreviewed"]} unreviewed</p>')
+        if review["open_reviews"]:
+            actions.append("Assign open reviews to asset owners and revisit decisions reopened by new evidence.")
+    if review.get("carry_warning") or review["incomplete_reviews"]:
+        evidence.append('<p class="gap">Review records are incomplete.</p>')
+    if not actions:
+        actions.append("Review remaining findings with asset owners and schedule the next assessment.")
+    decisions = '<h2>Recommended decisions</h2><ol>' + "".join(f'<li>{a}</li>' for a in actions) + '</ol>'
+    sections = [summary, decisions, "".join(evidence)]
+    if show_changes:
+        sections.append(_brief_changes(diff, previous_timestamp, comparison))
+    return _document(None, "", header, sections, executive=True)
+
+
+@contextmanager
+def _new_report(path):
+    """Only roll back files created by this export, including on flush failure."""
+    stream = Path(path).open("x", encoding="utf-8")
+    try:
+        with stream:
+            yield stream
+    except BaseException:
+        Path(path).unlink(missing_ok=True)
+        raise
+
+
 def export_html(data, path, scan_ctx=None, diff=None, previous_timestamp=None, snapshot_timestamp=None,
-                *, comparison=None, show_changes=True, review=None):
+                *, comparison=None, show_changes=True, review=None, executive=False):
     content = render_html(data, scan_ctx=scan_ctx, diff=diff,
                           previous_timestamp=previous_timestamp, snapshot_timestamp=snapshot_timestamp,
                           comparison=comparison, show_changes=show_changes, review=review)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(content)
+    if executive:
+        brief = render_executive_html(data, scan_ctx, diff, previous_timestamp, snapshot_timestamp,
+                                      comparison=comparison, show_changes=show_changes, review=review)
+        companion = executive_path(path)
+        # Reserve both names exclusively, including when concurrent jobs chose the same stem.
+        with _new_report(companion) as f, _new_report(path) as engineering:
+            engineering.write(content)
+            f.write(brief)
+            f.flush()
+        print(f"[+] Executive brief written to {companion}")
+    else:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(content)
     print(f"[+] HTML report written to {path}")
 
 
