@@ -35,6 +35,8 @@ For detailed operational specifications, protocol packet flows, and architectura
 * **Air-Gap Ready, Zero-Script HTML Reports**:
   * Self-contained HTML reports adhering strictly to `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`. No remote assets or JavaScript are needed. Treat exported reports as sensitive site data.
   * Single-host reports highlight the model, firmware, saved score driver and coverage. Multi-host reports rank assets. Use the section links to inspect evidence, recommended actions and change limitations.
+  * HTML exports select an earlier assessment with matching scope and acquisition settings. Use `report --baseline` to select a specific comparison or `--no-diff` to omit change review.
+  * **Evidence & reviews** shows identity completeness, conflicts, local decisions, carried decisions and reasons for reopening. Local history exports include operator notes. Regenerate a report to refresh its review status.
   * [Report layout and printing](docs/DOCUMENTATION.md#reading-the-html-report)
 
 ---

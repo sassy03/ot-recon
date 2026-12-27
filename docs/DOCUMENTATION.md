@@ -852,16 +852,61 @@ you need and check print preview before sharing a PDF.
   and unrated items. One-host reports using the current scoring model show
   host triage, the original pending count, coverage and the leading score
   driver when available. The highest severity can include unverified items.
-  Static reports do not retrieve later dashboard dispositions.
+  The review summary shows open and reopened findings at export time.
+- **Evidence & reviews** counts each host once per identity attribute.
+  Expand **Evidence by host** to inspect missing, inferred, recorded,
+  observed or conflicting values alongside coverage gaps. The decision
+  table puts reopened findings first. Follow a finding to its host card
+  or use the link on that card to return to the decision.
 - **Host findings** distinguishes observed service exposure from product
   and firmware matches. Review the prerequisites and coverage gaps before
   acting. Full coverage applies to the checks recorded for the assessment.
-- **Change review** calls out differing or unknown target scope. For
-  controller-by-controller reporting, select a comparable earlier snapshot
-  with `--baseline` or omit the comparison with `--no-diff`.
+- **Change review** identifies the chosen baseline, selection method
+  and comparison limitations. When no compatible assessment is available,
+  the report explains the gap without asserting that nothing changed.
 
-The file can contain operator names, paths, network addresses and raw device
-responses. Handle it as sensitive evidence.
+##### Automatic HTML comparison
+
+HTML generated with a new assessment and HTML regenerated from local
+history use the same selection rules. Selection happens before retention
+can remove a baseline. Automatic selection never activates a drift gate.
+
+1. Consider readable, direct local history files. Exclude the current
+   snapshot and repeated snapshot IDs. Use the latest strictly earlier
+   assessment finish time, comparing absolute instants across time zones.
+   If both finish times are absent, use history filename order.
+2. Match mode and site. Active assessments require the same target.
+   Passive assessments require a matching named site or, without a site,
+   the same capture path. Capture silence still cannot prove removal.
+3. Match scope, exclusions, self-exclusion, inspection depth, profile,
+   live lookup setting, active port plan and saved settings and policy
+   fingerprints. Rule and knowledge changes are flagged by the comparison
+   engine when the fingerprints are available. Two pre-metadata snapshots
+   need a shared host address and get an explicit legacy warning.
+4. Use `report --baseline` or the acquisition command's explicit
+   `--compare` to override selection, including approved baselines.
+   `report --no-diff` omits the change section and navigation entry.
+   The separate diff and drift commands retain their own selection rules.
+
+##### Dispositions in exported HTML
+
+Local report jobs read the same assessment quality and disposition data
+as the dashboard at generation time. The original scoring requests,
+scores and remediation guidance remain intact. Local history, prior
+decision sources, reasons for reopening, operator accounts, UTC timestamps
+and plaintext notes can appear in the file. Protect it as sensitive evidence.
+
+[Carry-forward](#carrying-decisions-across-assessments) checks the retained
+assessment sequence independently of the comparison baseline. Choosing
+`--no-diff` still includes operator reviews. Fresh exports can inherit
+earlier decisions before a new snapshot is saved. Missing scoring metadata
+or a journal read error produces a warning. A report rendered from outside
+managed history does not automatically join local history or operator notes.
+Standalone rendering without a supplied review context uses snapshot
+evidence only.
+
+Regenerate HTML after a decision changes. Existing files remain static.
+Rendering does not rescore findings, acknowledge changes or write decisions.
 
 ---
 
@@ -1432,7 +1477,7 @@ a warning. Zero open reviews does not establish coverage or remediation.
 Decisions are scoped to the snapshot filename, digest of the loaded snapshot,
 host position and finding position. Duplicate occurrences remain independent.
 Renaming or changing a snapshot can break the association. Review decisions
-leave scores, reports, baseline acknowledgements and linked asset dispositions
+leave scores, previously generated reports, baseline acknowledgements and linked asset dispositions
 unchanged. Confirming applicability does not verify a fix.
 Use the asset register for remediation verification against later evidence.
 
