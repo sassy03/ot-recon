@@ -314,6 +314,16 @@ def _mode(scan):
     return scan.get("mode") or ("active" if "tcp_ports" in scan else "unknown")
 
 
+def assessment_series(scan):
+    mode = scan.get("mode")
+    site = (scan.get("site_configuration") or {}).get("name") or scan.get("site")
+    target = scan.get("target")
+    if mode not in ("active", "passive") or not (site or target) or (mode == "active" and not target):
+        return None
+    # Capture paths change between runs. Only a managed site can join different paths.
+    return mode, site, target if mode == "active" or not site else None
+
+
 def _limitations(old, new):
     modes = _mode(old), _mode(new)
     reasons = []

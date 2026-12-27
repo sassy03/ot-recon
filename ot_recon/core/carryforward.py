@@ -7,16 +7,6 @@ import ipaddress
 from . import components, evidence, history, identity, instants, reconciliation, vendors
 
 
-def _series(scan):
-    mode = scan.get("mode")
-    site = (scan.get("site_configuration") or {}).get("name") or scan.get("site")
-    target = scan.get("target")
-    if mode not in ("active", "passive") or not (site or target) or (mode == "active" and not target):
-        return None
-    # Capture paths change between runs. Only a managed site can join different paths.
-    return mode, site, target if mode == "active" or not site else None
-
-
 def _key(risk):
     rule = risk.get("rule_id")
     if risk.get("cve"):
@@ -154,7 +144,7 @@ def _derive(current, key, timeline):
 def project(db, snapshot, name, scope, rows):
     """Read each retained file once. Keep comparisons only for the requested subjects."""
     scan = snapshot.get("scan") or {}
-    if not scan.get("finished") or not _series(scan) or not rows:
+    if not scan.get("finished") or not history.assessment_series(scan) or not rows:
         return {}
     if not db.execute("SELECT 1 FROM decisions LIMIT 1").fetchone():
         return {}
@@ -174,7 +164,7 @@ def project(db, snapshot, name, scope, rows):
             continue
         earlier = history.load_current_snapshot(path)
         previous = earlier.get("scan") or {}
-        if _series(previous) != _series(scan):
+        if history.assessment_series(previous) != history.assessment_series(scan):
             continue
         stamp = instants.parse(previous["finished"])
         if stamp > finish:

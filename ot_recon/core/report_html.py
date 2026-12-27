@@ -210,7 +210,7 @@ def _render_executive_header(ctx, target, snapshot_timestamp, data=(), *, genera
     return "".join(out)
 
 
-def _render_nav_bar(segmentation=False):
+def _render_nav_bar(segmentation=False, show_changes=True):
     links = [("exec", "Executive Summary"), ("methodology", "Scope & methods"),
              ("inventory", "Asset inventory"), ("iec62443", "IEC 62443 evidence")]
     if segmentation:
@@ -222,6 +222,8 @@ def _render_nav_bar(segmentation=False):
     numbering = {"exec": "01", "methodology": "02", "inventory": "03", "remediation": "04",
                  "coverage": "05", "hosts": "06", "changes": "07", "appendix": "A"}
     for key, label in links:
+        if key == "changes" and not show_changes:
+            continue
         index = numbering.get(key, "+")
         out.append(f'<a href="#section-{key}"><span>{index}</span>{_e(label)}</a>')
     return "".join(out) + '</div><div class="nav-foot">Industrial security<br>Assessment report</div></nav>'
@@ -1030,8 +1032,13 @@ def _review_table(result):
     return "".join(out)
 
 
-def _section_changes(diff, previous_timestamp):
+def _section_changes(diff, previous_timestamp, comparison=None):
     out = ['<h2 id="section-changes">7. Changes Since the Previous Scan</h2>']
+    if comparison:
+        out[0] = '<h2 id="section-changes">7. Change review</h2>'
+        out.append(f'<p class="note">{_e(comparison)}</p>')
+        if diff is None:
+            return "".join(out)
     if diff is None:
         return out[0] + '<p class="muted">No previous scan was available to compare against.</p>'
 
@@ -1121,7 +1128,8 @@ def _section_appendix():
 # Public API
 # --------------------------------------------------------------------------
 
-def render_html(data, scan_ctx=None, diff=None, previous_timestamp=None, snapshot_timestamp=None):
+def render_html(data, scan_ctx=None, diff=None, previous_timestamp=None, snapshot_timestamp=None,
+                *, comparison=None, show_changes=True):
     ctx = scan_ctx or {}
     target = ctx.get("target")
 
@@ -1134,10 +1142,10 @@ def render_html(data, scan_ctx=None, diff=None, previous_timestamp=None, snapsho
         _section_remediation(data),
         _section_coverage(data, ctx),
         _section_hosts(data),
-        _section_changes(diff, previous_timestamp),
+        _section_changes(diff, previous_timestamp, comparison) if show_changes else "",
         _section_appendix(),
     ]
-    return _document(target, _render_nav_bar(bool(ctx.get("segmentation"))),
+    return _document(target, _render_nav_bar(bool(ctx.get("segmentation")), show_changes),
                      _render_executive_header(ctx, target, snapshot_timestamp, data), body)
 
 
@@ -1165,9 +1173,11 @@ def _document(target, navigation, header, sections):
     )
 
 
-def export_html(data, path, scan_ctx=None, diff=None, previous_timestamp=None, snapshot_timestamp=None):
+def export_html(data, path, scan_ctx=None, diff=None, previous_timestamp=None, snapshot_timestamp=None,
+                *, comparison=None, show_changes=True):
     content = render_html(data, scan_ctx=scan_ctx, diff=diff,
-                          previous_timestamp=previous_timestamp, snapshot_timestamp=snapshot_timestamp)
+                          previous_timestamp=previous_timestamp, snapshot_timestamp=snapshot_timestamp,
+                          comparison=comparison, show_changes=show_changes)
     with open(path, "w", encoding="utf-8") as f:
         f.write(content)
     print(f"[+] HTML report written to {path}")

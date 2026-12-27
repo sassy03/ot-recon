@@ -24,7 +24,7 @@ from uuid import uuid4
 from ot_recon import __version__
 from ot_recon.core import (
     alerting, assets, assurance, components, coverage, demo, drift, evidence, fleet, guardrails, history,
-    iec62443, pcap, passive, plan, profiles, remediation, reviews, runner, snmp_inventory, tags, zones,
+    iec62443, pcap, passive, plan, profiles, remediation, report_context, reviews, runner, snmp_inventory, tags, zones,
 )
 from ot_recon.core.classifier import classify
 from ot_recon.core.config import load_config
@@ -502,6 +502,7 @@ def _export_inventory(data, scan_ctx, out_format, args, outfile=None, keep_snaps
             job.artifact(kind, str(path))
 
     compare = getattr(args, "compare", None)
+    comparison = f"Explicit baseline {compare}" if compare else None
     diff = prev_ts = None
     try:
         if compare:
@@ -509,12 +510,11 @@ def _export_inventory(data, scan_ctx, out_format, args, outfile=None, keep_snaps
                 scan_ctx["review_run_id"] = uuid4().hex
             diff, prev_ts = compare_reference(compare, {"hosts": data, "scan": scan_ctx})
         elif out_format in ("html", "all"):
-            snapshots = history.list_snapshots()
-            if snapshots:
-                diff, prev_ts = compare_reference(snapshots[-1], {"hosts": data, "scan": scan_ctx})
+            diff, prev_ts, comparison = report_context.automatic({"hosts": data, "scan": scan_ctx})
     except (OSError, ValueError) as e:
         if compare and isinstance(e, history.SnapshotError):
             raise EngineError(f"Could not compare snapshots: {e}") from e
+        comparison = "Explicit baseline unavailable. No comparison was performed."
         _log(job, f"[-] Could not compare snapshots: {e}")
 
     if out_format in ("json", "all"):
@@ -533,7 +533,7 @@ def _export_inventory(data, scan_ctx, out_format, args, outfile=None, keep_snaps
     if out_format in ("html", "all"):
         path = base.with_suffix(".html")
         export_html(data, path, scan_ctx=scan_ctx,
-                    diff=diff, previous_timestamp=prev_ts)
+                    diff=diff, previous_timestamp=prev_ts, comparison=comparison)
         _written("html", path)
 
     if not getattr(args, "no_history", False):
@@ -1040,20 +1040,12 @@ def report_job(args, job):
     scan_ctx = snap.get("scan")
 
     diff = prev_ts = None
+    comparison = None
     if getattr(args, "baseline", None):
         diff, prev_ts = report_comparison(args, snap)
+        comparison = f"Explicit baseline {args.baseline}"
     elif not args.no_diff:
-        try:
-            idx = [s.resolve() for s in snapshots].index(path.resolve())
-        except ValueError:
-            idx = -1
-        if idx > 0:
-            try:
-                prev = history.load_current_snapshot(snapshots[idx - 1])
-                diff = history.compare_snapshots(prev, snap)
-                prev_ts = prev.get("timestamp")
-            except (OSError, ValueError) as exc:
-                job.log(f"[-] Cannot compare previous snapshot: {exc}", level="stderr")
+        diff, prev_ts, comparison = report_context.automatic(snap, path)
 
     base = Path(args.out) if args.out else OUTPUT_DIR / "report.html"
     out = unique_path(base)
@@ -1061,7 +1053,8 @@ def report_job(args, job):
 
     hosts = [components.view(host) for host in hosts]
     export_html(hosts, out, scan_ctx=scan_ctx, diff=diff,
-                previous_timestamp=prev_ts, snapshot_timestamp=snap.get("timestamp"))
+                previous_timestamp=prev_ts, snapshot_timestamp=snap.get("timestamp"),
+                comparison=comparison, show_changes=not args.no_diff)
     job.artifact("html", str(out))
 
     return JobResult(command="report",
