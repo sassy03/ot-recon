@@ -19,7 +19,7 @@ import re
 from collections import Counter
 from datetime import datetime, timezone
 
-from ot_recon.core import assurance, components, iec62443
+from ot_recon.core import assurance, components, dispositions, iec62443, quality
 from ot_recon.core.coverage import cve_lines, cve_source
 from ot_recon.core.identity import source_label
 from ot_recon.core.report_style import CSS
@@ -110,8 +110,12 @@ def _sev_badge(sev):
     return _badge(sev, SEV_CLASS.get(sev, "sev-info"))
 
 
+def _host_order(h):
+    return -(h.get("risk_score") or 0), str(h.get("ip"))
+
+
 def _sorted_hosts(data):
-    return sorted(data, key=lambda h: (-(h.get("risk_score") or 0), str(h.get("ip"))))
+    return sorted(data, key=_host_order)
 
 
 def _is_ot_relevant(host):
@@ -212,7 +216,8 @@ def _render_executive_header(ctx, target, snapshot_timestamp, data=(), *, genera
 
 def _render_nav_bar(segmentation=False, show_changes=True):
     links = [("exec", "Executive Summary"), ("methodology", "Scope & methods"),
-             ("inventory", "Asset inventory"), ("iec62443", "IEC 62443 evidence")]
+             ("inventory", "Asset inventory"), ("evidence", "Evidence & reviews"),
+             ("iec62443", "IEC 62443 evidence")]
     if segmentation:
         links.append(("segmentation", "Zones & conduits"))
     links.extend([("remediation", "Remediation plan"), ("coverage", "Coverage & limits"),
@@ -272,7 +277,7 @@ def _driver_card(host, driver):
     )
 
 
-def _section_summary(data, ctx):
+def _section_summary(data, ctx, review=None):
     counts = _severity_counts(data)
     counts.update(f.get("severity") for f in ctx.get("segmentation_findings") or [])
     label, css = _posture(counts)
@@ -303,7 +308,7 @@ def _section_summary(data, ctx):
                    'items awaiting verification. A zero score can reflect missing evidence.</p>')
         pending = [h for h in current if h["score_explanation"].get("review_count")]
         if pending:
-            out.append('<h3>Pending verification outside host scores</h3><ul>')
+            out.append('<h3>Original review requests outside host scores</h3><ul>')
             for host in pending:
                 summary = host["score_explanation"]
                 out.append(f'<li><a href="#{_anchor(host["ip"])}">{_e(host["ip"])}</a> &middot; '
@@ -320,9 +325,11 @@ def _section_summary(data, ctx):
         score = host.get("risk_score")
         metrics = [(f"{score}/100" if score is not None else "Unknown", "Host triage"),
                    (sum(counts.values()), "Reported findings"),
-                   (host["score_explanation"].get("review_count", "Unknown"), "Pending verification"),
+                   (host["score_explanation"].get("review_count", "Unknown"), "Original review requests"),
                    (COVERAGE_LABEL.get(coverage, "Unknown"), "Host coverage")]
     out.append(_overview(metrics, counts))
+    if review is not None:
+        out.append(_review_summary(review))
     driver = _top_finding(current[0]) if single else None
     if driver:
         out.append(_driver_card(current[0], driver))
@@ -491,6 +498,136 @@ def _section_inventory(data):
     return "".join(out)
 
 
+def _decision_label(state):
+    return str(state).replace("_", " ").capitalize()
+
+
+def _decision_badge(row):
+    state = row["state"]
+    css = "cov-partial" if state in dispositions.OPEN else "det"
+    return _badge(_decision_label(state), css)
+
+
+def _decision_origin(row):
+    carry = row.get("carry")
+    if not carry:
+        return "Local decision" if row["history"] else "Assessment"
+    if carry["reasons"] and carry["source"]["state"] != row["state"]:
+        return "Reopened by evidence"
+    return "Carried forward"
+
+
+def _review_summary(review):
+    rows = review.get("findings")
+    n = review["conflicted_hosts"]
+    text = [f'{n} {"host" if n == 1 else "hosts"} with conflicts']
+    if rows is not None:
+        total = review["open_reviews"]
+        text.extend([f'{total} open {"review" if total == 1 else "reviews"}',
+                     f'{sum(r["state"] == "reopened" for r in rows)} reopened'])
+    else:
+        text.append("Operator decisions unavailable")
+    if review.get("carry_warning") or review["incomplete_reviews"]:
+        text.append("Review data incomplete")
+    return ('<div class="review-strip"><a href="#section-evidence">Evidence &amp; reviews</a>'
+            '<span>' + ' &middot; '.join(text) + '</span></div>')
+
+
+def _decision_detail(row):
+    carry = row.get("carry")
+    out = []
+    if carry:
+        source = carry["source"]
+        out.append(f'<b>{_decision_origin(row)}</b> &middot; {_e(source["snapshot"])}'
+                   f'<br>Previous decision: {_e(_decision_label(source["state"]))}')
+        if carry["reasons"]:
+            out.append('<ul class="gap">' + "".join(f'<li>{_e(r)}</li>' for r in carry["reasons"]) + '</ul>')
+        event = source
+    else:
+        event = row["history"][-1] if row["history"] else None
+    if event:
+        out.append(f'<div class="small">{_e(event["operator"])} &middot; {_e(event["recorded"])}</div>'
+                   f'<div class="review-note">{_e(event["note"])}</div>')
+        if len(row["history"]) > 1:
+            out.append('<details><summary>Earlier local decisions</summary>')
+            for prior in row["history"][:-1]:
+                out.append(f'<p>{_e(_decision_label(prior["state"]))} &middot; {_e(prior["operator"])} '
+                           f'&middot; {_e(prior["recorded"])}</p><div class="review-note">{_e(prior["note"])}</div>')
+            out.append('</details>')
+    elif not row.get("id"):
+        out.append("Unmatched review request")
+    else:
+        out.append("Awaiting verification")
+    return "".join(out)
+
+
+def _section_evidence(review):
+    labels = {"vendor": "Vendor", "model": "Model", "firmware": "Firmware",
+              "serial_number": "Serial number", "mac": "MAC"}
+    out = ['<h2 id="section-evidence">Evidence completeness &amp; operator reviews</h2>',
+           '<p>Each attribute counts every host once. Recorded values lack matching provenance. '
+           'Missing fields can reflect protocol or capture limits.</p>',
+           '<table class="data"><tr><th>Attribute</th>']
+    out.extend(f'<th>{state.capitalize()}</th>' for state in quality.STATES)
+    out.append('</tr>')
+    for field, counts in review["matrix"].items():
+        out.append(f'<tr><td>{labels[field]}</td>')
+        out.extend(f'<td>{counts[state]}</td>' for state in quality.STATES)
+        out.append('</tr>')
+    out.append('</table>')
+    if review["assets"]:
+        out.append('<details><summary>Evidence by host</summary><table class="data"><tr><th>Host</th>'
+                   '<th>Coverage</th><th>Identity evidence</th><th>Conflicts and gaps</th></tr>')
+        for asset in review["assets"]:
+            attrs = [f'{labels[k]} &middot; {_e(v["state"])}' for k, v in asset["attributes"].items()]
+            issues = [_e(k) + " / " + _e(" vs ".join(v)) for k, v in asset["conflicts"].items()]
+            issues.extend(_e(gap) for gap in asset["gaps"])
+            out.append(f'<tr><td><a href="#{_anchor(asset["ip"])}">{_e(asset["ip"])}</a></td>'
+                       f'<td>{_e(asset["coverage"])}</td><td>{"<br>".join(attrs)}</td>'
+                       f'<td>{"<br>".join(issues) or "None recorded"}</td></tr>')
+        out.append('</table></details>')
+    out.append('<h3>Operator reviews at export</h3>'
+               '<p class="small">Original scoring requests and current decisions are separate. '
+               'Decisions do not change scores, suppress findings or verify remediation.</p>')
+    if not review["scan_coverage_recorded"]:
+        out.append('<p class="gap">Scan-wide coverage was not recorded.</p>')
+    if review["incomplete_reviews"]:
+        out.append(f'<p class="gap">Missing or incomplete scoring review data for '
+                   f'{review["incomplete_reviews"]} host(s). Request counts may be incomplete.</p>')
+    for warning in ("journal_error", "carry_warning"):
+        if review.get(warning):
+            out.append(f'<p class="callout">{_e(review[warning])}</p>')
+    if "findings" not in review:
+        return "".join(out)
+    rows = review["findings"]
+    counts = Counter(_decision_origin(row) for row in rows)
+    out.append(f'<p>Original requests <b>{review["pending"]}</b> &middot; '
+               f'Open reviews <b>{review["open_reviews"]}</b> &middot; '
+               f'Local decisions <b>{counts["Local decision"]}</b> &middot; '
+               f'Carried forward <b>{counts["Carried forward"]}</b> &middot; '
+               f'Automatic reopenings <b>{counts["Reopened by evidence"]}</b></p>')
+    tracked = [row for row in rows if row["state"] != "unreviewed"]
+    if len(tracked) < len(rows):
+        out.append(f'<p class="small">Findings without a review request or decision: {len(rows) - len(tracked)}</p>')
+    if tracked:
+        out.append('<table class="data decisions"><tr><th>Host</th><th>Finding / review basis</th>'
+                   '<th>Current state</th><th>Decision and evidence</th></tr>')
+        for row in sorted(tracked, key=lambda r: (r["state"] != "reopened", r["state"] not in dispositions.OPEN)):
+            title = _e(row.get("finding") or row["rule"] or "Unidentified finding")
+            if row.get("id"):
+                title = f'<a href="#finding-{_e(row["id"])}">{title}</a>'
+            if row.get("slot"):
+                title += " / Slot " + _e(row["slot"])
+            if row.get("cve"):
+                title += "<br>" + _e(row["cve"])
+            anchor = f' id="review-{_e(row["id"])}"' if row.get("id") else ""
+            out.append(f'<tr{anchor}><td>{_e(row["ip"])}</td><td>{title}'
+                       f'<div class="small">{_e(row.get("reason"))}</div></td>'
+                       f'<td>{_decision_badge(row)}</td><td>{_decision_detail(row)}</td></tr>')
+        out.append('</table>')
+    return "".join(out)
+
+
 def _section_iec62443(data, scan_ctx=None):
     assessment = iec62443.assess(data, scan_ctx)
     known = {h.get("ip") for h in data}
@@ -653,12 +790,16 @@ def _section_coverage(data, ctx):
     return "".join(out)
 
 
-def _render_finding(f):
+def _render_finding(f, row=None):
     sev = f.get("severity", "Info")
     kev_badge = ' ' + _badge("CISA KEV", "sev-critical") if f.get("kev") else ""
-    out = [f'<div class="finding {SEV_CLASS.get(sev, "sev-info")}-b">'
+    anchor = f' id="finding-{_e(row["id"])}"' if row else ""
+    out = [f'<div class="finding {SEV_CLASS.get(sev, "sev-info")}-b"{anchor}>'
            f'{_sev_badge(sev)} {_badge(f.get("remediation_priority") or "-", "det")} '
            f'{_badge(f.get("detection") or "-", "det")}{kev_badge} <b>{_e(f.get("finding"))}</b>']
+    if row and row["state"] != "unreviewed":
+        out.append(f'<div class="small">Review at export &middot; {_decision_badge(row)} '
+                   f'<a href="#review-{_e(row["id"])}">{_decision_origin(row)}</a></div>')
     if f.get("impact") or f.get("likelihood"):
         out.append(f'<div class="small muted">Impact: {_e(f.get("impact") or "-")} &middot; '
                    f'Likelihood: {_e(f.get("likelihood") or "-")}'
@@ -717,7 +858,7 @@ def _render_visual_chassis(h):
     return "".join(out)
 
 
-def _render_host(h):
+def _render_host(h, decisions=None):
     cov = h.get("coverage") or {}
     cstat = cov.get("status")
     sev = h.get("risk_severity")
@@ -757,7 +898,7 @@ def _render_host(h):
     explanation = h.get("score_explanation") or {}
     if explanation.get("model") == SCORE_MODEL:
         out.append(f'<p><b>Host triage {_e(explanation["score"])}/100</b> &middot; {_e(SCORE_MODEL)}'
-                   f' &middot; Pending verification: {_e(explanation["review_count"])}'
+                   f' &middot; Original review requests: {_e(explanation["review_count"])}'
                    f' &middot; Highest pending severity: {_e(explanation.get("review_peak") or "none")}</p>')
         if explanation.get("contributions"):
             out.append('<details><summary>How the host score was determined</summary>'
@@ -914,10 +1055,11 @@ def _render_host(h):
             f'<td>{_e(s.get("protocol") or s.get("service") or "-")}</td><td>{_e(s.get("category") or "-")}</td>'
             f'<td>{_e(s.get("authentication") or "-")}</td></tr>' for s in services) + "</table>")
 
-    findings = sorted(h.get("risks", []), key=lambda f: SEVERITY_ORDER.index(f["severity"])
-                      if f.get("severity") in SEVERITY_ORDER else 99)
+    findings = sorted(enumerate(h.get("risks", [])), key=lambda pair: (
+        SEVERITY_ORDER.index(pair[1]["severity"]) if pair[1].get("severity") in SEVERITY_ORDER else 99))
     if findings:
-        out.append("<h3>Findings</h3>" + "".join(_render_finding(f) for f in findings))
+        out.append("<h3>Findings</h3>" + "".join(
+            _render_finding(f, (decisions or {}).get(index)) for index, f in findings))
     else:
         out.append('<p class="muted">No findings were raised for this host'
                    + (" - but see its coverage gaps below." if cov.get("gaps") else ".") + "</p>")
@@ -992,17 +1134,24 @@ def _render_host(h):
     return "".join(out)
 
 
-def _section_hosts(data):
+def _section_hosts(data, review=None):
     out = ['<h2 id="section-hosts">6. Detailed Findings by Host</h2>']
-    relevant = [h for h in _sorted_hosts(data) if _is_ot_relevant(h)]
-    others = [h for h in _sorted_hosts(data) if not _is_ot_relevant(h)]
+    decisions = {}
+    for row in (review or {}).get("findings", []):
+        if row.get("id"):
+            # Journal coordinates refer to snapshot order, before sorting hosts or findings.
+            decisions.setdefault(row["host"], {})[row["index"]] = row
+    relevant, others = [], []
+    for index, host in sorted(enumerate(data), key=lambda item: _host_order(item[1])):
+        group = relevant if _is_ot_relevant(host) else others
+        group.append((index, host))
     if not data:
         return out[0] + '<p class="muted">No hosts to report.</p>'
-    out.extend(_render_host(h) for h in relevant)
+    out.extend(_render_host(h, decisions.get(index)) for index, h in relevant)
     if others:
         out.append('<h3>Hosts with no OT services and no findings</h3><p class="small muted">' + ", ".join(
-            f'<a href="#{_anchor(h["ip"])}">{_e(h["ip"])}</a>' for h in others) + "</p>")
-        out.extend(_render_host(h) for h in others)
+            f'<a href="#{_anchor(h["ip"])}">{_e(h["ip"])}</a>' for _, h in others) + "</p>")
+        out.extend(_render_host(h, decisions.get(index)) for index, h in others)
     return "".join(out)
 
 
@@ -1129,19 +1278,23 @@ def _section_appendix():
 # --------------------------------------------------------------------------
 
 def render_html(data, scan_ctx=None, diff=None, previous_timestamp=None, snapshot_timestamp=None,
-                *, comparison=None, show_changes=True):
+                *, comparison=None, show_changes=True, review=None):
     ctx = scan_ctx or {}
     target = ctx.get("target")
 
+    if review is None:
+        review = quality.assess({"hosts": data, "scan": ctx})
+        review["journal_error"] = "Standalone rendering. Local decisions were not loaded."
     body = [
-        _section_summary(data, ctx),
+        _section_summary(data, ctx, review),
         _section_methodology(scan_ctx),
         _section_inventory(data),
+        _section_evidence(review),
         _section_iec62443(data, ctx),
         _section_segmentation(ctx),
         _section_remediation(data),
         _section_coverage(data, ctx),
-        _section_hosts(data),
+        _section_hosts(data, review),
         _section_changes(diff, previous_timestamp, comparison) if show_changes else "",
         _section_appendix(),
     ]
@@ -1174,10 +1327,10 @@ def _document(target, navigation, header, sections):
 
 
 def export_html(data, path, scan_ctx=None, diff=None, previous_timestamp=None, snapshot_timestamp=None,
-                *, comparison=None, show_changes=True):
+                *, comparison=None, show_changes=True, review=None):
     content = render_html(data, scan_ctx=scan_ctx, diff=diff,
                           previous_timestamp=previous_timestamp, snapshot_timestamp=snapshot_timestamp,
-                          comparison=comparison, show_changes=show_changes)
+                          comparison=comparison, show_changes=show_changes, review=review)
     with open(path, "w", encoding="utf-8") as f:
         f.write(content)
     print(f"[+] HTML report written to {path}")

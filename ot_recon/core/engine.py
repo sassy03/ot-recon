@@ -533,7 +533,8 @@ def _export_inventory(data, scan_ctx, out_format, args, outfile=None, keep_snaps
     if out_format in ("html", "all"):
         path = base.with_suffix(".html")
         export_html(data, path, scan_ctx=scan_ctx,
-                    diff=diff, previous_timestamp=prev_ts, comparison=comparison)
+                    diff=diff, previous_timestamp=prev_ts, comparison=comparison,
+                    review=report_context.review({"hosts": data, "scan": scan_ctx}))
         _written("html", path)
 
     if not getattr(args, "no_history", False):
@@ -1054,7 +1055,7 @@ def report_job(args, job):
     hosts = [components.view(host) for host in hosts]
     export_html(hosts, out, scan_ctx=scan_ctx, diff=diff,
                 previous_timestamp=prev_ts, snapshot_timestamp=snap.get("timestamp"),
-                comparison=comparison, show_changes=not args.no_diff)
+                comparison=comparison, show_changes=not args.no_diff, review=report_context.review(snap, path))
     job.artifact("html", str(out))
 
     return JobResult(command="report",

@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 from flask import Blueprint, jsonify, request, send_file
 
-from ot_recon.core import components, dispositions, engine, history, quality
+from ot_recon.core import components, dispositions, engine, history
 
 dashboard = Blueprint("dashboard", __name__, url_prefix="/api/dashboard")
 HOST_FIELDS = ("component_inventory", "ip", "type", "vendor", "model", "firmware", "zone", "protocols",
@@ -87,12 +87,7 @@ def assessment_quality():
         if path.name == name:
             try:
                 snapshot = history.load_current_snapshot(path)
-                result = quality.assess(snapshot)
-                try:
-                    dispositions.attach(result, snapshot, name)
-                except (sqlite3.Error, OSError):
-                    result["journal_error"] = "Review journal unavailable. Decisions cannot be read or saved."
-                return jsonify(result)
+                return jsonify(dispositions.assessment(snapshot, name))
             except (OSError, ValueError, RecursionError, TypeError, AttributeError, KeyError):
                 return jsonify(error="Unreadable snapshot. Refresh the dashboard."), 422
     return jsonify(error="Snapshot unavailable. Refresh the dashboard."), 404

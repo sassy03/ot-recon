@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
 
-from . import carryforward, evidence, runner
+from . import carryforward, evidence, quality, runner
 from .paths import OUTPUT_DIR
 
 DATABASE = OUTPUT_DIR / "dispositions.sqlite3"
@@ -50,6 +50,16 @@ def _project(db, snapshot, name, scope, rows):
         return carryforward.project(db, snapshot, name, scope, rows), None
     except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError):
         return {}, "Carry-forward unavailable. Check retained snapshot data and timestamps."
+
+
+def assessment(snapshot, name):
+    """Read one consistent decision view for the dashboard and local HTML exports."""
+    result = quality.assess(snapshot)
+    try:
+        attach(result, snapshot, name)
+    except (sqlite3.Error, OSError):
+        result["journal_error"] = "Review journal unavailable. Decisions cannot be read or saved."
+    return result
 
 
 def attach(result, snapshot, name):

@@ -1,6 +1,8 @@
 """Read-only report inputs. Automatic selection never controls drift gates."""
 
-from . import history, instants
+import json
+
+from . import dispositions, history, instants, quality
 
 
 def managed(path):
@@ -84,3 +86,17 @@ def automatic(latest, source=None):
     else:
         reason = "Matching scope and acquisition settings by filename order. Finish time unavailable."
     return diff, timestamp, f"Automatic baseline {name}. {reason}" + warning
+
+
+def review(snapshot, source=None):
+    """Use original snapshot coordinates before historical components are derived."""
+    if source is not None and not managed(source):
+        return dict(quality.assess(snapshot), journal_error="External snapshot. Local decisions were not loaded.")
+    if source is None:
+        # Follow save_snapshot's JSON representation for transient tuples and integer slot keys.
+        # An empty name cannot match a persisted file but permits evidence-based carry-forward.
+        snapshot = json.loads(json.dumps(snapshot, default=str))
+    try:
+        return dispositions.assessment(snapshot, source.name if source else "")
+    except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        return dict(quality.assess(snapshot), journal_error="Review data unavailable for this assessment.")
