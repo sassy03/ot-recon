@@ -16,6 +16,7 @@ import yaml
 
 from ot_recon.core.paths import CVE_DB_YAML, KEV_YAML
 from ot_recon.core import nvd_client, cve_cache
+from ot_recon.core.nvd_client import CandidatePage
 
 
 def _load_db():
@@ -451,6 +452,8 @@ def _correlate_live(host, cve_config, known_cve_ids, verbose=False):
                 refreshed.add(product)
 
     status.update(results=len(raw_results), duplicates=0, outside_range=0)
+    if isinstance(raw_results, CandidatePage):
+        status["page"] = raw_results.counts()
     findings = []
     firmware = host.get("firmware")
 
@@ -492,6 +495,7 @@ def _correlate_live(host, cve_config, known_cve_ids, verbose=False):
             "recommendation": recommendation,
             "remediation_priority": _PRIORITY_MAP.get(severity, "P4"),
             "related_ports": [],
+            "candidate_basis": r.get("candidate_basis") or "unrecorded",
             "source": "nvd_live",  # Legacy provider ID, independent of cache use.
             "retrieval": retrieval,
             "detection": detection,

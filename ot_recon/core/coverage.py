@@ -121,6 +121,30 @@ def nvd_summary(data):
             f"{states['added']} new findings from NVD, {states['write_errors']} cache write errors.")
 
 
+def nvd_basis(finding):
+    """Describe retained evidence without treating a candidate as an exact product."""
+    if finding.get("source") != "nvd_live":
+        return ""
+    basis = {
+        "cpe_tokens": "CPE token overlap",
+        "description_only": "Description text only",
+        "no_model_tokens": "No usable model tokens",
+    }.get(str(finding.get("candidate_basis")), "Product evidence unrecorded")
+    return basis + ". Exact product and configuration remain unverified."
+
+
+def _page_counts(live):
+    page = live.get("page")
+    if not isinstance(page, dict):
+        return None
+    received, total, retained = page.get("received"), page.get("total"), live.get("results")
+    if type(received) is not int or type(retained) is not int or not 0 <= retained <= received:
+        return None
+    if total is not None and (type(total) is not int or total < received):
+        return None
+    return received, total, received - retained
+
+
 def cve_lines(host):
     for prefix, subject in _subjects(host):
         local = subject.get("local", {})
@@ -132,7 +156,8 @@ def cve_lines(host):
         state = live.get("state")
         if state in ("cache_hit", "queried"):
             label = "Cached NVD" if state == "cache_hit" else "Live NVD"
-            line = f"{label}: {live.get('results', 0)} candidates"
+            retained = live.get("results")
+            line = f"{label}: {retained} candidates" if type(retained) is int else f"{label}: candidate count unavailable"
             if "added" in live:
                 line += (f", {live['added']} added, {live.get('duplicates', 0)} duplicates, "
                          f"{live.get('outside_range', 0)} outside firmware range")
@@ -141,6 +166,19 @@ def cve_lines(host):
             if live.get("cache_write_failed"):
                 line += " (cache write failed)"
             yield prefix + line
+            counts = _page_counts(live)
+            if counts:
+                received, total, filtered = counts
+                detail = f"{received} records received, {filtered} filtered before correlation"
+                if total is None:
+                    detail += ". Provider total unrecorded."
+                elif total > received:
+                    detail += f". Partial response, {total} records reported by provider."
+                yield prefix + "NVD response: " + detail
+            elif retained == 0:
+                yield prefix + "NVD response count unrecorded. Cannot distinguish empty from filtered results."
+            if retained == 0:
+                yield prefix + "No retained candidates. This does not establish absence of applicable advisories."
         elif state in ("failed", "skipped"):
             yield prefix + f"Live NVD {state}: {live.get('reason', 'unknown')}"
         elif state == "disabled":
@@ -315,8 +353,13 @@ def build_host_coverage(host, scan_ctx=None):
         state = live.get("state")
         if state in ("queried", "cache_hit"):
             label = "cached NVD" if state == "cache_hit" else "live NVD"
-            checks.append({"check": prefix + f"CVE correlation ({label})", "status": "completed",
-                           "detail": f"{live.get('results', 0)} candidate(s)"})
+            counts = _page_counts(live)
+            partial = counts and counts[1] is not None and counts[1] > counts[0]
+            if partial:
+                gaps.append(prefix + f"Partial NVD response. Received {counts[0]} of {counts[1]} records.")
+            checks.append({"check": prefix + f"CVE correlation ({label})",
+                           "status": "inconclusive" if partial else "completed",
+                           "detail": f"{live.get('results', 'unknown')} candidate(s)"})
             if live.get("cache_write_failed"):
                 gaps.append(prefix + "NVD cache write failed. Live results were retained.")
         elif state == "failed":

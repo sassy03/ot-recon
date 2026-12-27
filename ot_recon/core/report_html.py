@@ -20,7 +20,7 @@ from collections import Counter
 from datetime import datetime, timezone
 
 from ot_recon.core import assurance, components, dispositions, iec62443, quality
-from ot_recon.core.coverage import cve_lines, cve_source
+from ot_recon.core.coverage import cve_lines, cve_source, nvd_basis
 from ot_recon.core.identity import source_label
 from ot_recon.core.report_style import CSS
 from ot_recon.core.protocol_evidence import counts_text, describe
@@ -800,6 +800,8 @@ def _render_finding(f, row=None):
     if row and row["state"] != "unreviewed":
         out.append(f'<div class="small">Review at export &middot; {_decision_badge(row)} '
                    f'<a href="#review-{_e(row["id"])}">{_decision_origin(row)}</a></div>')
+    if nvd_basis(f):
+        out.append(f'<p class="gap">{_e(nvd_basis(f))}</p>')
     if f.get("impact") or f.get("likelihood"):
         out.append(f'<div class="small muted">Impact: {_e(f.get("impact") or "-")} &middot; '
                    f'Likelihood: {_e(f.get("likelihood") or "-")}'
