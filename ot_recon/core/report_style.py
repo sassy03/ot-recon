@@ -147,6 +147,11 @@ body{font-size:10pt;color:#172c31}.report-nav{display:none}
 .exec-header:before,.exec-header:after{display:none}.exec-header *{color:#173f45}
 .controller-head,.identity-grid,.controller-facts{break-inside:avoid;break-after:avoid}
 .controller-head,.identity-grid{padding:8px}.controller dd{font-size:9pt}
+.identity-grid{grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.controller+.controller{padding-top:8px}.controller{margin-top:10px}
+pre{line-height:1.25;orphans:3;widows:3}
+details>pre{columns:2;column-gap:22pt;column-rule:1px solid #c7d9dc}
+thead{display:table-header-group;break-after:avoid}
 h1{font-size:20pt}h2{font-size:15pt;margin-top:18pt;border-bottom:1px solid #768f94}
 table,th,td,.badge,pre{font-size:8pt;min-width:0;overflow-wrap:anywhere}
 table.data{width:100%;min-width:0!important;table-layout:fixed;margin:8px 0}

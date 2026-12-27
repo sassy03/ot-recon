@@ -35,7 +35,7 @@ def files(root):
         return
     for path in root.iterdir():
         if (path.name.startswith(".") or path.name.lower() == "cve_cache.json"
-                or path.suffix.lower() not in {".html", ".json", ".csv", ".zip"}):
+                or path.suffix.lower() not in {".html", ".pdf", ".json", ".csv", ".zip"}):
             continue
         try:
             version, info = _version(path)

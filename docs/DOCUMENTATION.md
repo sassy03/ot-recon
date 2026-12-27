@@ -755,7 +755,7 @@ ot-recon scan [OPTIONS] TARGET
 | `--snmp-inventory FILE` | Attach a local SNMP monitoring export to existing scan hosts by IP. | Disabled |
 | `--udp` | Enables UDP port scanning (EtherNet/IP I/O, SNMP). Requires root/admin. | False |
 | `--workers <n>` | Concurrent fingerprinting workers. | From profile |
-| `--format <type>` | Output format: `table`, `json`, `csv`, `html`, or `all`. | From config (`table`) |
+| `--format <type>` | Output format: `table`, `json`, `csv`, `html`, `pdf`, or `all`. PDF is opt-in and excluded from `all`. | From config (`table`) |
 | `--report-name <name>` | Custom filename stem for exported files. | Timestamped |
 | `--outfile <path>` | Base path for exported files. An explicit `--report-name` takes precedence. | Auto-generated |
 | `--config <path>` | Site config YAML layered over `data/config.yaml`. | None |
@@ -832,11 +832,39 @@ precision. Use the ISO strings in JavaScript to avoid integer precision loss.
 ---
 
 ### 10.3 `ot-recon report`
-Re-renders the most recent scan snapshot into a standalone HTML report without re-scanning the network.
+Re-renders a saved snapshot without re-scanning the network. The newest
+snapshot is the default. Both formats produce a detailed engineering report
+and an aggregate executive brief.
 
 ```bash
-ot-recon report [--snapshot <path>] [--out <path>] [--baseline <snapshot-or-approved-name> | --no-diff]
+ot-recon report [--snapshot <path>] [--format html|pdf] [--out <path>] [--baseline <snapshot-or-approved-name> | --no-diff]
 ```
+
+#### Exporting PDF reports
+
+Install `python -m pip install ".[pdf]"` from the repository and provision
+Chromium with `python -m playwright install chromium` or use a local installation
+of Chrome or Edge. Provision dependencies before taking the workstation offline.
+The renderer uses a sandboxed browser with offline pages and no intermediate
+HTML files. A browser launch failure stops PDF export. Completed inventory
+observations still go to history unless history is disabled.
+
+Select `--format pdf` on `report`, `demo`, `scan` or `passive`. Inventory jobs
+also accept `output.format: pdf` in YAML. The Web UI exposes PDF in Reports &
+evidence, Workflows and Settings. Existing `all` exports remain JSON, CSV and HTML.
+
+For `--out review.pdf`, the A4 landscape engineering report is `review.pdf`.
+It expands technical details and includes controller identity and component
+evidence when available. The portrait `review.executive.pdf` summarizes
+severity, evidence gaps, reviews and changes without embedding host inventory
+or operator notes. Handle both as sensitive assessment data. Each page carries
+the report variant and page number with the total. Document properties record
+the title, subject, author, tool version and UTC export time. The assessment
+date in the report comes from the saved evidence.
+
+HTML uses the same naming convention. If either filename exists, both new files
+receive the same numbered stem. Scripts that use wildcards should exclude
+`*.executive.*` when selecting only engineering reports.
 
 #### Reading the HTML report
 

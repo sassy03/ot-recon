@@ -20,12 +20,12 @@ def private(response):
     return response
 
 
-def _files(directory, extension):
+def _files(directory, *extensions):
     # Match only enumerated direct children. Never construct a path from input.
     if directory.is_symlink() or not directory.is_dir():
         return
     for path in directory.iterdir():
-        if path.suffix.lower() == extension and not path.is_symlink() and path.is_file():
+        if path.suffix.lower() in extensions and not path.is_symlink() and path.is_file():
             yield path
 
 
@@ -55,7 +55,7 @@ def overview():
             entries.append(_summary(path))
         except (OSError, ValueError, RecursionError):
             skipped.append(path.name)
-    for path in _files(engine.OUTPUT_DIR, ".html"):
+    for path in _files(engine.OUTPUT_DIR, ".html", ".pdf"):
         try:
             stat = path.stat()
         except OSError:
@@ -123,7 +123,7 @@ def save_disposition():
 @dashboard.get("/report")
 def download():
     name = request.args.get("name")
-    for path in _files(engine.OUTPUT_DIR, ".html"):
+    for path in _files(engine.OUTPUT_DIR, ".html", ".pdf"):
         if path.name == name:
             try:
                 return send_file(path.absolute(), as_attachment=True, mimetype="application/octet-stream",

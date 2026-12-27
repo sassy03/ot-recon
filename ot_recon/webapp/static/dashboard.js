@@ -136,7 +136,7 @@ function paintPage() {
     const latest = snapshots[0];
     $("metrics").replaceChildren();
     for (const [label, value] of [["Latest hosts", latest?.hosts], ["High or critical", latest?.high],
-                                  ["Snapshot files", catalog.total], ["HTML files", reports.length]]) {
+                                  ["Snapshot files", catalog.total], ["report files", reports.length]]) {
       const tile = element("div");
       tile.append(element("span", label), element("strong", value ?? "-"));
       $("metrics").append(tile);
@@ -191,13 +191,13 @@ async function loadArtifacts(reports = catalog.reports) {
     render();
   } catch (err) {
     if (ticket !== libraryRequest || current !== revision || page !== "reports") return;
-    $("artifact-storage").textContent = err.message + " Showing HTML downloads only.";
+    $("artifact-storage").textContent = err.message + " Showing report downloads only.";
     const box = $("report-table");
     box.replaceChildren();
     table("Report library", ["File", "Modified (local)", "Size", "Action"], reports,
       r => [r.name, new Date(r.modified).toLocaleString(), r.bytes.toLocaleString() + " B",
             buttons({Download: () => downloadReport(r.name)})], box);
-    if (!reports.length) box.append(element("p", "No HTML files yet. Prepare a report above."));
+    if (!reports.length) box.append(element("p", "No report files yet. Prepare a report above."));
   }
 }
 
@@ -333,10 +333,10 @@ $("prepare-report").onclick = () => {
   const row = catalog.snapshots.find(r => r.name === val("report-source"));
   if (row) {
     $("nodiff").checked = false;
-    prepare("report", {snapshot:row.path, baseline:""});
+    prepare("report", {snapshot:row.path, baseline:"", format:val("report-format")});
   }
 };
-$("prepare-demo").onclick = () => prepare("demo");
+$("prepare-demo").onclick = () => prepare("demo", {format:val("report-format")});
 $("link-snapshot").onclick = () => {
   const row = catalog?.snapshots.find(r => r.name === val("explore-source"));
   if (row) prepare("assets", {"asset-action":"reconcile", snapshot:row.path, keep:""});

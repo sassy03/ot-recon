@@ -546,6 +546,23 @@ Open the generated report in any browser:
 Start-Process "output\demonstration_ot_recon_report.html"
 ```
 
+### PDF reports
+
+For paired engineering and executive PDFs, install the optional renderer
+and use an installed Chrome or Edge browser. On a host without either
+browser, install Chromium with `python -m playwright install chromium`.
+
+```powershell
+python -m pip install ".[pdf]"
+python -m ot_recon.main demo --format pdf
+python -m ot_recon.main report --format pdf --out output/review.pdf
+```
+
+The last command reads the latest saved assessment and creates
+`review.pdf` and `review.executive.pdf`. In the Web UI choose **Reports &
+evidence → Report format → PDF**. HTML remains the default for reports.
+See [report export options](docs/DOCUMENTATION.md#103-ot-recon-report).
+
 ---
 
 ## CVE Applicability & PoC Development (lab-gated)

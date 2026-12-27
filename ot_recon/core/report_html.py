@@ -1477,16 +1477,16 @@ def _document(target, navigation, header, sections, *, executive=False):
     )
 
 
-def executive_path(path):
+def executive_path(path, extension=".html"):
     path = Path(path)
-    return path.with_name(path.stem + ".executive.html")
+    return path.with_name(path.stem + ".executive" + extension)
 
 
-def available_report_path(path):
+def available_report_path(path, extension=".html"):
     """Keep the engineering file and its executive companion on one revision."""
     path = candidate = Path(path)
     revision = 0
-    while candidate.exists() or executive_path(candidate).exists():
+    while candidate.exists() or executive_path(candidate, extension).exists():
         revision += 1
         candidate = path.with_name(f"{path.stem}_{revision}{path.suffix}")
     return candidate
@@ -1584,9 +1584,9 @@ def render_executive_html(data, scan_ctx=None, diff=None, previous_timestamp=Non
 
 
 @contextmanager
-def _new_report(path):
+def _new_report(path, *, binary=False):
     """Only roll back files created by this export, including on flush failure."""
-    stream = Path(path).open("x", encoding="utf-8")
+    stream = Path(path).open("xb") if binary else Path(path).open("x", encoding="utf-8")
     try:
         with stream:
             yield stream

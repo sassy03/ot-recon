@@ -22,8 +22,8 @@ FORM = {
                "level finding state owner until note"),
     "review": "action name snapshot note start end ip kind window_id event",
     "evidence": "action snapshot out capture bundle sha256",
-    "report": "snapshot out no_diff baseline",
-    "demo": "out",
+    "report": "snapshot format out no_diff baseline",
+    "demo": "format out",
 }
 COMMANDS = tuple(FORM)
 # Preserve pre-existing direct API clients without generating new browser controls.

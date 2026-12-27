@@ -11,8 +11,15 @@ function prepare(command, args = {}) {
   $("note").value = "";
   $("capture").value = "";
   $("out").value = "";
-  for (const [name, value] of Object.entries(args)) $(name).value = String(value ?? "");
+  for (const [name, value] of Object.entries(args)) {
+    if (name !== "format") $(name).value = String(value ?? "");
+  }
   syncForm();
+  // Switching workflows rebuilds the shared format options.
+  if (args.format) {
+    $("format").value = args.format;
+    updateRunReview();
+  }
   if (typeof navigate === "function") navigate("workflows");
   $("job-form").scrollIntoView({block: "center"});
   $("start").focus();

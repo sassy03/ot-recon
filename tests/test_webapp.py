@@ -386,16 +386,20 @@ def test_dashboard_projects_recent_history_without_mutation():
     assert client.get("/api/jobs", headers=HEADERS).get_json()["jobs"] == []
 
 
-def test_dashboard_only_downloads_direct_html_files():
+def test_dashboard_only_downloads_direct_report_files():
     client, _ = _client()
     root = engine.OUTPUT_DIR
     root.mkdir(parents=True, exist_ok=True)
     (root / "report one.html").write_text("<script>example</script>")
+    (root / "brief.pdf").write_bytes(b"%PDF-test")
     (root / "ignore.json").write_text("{}")
     (root / "nested").mkdir()
     (root / "nested" / "private.html").write_text("private")
     reports = client.get("/api/dashboard", headers=HEADERS).get_json()["reports"]
-    assert [row["name"] for row in reports] == ["report one.html"]
+    assert {row["name"] for row in reports} == {"report one.html", "brief.pdf"}
+    with client.get("/api/dashboard/report?name=brief.pdf", headers=HEADERS) as response:
+        assert response.data == b"%PDF-test"
+        assert response.headers["Content-Disposition"].startswith("attachment")
     with client.get("/api/dashboard/report?name=report+one.html", headers=HEADERS) as response:
         assert response.mimetype == "application/octet-stream"
         assert response.headers["Content-Disposition"].startswith("attachment")

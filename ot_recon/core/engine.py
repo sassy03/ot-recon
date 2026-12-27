@@ -466,6 +466,31 @@ def export_outputs(data, scan_ctx, out_format, args, outfile=None, keep_snapshot
     return artifacts
 
 
+def _export_reports(hosts, path, fmt, **options):
+    if fmt == "pdf":
+        from ot_recon.core.report_pdf import PDFError, export_pdf
+        try:
+            export_pdf(hosts, path, **options)
+        except (PDFError, OSError) as exc:
+            raise EngineError(str(exc)) from exc
+    else:
+        export_html(hosts, path, executive=True, **options)
+    return [{"kind": fmt, "path": str(path)},
+            {"kind": "executive_" + fmt, "path": str(executive_path(path, "." + fmt))}]
+
+
+def _report_destination(args, default):
+    fmt = getattr(args, "format", None) or "html"
+    base = Path(args.out) if getattr(args, "out", None) else OUTPUT_DIR / default
+    if fmt == "pdf":
+        base = base.with_suffix(".pdf")
+    elif base.suffix.lower() == ".pdf":
+        raise EngineError("Select --format pdf to write a .pdf file.")
+    path = available_report_path(base, "." + fmt)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return fmt, path
+
+
 def _export_inventory(data, scan_ctx, out_format, args, outfile=None, keep_snapshots=None,
                       output_dir=None, job=None):
     """Write all artifacts before evaluating the explicit comparison threshold."""
@@ -487,8 +512,9 @@ def _export_inventory(data, scan_ctx, out_format, args, outfile=None, keep_snaps
         active_exts.append(".json")
     if out_format in ("csv", "all"):
         active_exts.append(".csv")
-    if out_format in ("html", "all"):
-        active_exts.extend((".html", ".executive.html"))
+    report_format = "html" if out_format == "all" else out_format
+    if report_format in ("html", "pdf"):
+        active_exts.extend(("." + report_format, ".executive." + report_format))
 
     if active_exts:
         base = resolve_output_base(base, tuple(active_exts))
@@ -509,7 +535,7 @@ def _export_inventory(data, scan_ctx, out_format, args, outfile=None, keep_snaps
             if reviews.approved(compare):
                 scan_ctx["review_run_id"] = uuid4().hex
             diff, prev_ts = compare_reference(compare, {"hosts": data, "scan": scan_ctx})
-        elif out_format in ("html", "all"):
+        elif report_format in ("html", "pdf"):
             diff, prev_ts, comparison = report_context.automatic({"hosts": data, "scan": scan_ctx})
     except (OSError, ValueError) as e:
         if compare and isinstance(e, history.SnapshotError):
@@ -530,17 +556,26 @@ def _export_inventory(data, scan_ctx, out_format, args, outfile=None, keep_snaps
         export_csv(data, path)
         _written("csv", path)
 
-    if out_format in ("html", "all"):
-        path = Path(str(base) + ".html")
-        export_html(data, path, scan_ctx=scan_ctx, executive=True,
-                    diff=diff, previous_timestamp=prev_ts, comparison=comparison,
-                    review=report_context.review({"hosts": data, "scan": scan_ctx}))
-        _written("html", path)
-        _written("executive_html", executive_path(path))
+    def save_history():
+        if not getattr(args, "no_history", False):
+            snap_path = history.save_snapshot(data, meta=scan_ctx, keep=keep_snapshots)
+            _written("snapshot", snap_path)
 
-    if not getattr(args, "no_history", False):
-        snap_path = history.save_snapshot(data, meta=scan_ctx, keep=keep_snapshots)
-        _written("snapshot", snap_path)
+    if report_format in ("html", "pdf"):
+        path = Path(str(base) + "." + report_format)
+        review = report_context.review({"hosts": data, "scan": scan_ctx})
+        try:
+            reports = _export_reports(data, path, report_format, scan_ctx=scan_ctx,
+                                      diff=diff, previous_timestamp=prev_ts, comparison=comparison,
+                                      review=review)
+        except EngineError:
+            # A missing optional renderer must not discard completed observations.
+            save_history()
+            raise
+        for artifact in reports:
+            _written(artifact["kind"], artifact["path"])
+
+    save_history()
 
     outcome = {"state": "completed", "exit_code": 0}
     if compare and diff is not None:
@@ -1017,7 +1052,7 @@ def report_comparison(args, snap):
 
 
 def report_job(args, job):
-    """Render an HTML report from a saved snapshot, with no rescan."""
+    """Render HTML or PDF reports from a saved snapshot, with no rescan."""
 
     job.check_cancelled()
     snapshots = history.list_snapshots()
@@ -1049,43 +1084,36 @@ def report_job(args, job):
     elif not args.no_diff:
         diff, prev_ts, comparison = report_context.automatic(snap, path)
 
-    base = Path(args.out) if args.out else OUTPUT_DIR / "report.html"
-    out = available_report_path(base)
-    out.parent.mkdir(parents=True, exist_ok=True)
-
+    fmt, out = _report_destination(args, "report.html")
     hosts = [components.view(host) for host in hosts]
-    export_html(hosts, out, scan_ctx=scan_ctx, diff=diff, executive=True,
-                previous_timestamp=prev_ts, snapshot_timestamp=snap.get("timestamp"),
-                comparison=comparison, show_changes=not args.no_diff, review=report_context.review(snap, path))
-    job.artifact("html", str(out))
-    job.artifact("executive_html", str(executive_path(out)))
+    reports = _export_reports(hosts, out, fmt, scan_ctx=scan_ctx, diff=diff,
+                              previous_timestamp=prev_ts, snapshot_timestamp=snap.get("timestamp"),
+                              comparison=comparison, show_changes=not args.no_diff,
+                              review=report_context.review(snap, path))
+    for artifact in reports:
+        job.artifact(**artifact)
 
     return JobResult(command="report",
-                     data={"path": str(out), "executive_path": str(executive_path(out)),
+                     data={"path": str(out), "executive_path": reports[1]["path"],
                            "snapshot": str(path), "hosts": len(hosts),
                            "component_hosts": [{"ip": h["ip"], "component_inventory": h["component_inventory"]}
                                                for h in hosts if h.get("component_inventory")],
                            "protocol_hosts": [{"ip": h["ip"], "protocol_evidence": h["protocol_evidence"]}
                                               for h in hosts if h.get("protocol_evidence")],
                            "iec62443": iec62443.assess(hosts, scan_ctx)},
-                     artifacts=[{"kind": "html", "path": str(out)},
-                                {"kind": "executive_html", "path": str(executive_path(out))}],
-                     output_format="html")
+                     artifacts=reports, output_format=fmt)
 
 
 def demo_job(args, job):
-    """Generate the demonstration HTML report from synthetic data."""
-
+    """Generate demonstration reports from synthetic data."""
     job.check_cancelled()
-    out = getattr(args, "out", None) or OUTPUT_DIR / "demonstration_ot_recon_report.html"
-    path, hosts, _scan_ctx = demo.generate_demo_report(str(out))
-    job.artifact("html", str(path))
-    job.artifact("executive_html", str(executive_path(path)))
+    fmt, path = _report_destination(args, "demonstration_ot_recon_report.html")
+    hosts, scan_ctx = demo.build_demo_data()
+    reports = _export_reports(hosts, path, fmt, scan_ctx=scan_ctx)
+    for artifact in reports:
+        job.artifact(**artifact)
     job.log(f"[+] Demonstration report written to {path} ({len(hosts)} synthetic asset(s))")
-
     return JobResult(command="demo",
-                     data={"path": str(path), "executive_path": str(executive_path(path)), "hosts": len(hosts),
-                           "iec62443": iec62443.assess(hosts, _scan_ctx)},
-                     artifacts=[{"kind": "html", "path": str(path)},
-                                {"kind": "executive_html", "path": str(executive_path(path))}],
-                     output_format="html")
+                     data={"path": str(path), "executive_path": reports[1]["path"], "hosts": len(hosts),
+                           "iec62443": iec62443.assess(hosts, scan_ctx)},
+                     artifacts=reports, output_format=fmt)

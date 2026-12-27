@@ -189,13 +189,14 @@
   </div>
   <div id="reports" hidden>
     <section>
-      <h2>Generate HTML report</h2>
+      <h2>Generate engineering and executive reports</h2>
       <div class="filters">
         <label>Source snapshot<select id="report-source"></select></label>
+        <label>Report format<select id="report-format"><option value="html">HTML</option><option value="pdf">PDF</option></select></label>
         <button id="prepare-report">Prepare report</button>
         <button id="prepare-demo">Prepare demo</button>
       </div>
-      <p class="hint">Review output and baseline options in Workflows before starting.</p>
+      <p class="hint">Review output and baseline options in Workflows before starting. PDF requires the pdf extra and local Chromium, Chrome or Edge.</p>
     </section>
     <section>
       <h2>Report and Evidence Center</h2>
@@ -205,7 +206,7 @@
           <option value="active">Active</option><option value="archived">Archived</option>
           <option value="all">All files</option></select></label>
         <label>Format<select id="artifact-format"><option value="">All formats</option>
-          <option value="html">HTML</option><option value="json">JSON</option>
+          <option value="html">HTML</option><option value="pdf">PDF</option><option value="json">JSON</option>
           <option value="csv">CSV</option><option value="zip">Evidence ZIP</option></select></label>
         <label>Integrity<select id="artifact-integrity"><option value="">All states</option>
           <option>unchecked</option><option>recorded</option><option>verified</option>
@@ -248,7 +249,7 @@
           <label>Maximum addresses<input id="edit-max" type="number" min="1"></label>
         </fieldset>
         <fieldset><legend>Reports and storage</legend>
-          <label>Output format<select id="edit-format"><option value="">Inherit</option><option>table</option><option>html</option><option>csv</option><option>json</option><option>all</option></select></label>
+          <label>Output format<select id="edit-format"><option value="">Inherit</option><option>table</option><option>html</option><option>pdf</option><option>csv</option><option>json</option><option>all</option></select></label>
           <label>Export base name<input id="edit-filename" placeholder="No extension or folders"></label>
           <label>Snapshots to retain<input id="edit-keep" type="number" min="1"></label>
         </fieldset>
@@ -321,7 +322,7 @@
         </optgroup>
         <optgroup label="Deliver">
           <option value="evidence">Evidence packages</option>
-          <option value="report">HTML report</option>
+          <option value="report">HTML or PDF reports</option>
           <option value="demo">Demo report</option>
         </optgroup>
       </select>

@@ -84,9 +84,9 @@ def register_commands(parser):
         help="Concurrent fingerprinting workers (default: set by the scan profile)"
     )
     scan_p.add_argument(
-        "--format", choices=["table", "json", "csv", "html", "all"], default=None,
-        help="Output format(s). 'table' prints to console; 'json'/'csv'/'html'/'all' "
-             "also write report file(s) to the output dir. (default: from config)"
+        "--format", choices=["table", "json", "csv", "html", "pdf", "all"], default=None,
+        help="Output format(s). 'table' prints to console; 'json'/'csv'/'html'/'pdf'/'all' "
+             "write files. PDF is opt-in and excluded from all. Default from config."
     )
     scan_p.add_argument(
         "--report-name", type=str, default=None,
@@ -197,8 +197,8 @@ def register_commands(parser):
     )
     passive_p.add_argument(
         "--format", type=str, default=None,
-        choices=["table", "json", "csv", "html", "all"],
-        help="Export format. 'table' (default) prints to the console only."
+        choices=["table", "json", "csv", "html", "pdf", "all"],
+        help="Export format. PDF is opt-in and excluded from all."
     )
     passive_p.add_argument(
         "--outfile", type=str, default=None,
@@ -335,15 +335,17 @@ def register_commands(parser):
 
     # --- report ---
     report_p = subparsers.add_parser(
-        "report", help="Render a detailed HTML report from a saved scan snapshot (no rescan)"
+        "report", help="Render HTML or PDF reports from a saved scan snapshot (no rescan)"
     )
     report_p.add_argument(
         "--snapshot", type=str, default=None,
         help="Snapshot to render (default: most recent in output/history/)"
     )
+    report_p.add_argument("--format", choices=["html", "pdf"], default="html",
+                          help="Engineering and executive reports. PDF requires the pdf extra and Chromium.")
     report_p.add_argument(
         "--out", type=str, default=None,
-        help="Where to write the HTML file (default: output/report.html)"
+        help="Engineering report path. PDF uses .pdf (default: output/report.html)"
     )
     report_p.add_argument(
         "--no-diff", action="store_true",
@@ -354,11 +356,13 @@ def register_commands(parser):
 
     # --- demo ---
     demo_p = subparsers.add_parser(
-        "demo", help="Generate a demonstration HTML report (no network scan)"
+        "demo", help="Generate demonstration HTML or PDF reports (no network scan)"
     )
+    demo_p.add_argument("--format", choices=["html", "pdf"], default="html",
+                          help="Engineering and executive reports. PDF requires the pdf extra and Chromium.")
     demo_p.add_argument(
         "--out", type=str, default=None,
-        help="Where to write the HTML file (default: output/demonstration_ot_recon_report.html)"
+        help="Engineering report path. PDF uses .pdf (default: output/demonstration_ot_recon_report.html)"
     )
 
     # --- tags: read-only controller tags / blocks ---

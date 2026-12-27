@@ -116,7 +116,7 @@ def _validate(cfg, base):
             not 1 <= scope["max_addresses"] <= base["scope"]["max_addresses"]):
         raise ValueError("Use a positive scope.max_addresses within the base limit.")
     output = cfg["output"]
-    if output["format"] not in ("table", "json", "csv", "html", "all"):
+    if output["format"] not in ("table", "json", "csv", "html", "pdf", "all"):
         raise ValueError("Invalid output.format.")
     keep = output["keep_snapshots"]
     if keep is not None and (type(keep) is not int or keep < 1):

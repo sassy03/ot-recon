@@ -105,7 +105,9 @@ async function test() {
   await centerTest();
   context.navigate("reports");
   await context.loadArtifacts();
+  $("report-format").value = "pdf";
   $("prepare-report").onclick();
+  assert.equal(prepared.args.format, "pdf");
   assert.equal(prepared.args.snapshot, "files/2.json");
   await find("report-table","button").find(b => b.textContent === "Download").onclick();
   assert.equal(download.url, "/api/dashboard/report?name=sample%20one.html");

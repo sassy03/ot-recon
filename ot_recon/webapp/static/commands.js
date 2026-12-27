@@ -11,7 +11,7 @@ const COMMAND_FIELDS = {
     {"id": "scope", "flag": "--scope", "default": null, "help": "Refuse to run unless the target is entirely inside these comma-separated networks (a typo guard, e.g. --scope 192.168.10.0/24)."},
     {"id": "config", "flag": "--config", "default": null, "help": "Path to a site-specific config YAML, layered on top of data/config.yaml (only needs to contain the keys you want to override)."},
     {"id": "outfile", "flag": "--outfile", "default": null, "help": "Base path/name for exported report file(s) (extension is added automatically). --report-name takes precedence when both are supplied."},
-    {"id": "format", "flag": "--format", "default": null, "help": "Output format(s). 'table' prints to console; 'json'/'csv'/'html'/'all' also write report file(s) to the output dir. (default: from config)", "choices": ["table", "json", "csv", "html", "all"]},
+    {"id": "format", "flag": "--format", "default": null, "help": "Output format(s). 'table' prints to console; 'json'/'csv'/'html'/'pdf'/'all' write files. PDF is opt-in and excluded from all. Default from config.", "choices": ["table", "json", "csv", "html", "pdf", "all"]},
     {"id": "profile", "flag": "--profile", "default": null, "help": "How hard to lean on the network: safe (default, gentle), standard, or fast (the original aggressive timing). Default: from config (scan.profile)."},
     {"id": "exclude", "flag": "--exclude", "default": null, "help": "Comma-separated IPs/CIDRs never to scan (added to scope.exclude in config)."},
     {"id": "dry-run", "flag": "--dry-run", "default": false, "help": "Show exactly what would be run - no packets sent, no files written.", "switch": true},
@@ -45,7 +45,7 @@ const COMMAND_FIELDS = {
     {"id": "pcap", "flag": "--pcap", "default": null, "help": "pcap or pcapng capture to analyse, e.g. one taken on a mirror/SPAN port.", "required": true},
     {"id": "config", "flag": "--config", "default": null, "help": "Path to a site config.yaml overriding the bundled defaults."},
     {"id": "outfile", "flag": "--outfile", "default": null, "help": "Base output path for exports (extension is added per format)."},
-    {"id": "format", "flag": "--format", "default": null, "help": "Export format. 'table' (default) prints to the console only.", "choices": ["table", "json", "csv", "html", "all"]},
+    {"id": "format", "flag": "--format", "default": null, "help": "Export format. PDF is opt-in and excluded from all.", "choices": ["table", "json", "csv", "html", "pdf", "all"]},
     {"id": "report-name", "flag": "--report-name", "default": null, "help": "Name the report run; written into the output directory unless a path is given."},
     {"id": "verbose", "flag": "--verbose", "default": false, "help": "Show detailed CVE correlation output.", "switch": true},
     {"id": "cve-timeout", "flag": "--cve-timeout", "default": null, "help": "Per-request HTTP timeout in seconds for live NVD API lookups (default: from config, 30s)."},
@@ -112,11 +112,13 @@ const COMMAND_FIELDS = {
   ],
   report: [
     {"id": "snapshot", "flag": "--snapshot", "default": null, "help": "Snapshot to render (default: most recent in output/history/)"},
-    {"id": "out", "flag": "--out", "default": null, "help": "Where to write the HTML file (default: output/report.html)"},
+    {"id": "format", "flag": "--format", "default": "html", "help": "Engineering and executive reports. PDF requires the pdf extra and Chromium.", "choices": ["html", "pdf"]},
+    {"id": "out", "flag": "--out", "default": null, "help": "Engineering report path. PDF uses .pdf (default: output/report.html)"},
     {"id": "nodiff", "flag": "--no-diff", "default": false, "help": "Don't include the 'changes since the previous scan' section.", "switch": true},
     {"id": "baseline", "flag": "--baseline", "default": null, "help": "Snapshot or approved:NAME for the changes section"},
   ],
   demo: [
-    {"id": "out", "flag": "--out", "default": null, "help": "Where to write the HTML file (default: output/demonstration_ot_recon_report.html)"},
+    {"id": "format", "flag": "--format", "default": "html", "help": "Engineering and executive reports. PDF requires the pdf extra and Chromium.", "choices": ["html", "pdf"]},
+    {"id": "out", "flag": "--out", "default": null, "help": "Engineering report path. PDF uses .pdf (default: output/demonstration_ot_recon_report.html)"},
   ],
 };
