@@ -27,13 +27,15 @@ For detailed operational specifications, protocol packet flows, and architectura
   * FR 5 uses recorded zone and conduit evidence. Host scores exclude segmentation.
   * The report makes no conformity or security level determination. Missing observations remain unknown.
 * **Visual Modular Chassis Rack Enclosure**:
-  * Renders physical modular backplanes (e.g. Rockwell ControlLogix 1756) directly in reports with color-coded slots (CPU, COMM, I/O) and active status LEDs.
+  * Shows enumerated chassis modules by slot, role and firmware. Unobserved slots and module health remain unknown.
 * **High-Impact Operational Risk Alerts**:
   * Review reported selector positions and protection settings with plant engineering. Effective programming permissions remain unverified.
 * **Multi-Layer Safety Guardrails**:
   * Strict CIDR scope whitelisting, non-routable private space validation, automated scanner exclusion, polite timing profiles (`T2`, 200ms delay), and fail-closed JSONL audit logging (`output/audit/`).
 * **Air-Gap Ready, Zero-Script HTML Reports**:
-  * Self-contained HTML reports adhering strictly to `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`. Safe to open on air-gapped engineering workstations or email directly to stakeholders.
+  * Self-contained HTML reports adhering strictly to `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`. No remote assets or JavaScript are needed. Treat exported reports as sensitive site data.
+  * Single-host reports highlight the model, firmware, saved score driver and coverage. Multi-host reports rank assets. Use the section links to inspect evidence, recommended actions and change limitations.
+  * [Report layout and printing](docs/DOCUMENTATION.md#reading-the-html-report)
 
 ---
 

@@ -838,6 +838,31 @@ Re-renders the most recent scan snapshot into a standalone HTML report without r
 ot-recon report [--snapshot <path>] [--out <path>] [--baseline <snapshot-or-approved-name> | --no-diff]
 ```
 
+#### Reading the HTML report
+
+The report is a standalone, script-free file. Use the navigation rail or
+scroll the section links horizontally on a narrow screen. Wide tables scroll
+independently. The print layout requests landscape A4. Expand the evidence
+you need and check print preview before sharing a PDF.
+
+- **Assessment finished** shows the recorded assessment time when available.
+  **Report generated** shows when the HTML was rendered. Regenerating a
+  snapshot retains its observations and cannot recover missing device data.
+- **Executive Summary** shows each severity count, including informational
+  and unrated items. One-host reports using the current scoring model show
+  host triage, the original pending count, coverage and the leading score
+  driver when available. The highest severity can include unverified items.
+  Static reports do not retrieve later dashboard dispositions.
+- **Host findings** distinguishes observed service exposure from product
+  and firmware matches. Review the prerequisites and coverage gaps before
+  acting. Full coverage applies to the checks recorded for the assessment.
+- **Change review** calls out differing or unknown target scope. For
+  controller-by-controller reporting, select a comparable earlier snapshot
+  with `--baseline` or omit the comparison with `--no-diff`.
+
+The file can contain operator names, paths, network addresses and raw device
+responses. Handle it as sensitive evidence.
+
 ---
 
 ### 10.4 `ot-recon history`
