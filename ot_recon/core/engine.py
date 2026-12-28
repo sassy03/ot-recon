@@ -342,8 +342,8 @@ def evidence_job(args, job):
 def assets_job(args, job):
     job.check_cancelled()
     artifacts = []
-    if args.out and args.action not in ("timeline", "export"):
-        raise EngineError("Use --out with assets timeline or export.")
+    if args.out and args.action not in ("timeline", "export", "dossier"):
+        raise EngineError("Use --out with assets timeline, dossier or export.")
     try:
         if args.action == "export":
             from ot_recon import sdk
@@ -352,6 +352,30 @@ def assets_job(args, job):
             result = sdk.export(args.site, args.out, args.format, args.mapping)
             artifacts.append({"kind": args.format, "path": args.out})
             job.artifact(args.format, args.out)
+        elif args.action in ("dossier", "profile"):
+            from ot_recon.core import dossier, report_html, report_pdf
+            result = (dossier.update_profile(args) if args.action == "profile"
+                      else dossier.read(args.site, args.id))
+            fmt = getattr(args, "dossier_format", "auto")
+            if args.action == "dossier" and (args.out or fmt != "auto"):
+                out = Path(args.out) if args.out else unique_path(
+                    OUTPUT_DIR / f'{result["site"]}_{result["id"]}_dossier.{fmt}')
+                kind = out.suffix.lower().lstrip(".")
+                if kind not in ("html", "pdf") or fmt not in ("auto", kind):
+                    raise ValueError("Choose an .html or .pdf dossier destination.")
+                job.check_cancelled()
+                content = report_html.render_dossier(result)
+                out.parent.mkdir(parents=True, exist_ok=True)
+                if kind == "pdf":
+                    try:
+                        report_pdf.export_dossier(content, out)
+                    except report_pdf.PDFError as exc:
+                        raise EngineError(str(exc)) from exc
+                else:
+                    with report_html._new_report(out) as stream:
+                        stream.write(content)
+                job.artifact(kind, str(out))
+                artifacts.append(dict(kind=kind, path=str(out)))
         elif args.action in fleet.ACTIONS:
             result = fleet.execute(args, job.check_cancelled)
         elif args.action == "reconcile":

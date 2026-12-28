@@ -25,7 +25,7 @@ def _stamp(raw, title, generated, writer_type):
     return output.getvalue()
 
 
-def _print_pair(documents):
+def _print_documents(documents):
     try:
         from playwright.sync_api import Error, sync_playwright
         from pypdf import PdfWriter
@@ -76,6 +76,16 @@ def _print_pair(documents):
     except Exception as exc:
         raise PDFError(f"PDF rendering failed ({type(exc).__name__}). Check the browser and PDF dependencies.") from exc
     return results
+
+
+def _print_pair(documents):
+    return _print_documents(documents)
+
+
+def export_dossier(content, path):
+    raw, = _print_documents([("OT-Recon Asset Dossier", content)])
+    with report_html._new_report(path, binary=True) as stream:
+        stream.write(raw)
 
 
 def export_pdf(data, path, **options):

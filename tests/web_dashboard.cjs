@@ -442,6 +442,14 @@ async function registryTest() {
   assert(!button("Inspect","registry-list"));
   view("retired");
   await button("Inspect","registry-list").onclick();
+  assert(find("registry-detail","span").some(el => el.textContent?.includes("Asset 360")));
+  button("PDF dossier").onclick();
+  assert.equal(prepared.args["dossier-format"], "pdf");
+  assert.equal(prepared.args["asset-action"], "dossier");
+  button("Owner & references").onclick();
+  assert.equal(prepared.args["asset-action"], "profile");
+  assert.equal(prepared.args.observation,12);
+  for (const title of ["Coverage","Changes","Communication","Overview"]) button(title).onclick();
   button("Components").onclick();
   assert.equal(find("registry-detail","tbody")[0].children.length,2);
   assert(!find("registry-detail","img").length);

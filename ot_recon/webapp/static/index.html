@@ -75,7 +75,7 @@
   <div id="explorer" hidden>
     <div class="actions">
       <button id="show-snapshot">Snapshot inventory</button>
-      <button id="show-registry">Persistent assets</button>
+      <button id="show-registry">Persistent assets · Asset 360°</button>
     </div>
     <section id="persistent-assets" hidden>
       <header><h2>Persistent assets</h2><button id="registry">Prepare registry workflow</button></header>
@@ -445,6 +445,8 @@
         <option value="list" selected>List assets</option>
         <option value="show">Show latest identity</option>
         <option value="timeline">View lifecycle</option>
+        <option value="dossier">Asset 360° and dossier export</option>
+        <option value="profile">Update asset owner or add document reference</option>
         <option value="conflicts">List pending observations</option>
         <option value="reconcile">Reconcile saved snapshot</option>
         <option value="confirm">Confirm association</option>
@@ -455,6 +457,9 @@
         <option value="disposition">Record risk decision</option>
         <option value="retire">Retire asset</option>
       </select>
+    </label>
+    <label id="dossier-format-row" hidden>Dossier format
+      <select id="dossier-format"><option value="auto">Auto (file extension or JSON)</option><option value="html">HTML</option><option value="pdf">PDF</option></select>
     </label>
     <label id="asset-format-row" hidden>Export format
       <select id="asset-format"><option>inventory</option><option>cmdb</option><option>stix</option></select>
@@ -473,6 +478,7 @@
       </select>
     </label>
     <label id="owner-row" hidden>Owner<input id="owner"></label>
+    <label id="reference-row" hidden>Engineering reference (plain text)<input id="reference" maxlength="2000"></label>
     <label id="until-row" hidden>Expiry (ISO time with offset)<input id="until"></label>
     <label id="due-row" hidden>Optional work deadline (ISO time with offset)<input id="due"></label>
     <label id="site-row" hidden>Site<input id="site" value="default"></label>

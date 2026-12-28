@@ -68,11 +68,29 @@ def _connect_reviews(rows, source, digest, warnings):
             warnings.add("Some records cannot be matched uniquely. Review individual occurrences by snapshot.")
 
 
+def asset_rows(register, sources, retired):
+    for finding in register["findings"]:
+        obs = sources[finding["last_observed"]]
+        row = dict(finding, site=register["site"], asset=register["id"], retired=retired,
+                   observation=register["observation"], criticality=register["criticality"],
+                   ip=obs["ip"], snapshot=obs["source"], technical=None, completeness="unknown")
+        row["detail"] = finding_for_display(row["detail"])
+        yield row
+
+
+def connect_reviews(rows, sources, warnings):
+    groups = defaultdict(list)
+    for row in rows:
+        obs = sources[row["last_observed"]]
+        groups[obs["source"], obs["digest"]].append(row)
+    for (source, digest), group in groups.items():
+        _connect_reviews(group, source, digest, warnings)
+
+
 def site_view(site):
     if not assets.DATABASE.exists() or assets.DATABASE.is_symlink():
         raise LookupError("Registry unavailable.")
     warnings = set()
-    groups = defaultdict(list)
     rows = []
     instant = remediation.now()
     with closing(sqlite3.connect(assets.DATABASE.absolute().as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
@@ -88,14 +106,6 @@ def site_view(site):
             sources[obs["id"]] = obs
         for asset in db.execute("SELECT id,retired FROM assets WHERE site=? ORDER BY id", (site,)):
             register = remediation.register(db, site, asset["id"], as_of=instant)
-            for finding in register["findings"]:
-                obs = sources[finding["last_observed"]]
-                row = dict(finding, site=site, asset=register["id"], retired=bool(asset["retired"]),
-                           observation=register["observation"], criticality=register["criticality"],
-                           ip=obs["ip"], snapshot=obs["source"], technical=None, completeness="unknown")
-                row["detail"] = finding_for_display(row["detail"])
-                rows.append(row)
-                groups[obs["source"], obs["digest"]].append(row)
-    for (source, digest), group in groups.items():
-        _connect_reviews(group, source, digest, warnings)
+            rows.extend(asset_rows(register, sources, bool(asset["retired"])))
+    connect_reviews(rows, sources, warnings)
     return dict(rows=rows, warnings=sorted(warnings))

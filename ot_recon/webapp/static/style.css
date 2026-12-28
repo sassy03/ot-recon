@@ -274,6 +274,14 @@ h3 { margin-top:8px }
 #registry-detail:not(:empty) { margin-top:20px; border-top:1px solid var(--edge); padding:12px 0 }
 #registry-detail .actions { margin:12px 0 }
 #registry-detail select { max-width:100% }
+#registry-detail { overflow-wrap:anywhere; scroll-margin-top:12px }
+#registry-detail .attention { color:var(--warning) }
+.asset-hero { padding:22px; border-radius:12px; background:linear-gradient(110deg,#103b45,#185c59); color:#c3eee9 }
+.asset-hero h2 { margin:8px 0; color:white; font-size:1.55rem }
+.asset-facts { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px }
+@media(max-width:900px) { .asset-facts { grid-template-columns:repeat(2,minmax(0,1fr)) } }
+.asset-facts div { background:var(--page); padding:14px; border-radius:10px; color:var(--sub) }
+.asset-facts strong { display:block; margin-top:5px; color:var(--ink) }
 
 .maintenance-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; margin:14px 0; text-align:center }
 .maintenance-grid button { background:var(--surface); color:var(--ink); padding:8px 2px; border:1px solid var(--edge); overflow-wrap:anywhere }

@@ -2,6 +2,12 @@
 // uses a separate observation and journal revision, even for the same row.
 let findingRequest = 0;
 const findingFilters = new Map();
+let requestedAsset;
+
+function showAssetFindings(site, id) {
+  requestedAsset = {site, id};
+  navigate("findings");
+}
 const workLabels = {observed:"Observed", reviewed:"Reviewed", planned:"Planned",
   controlled:"Compensating control", pending:"Awaiting verification", verified:"Verified",
   reopened:"Reopened", accepted:"Accept risk"};
@@ -23,7 +29,11 @@ function resetFindings() {
 async function loadFindings(message = "") {
   resetFindings();
   if (!message) findingFilters.clear();
-  const ticket = findingRequest, site = val("finding-site"), name = val("finding-source");
+  const ticket = findingRequest, site = requestedAsset?.site || val("finding-site"), name = val("finding-source");
+  if (requestedAsset) {
+    findingFilters.set("Asset", requestedAsset.id);
+    requestedAsset = null;
+  }
   const active = () => ticket === findingRequest && page === "findings";
   const status = $("finding-status");
   status.textContent = "Loading findings…";
@@ -90,7 +100,10 @@ function paintFindings(rows, site) {
     option(control, "", "All");
     const available = new Set(rows.map(get));
     for (const key of [...available].sort()) option(control, key, key);
-    if (available.has(findingFilters.get(label))) control.value = findingFilters.get(label);
+    if (label === "Asset" && findingFilters.has(label) && !available.has(findingFilters.get(label)))
+      option(control, findingFilters.get(label), findingFilters.get(label));
+    if (findingFilters.has(label) && (label === "Asset" || available.has(findingFilters.get(label))))
+      control.value = findingFilters.get(label);
     control.onchange = () => { findingFilters.set(label, control.value); paint(); };
     field.append(control);
     $("finding-filters").append(field);

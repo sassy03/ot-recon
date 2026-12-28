@@ -5,7 +5,7 @@ import sqlite3
 
 from flask import Blueprint, jsonify, request
 
-from ot_recon.core import assets, fleet, remediation
+from ot_recon.core import assets, dossier, fleet, remediation
 
 registry = Blueprint("registry", __name__, url_prefix="/api/registry")
 
@@ -54,6 +54,8 @@ def _read(db, site, identifier):
         asset = assets.lookup(db, site, identifier)
     except ValueError:
         return jsonify(error="Asset unavailable in this site."), 404
+    if request.args.get("view") == "360":
+        return jsonify(dossier.project(db, site, asset))
     scores = bool(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assessments'").fetchone())
     result = assets.asset_detail(db, site, asset, with_scores=scores)
     result["register"] = remediation.register(db, site, asset["id"]) if scores else None

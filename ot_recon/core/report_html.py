@@ -1451,8 +1451,8 @@ def render_html(data, scan_ctx=None, diff=None, previous_timestamp=None, snapsho
                      _render_executive_header(ctx, target, snapshot_timestamp, data), body)
 
 
-def _document(target, navigation, header, sections, *, executive=False):
-    title = "OT Executive Brief" if executive else "OT Network Assessment"
+def _document(target, navigation, header, sections, *, executive=False, title=None):
+    title = title or ("OT Executive Brief" if executive else "OT Network Assessment")
     layout = "page brief" if executive else "page"
     body = [navigation, "<main>", header]
     for section in sections:
@@ -1614,6 +1614,108 @@ def export_html(data, path, scan_ctx=None, diff=None, previous_timestamp=None, s
         with open(path, "w", encoding="utf-8") as f:
             f.write(content)
     print(f"[+] HTML report written to {path}")
+
+
+def render_dossier(result):
+    """Self-contained engineering record for one site-local asset."""
+    def grid(labels, rows):
+        body = "".join("<tr>" + "".join(f"<td>{_e(v if v is not None else 'Unknown')}</td>"
+                                       for v in row) + "</tr>" for row in rows)
+        if not body:
+            return '<p class="muted">No records available.</p>'
+        return ('<table class="data"><tr>' + "".join(f"<th>{_e(v)}</th>" for v in labels)
+                + "</tr>" + body + "</table>")
+
+    def detail(label, value):
+        return (f'<details><summary>{_e(label)}</summary><pre>' +
+                _e(json.dumps(value, ensure_ascii=False, indent=2)) + '</pre></details>')
+
+    title = result["site"] + " / " + result["id"]
+    rows = result["timeline"]
+    latest = result["latest"] or {}
+    identity = latest.get("evidence", {})
+    register = result["register"] or {}
+    findings = register.get("findings", [])
+    profile = result["profile"]
+    header = ('<header class="exec-header"><div class="kicker">OT-Recon / Asset 360°</div>'
+              f'<h1>{_e(identity.get("model") or title)}</h1><div class="exec-sub">{_e(title)} &middot; '
+              f'{_e(result["status"])} &middot; '
+              f'{len(rows)} linked observations &middot; {_e(latest.get("ip") or "No current address")}</div></header>'
+              f'<div class="stamp">Generated {_e(datetime.now(timezone.utc).isoformat(timespec="seconds"))}</div>')
+    overview = '<p>Latest means last linked import. Source times can be earlier than prior imports.</p>'
+    overview += "".join(f'<p class="gap">{_e(w)}</p>' for w in result["warnings"])
+    overview += grid(["Asset owner", "Criticality", "Addresses", "Document references"], [
+        (profile["owner"], register.get("criticality"), ", ".join(result["addresses"]),
+         " · ".join(profile["references"]) or "None recorded")])
+    overview += grid(["Identity attribute", "Latest recorded value", "Disputed values"], (
+        (field.replace("_", " ").capitalize(), identity.get(field), (identity.get("identity_conflicts") or {}).get(field, "—"))
+        for field in ("vendor", "model", "serial_number", "firmware", "mac", "component_name", "mlfb", "device_type")))
+    lifecycle = grid(["Observation", "Assessment", "IP", "Firmware", "Coverage", "Score / model", "Events"], (
+        (r["observation"], r.get("finished") or r["stamp"], r["ip"], r["evidence"].get("firmware"),
+         (r.get("coverage") or {}).get("status"),
+         f'{r["score"]} / {r.get("score_model")}' if r["score"] is not None else None,
+         ", ".join(e["kind"] for e in r["events"])) for r in rows))
+    transitions = [(r["observation"], e["kind"].replace("_", " "), e.get("component", "—"),
+                    e.get("field") or e.get("fields") or "—", e.get("before", "—"), e.get("after", "—"))
+                   for r in rows for e in r["events"] if e["kind"] not in ("observed", "first_seen")]
+    if transitions:
+        lifecycle += grid(["Observation", "Change", "Component", "Field", "Before", "After"], transitions)
+    if result["related"]:
+        lifecycle += ('<h3>Original match concerns</h3><p>Candidate relationships are not confirmed replacements.</p>'
+                      + grid(["Observation", "Address", "Reason", "Candidates", "Linked asset"], (
+                          (r["observation"], r["address"], r["reason"], ", ".join(r["candidates"]),
+                           r["linked"] or "Unresolved") for r in result["related"])))
+    risks = '<p>Absence alone cannot verify remediation. Risk acceptance does not change technical severity.</p>'
+    risks += grid(["Finding", "Severity", "Last seen", "Technical", "Work", "Owner", "Deadline", "Acceptance"], (
+        (r["detail"].get("finding"), r["detail"].get("severity"), r["last_observed"],
+         (r["technical"] or {}).get("state"), r["work_state"], (r["work"] or {}).get("owner"),
+         "Overdue · " + r["work"]["due"] if r["overdue"] else (r["work"] or {}).get("due"),
+         r["acceptance_state"]) for r in findings))
+    for r in findings:
+        technical = r["technical"] or {}
+        risks += f'<h3>{_e(r["detail"].get("finding") or r["finding"])}</h3>'
+        risks += '<p>' + ("Present in latest observation." if r["present"] else "Previously observed.")
+        if r["verification_supported"]:
+            risks += ' Comparable evidence is available for closure review.'
+        risks += '</p>'
+        if r["detail"].get("recommendation"):
+            risks += f'<p>{_e(r["detail"]["recommendation"])}</p>'
+        if technical.get("history"):
+            risks += grid(["Technical decision", "Operator", "Time", "Rationale"],
+                          ((e["state"], e["operator"], e["recorded"], e["note"]) for e in technical["history"]))
+        if technical.get("carry"):
+            risks += detail("Prior decision and evidence", technical["carry"])
+        risks += detail("Finding evidence", r["detail"])
+    bases = '<p>Exact links to approved or revoked site snapshots. Approval does not certify the current asset.</p>'
+    bases += grid(["Baseline", "Status", "Observation", "Approved at", "Snapshot digest"],
+                  ((b["name"], b["status"], b["observation"], b["at"], b["digest"]) for b in result["baselines"]))
+    communications = '<p>Recorded conduit findings only. Reachability does not establish observed traffic.</p>'
+    communications += grid(["Observation", "Basis", "Source", "Destination", "Port", "Transport", "Evidence"],
+                           ((c["observation"], c["basis"], c["source"], c["destination"], c["port"],
+                             c["transport"], c["evidence"]) for r in rows for c in r.get("communication", [])))
+    records = ""
+    for r in rows:
+        records += f'<h3>#{r["observation"]} · {_e(r["source"])}</h3>'
+        records += grid(["Mode", "Address", "Zone", "Original match", "Snapshot digest"],
+                        [(r["mode"], r["ip"], r.get("zone"), r["reason"], r["digest"])])
+        records += _component_table(r["evidence"])
+        records += detail("Identity and protocol evidence",
+                          {k: v for k, v in r["evidence"].items() if k != "component_inventory"})
+        if r.get("coverage"):
+            records += detail("Coverage and limitations", r["coverage"])
+    journal = grid(["Observation", "Recorded", "Operator", "Action", "Decision details"], (
+        (r["observation"], r["recorded"], r["operator"], r["kind"],
+         " · ".join(f"{key} = {value}" for key, value in r["detail"].items() if value is not None))
+        for r in result["journal"]))
+    contents = [("Overview", overview), ("Lifecycle and firmware", lifecycle), ("Findings and remediation", risks),
+                ("Site baselines", bases), ("Communication", communications),
+                ("Components and evidence", records), ("Operator journal", journal)]
+    nav = '<nav class="report-nav"><div class="nav-brand">ASSET 360°</div><div class="nav-links">'
+    sections = []
+    for i, (label, body) in enumerate(contents, 1):
+        nav += f'<a href="#asset-{i}"><span>{i:02}</span>{label}</a>'
+        sections.append(f'<h2 id="asset-{i}">{label}</h2>' + (body or "<p>No records available.</p>"))
+    return _document(title, nav + '</div></nav>', header, sections, title="OT-Recon Asset Dossier")
 
 
 def render_asset_timeline(result):

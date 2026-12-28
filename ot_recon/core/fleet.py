@@ -53,6 +53,10 @@ def summary(db):
     return {"sites": sites}
 
 
+def review_database(site):
+    return assets.DATABASE.parent / "sites" / evidence.digest(site) / "reviews.sqlite3"
+
+
 def execute(args, check):
     site = args.site
     action = args.action
@@ -71,7 +75,7 @@ def execute(args, check):
             return {"site": site, "runs": [dict(row) for row in rows]}
         saved = load(db, site, args.run) if action in ("approve", "compare") else None
     # Hash the validated namespace so case-insensitive filesystems cannot alias sites.
-    database = assets.DATABASE.parent / "sites" / evidence.digest(site) / "reviews.sqlite3"
+    database = review_database(site)
     if action == "compare":
         diff, stamp = reviews.compare(reviews.PREFIX + reviews._name(args.name), saved[1], database=database)
         return dict(diff, site=site, run=args.run, baseline_timestamp=stamp)

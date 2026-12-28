@@ -219,6 +219,21 @@ uncertain matches before assigning them. The desktop and web forms expose the
 same actions. See [the asset workflow](docs/DOCUMENTATION.md#asset-registry)
 for decisions, corrections and data retention.
 
+### Asset 360° and engineering dossiers
+
+Open **Asset explorer → Persistent assets → Inspect** for the linked identity,
+components, coverage, changes, site baselines and remediation history. Choose
+**HTML dossier** or **PDF dossier** to prepare a single-asset export, then
+review and start the workflow. Use the site's actual identifier.
+
+```bash
+ot-recon assets dossier --site line1 --id ASSET-000001 --dossier-format html
+ot-recon assets dossier --site line1 --id ASSET-000001 --dossier-format pdf
+```
+
+The [Asset 360° workflow](docs/DOCUMENTATION.md#persistent-asset-dossiers)
+explains ownership, engineering references and evidence limitations.
+
 ### Integration exports
 
 Use `ot-recon assets export --site line1 --format inventory --out inventory.json`

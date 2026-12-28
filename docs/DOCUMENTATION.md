@@ -1139,6 +1139,48 @@ truncated. **Save result JSON** exports the full result, including hidden rows
 and administrative notes. Store downloads securely. The interface uses
 bundled static assets and supports light and dark themes.
 
+### Persistent asset dossiers
+
+In **Asset explorer → Persistent assets**, select the registry site and
+**Inspect** a linked asset. Asset 360° uses import order, including backfills.
+The latest linked observation may precede another observation in assessment
+time. Check **Evidence provenance** and **Lifecycle timeline** before interpreting
+firmware changes, address moves or gaps. **Changes** distinguishes candidate
+replacements from established associations. The operator journal retains
+corrections even after an observation is unlinked.
+
+**Owner & references** prepares an audited update. Use the latest linked
+observation number, a rationale and either an owner or a plain-text reference.
+The latest nonempty owner applies at asset level. References accumulate without
+duplicates. No documents are opened or fetched. Finding owners remain separate.
+Use **Risk register → Manage in Findings** to review this asset's queue.
+
+```bash
+ot-recon assets dossier --site line1 --id ASSET-000001
+ot-recon assets profile --site line1 --id ASSET-000001 --observation 7 --owner "Automation" --reference "Drawing 14-A" --note "Commissioning review"
+ot-recon assets dossier --site line1 --id ASSET-000001 --out output/line1-asset.html
+ot-recon assets dossier --site line1 --id ASSET-000001 --dossier-format pdf
+```
+
+The first command returns JSON. A new `--out` path ending in `.html` or
+`.pdf` selects the corresponding format. With `--dossier-format html` or
+`pdf` and no explicit path, a single numbered file is generated as needed
+under the output root. Explicit destinations are never overwritten. PDF uses
+the same optional renderer as assessment reports. Keep dossiers confidential.
+They can include technical evidence, addresses, document references and operator notes.
+
+- **Site baselines** match the full digest of a currently linked snapshot
+  against the site's frozen approval and distinguish revocation. A link does
+  not establish that current equipment matches a baseline.
+- **Communication** lists retained conduit findings associated with the
+  observed address in that run. Passive traffic and active reachability have
+  distinct labels. Other conversations are not reconstructed. An empty view
+  does not establish isolation.
+- **Coverage** uses the retained assessment and verified archive. An unreadable
+  archive is flagged. The technical review join follows the Findings rules
+  below. Earlier registry versions can be backfilled by reconciling the
+  original saved snapshots. Browsing does not migrate the registry.
+
 ### Findings and Remediation Center
 
 Open **Findings** in the Web UI. The **Saved snapshot** view works before any

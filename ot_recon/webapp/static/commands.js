@@ -70,12 +70,12 @@ const COMMAND_FIELDS = {
     {"id": "webhook-timeout", "flag": "--webhook-timeout", "default": 5.0, "help": "Timeout for the webhook POST (default: 5s)."},
   ],
   assets: [
-    {"id": "asset-action", "flag": null, "default": null, "help": "", "choices": ["list", "show", "timeline", "conflicts", "reconcile", "confirm", "separate", "unlink", "retire", "risks", "criticality", "disposition", "fleet", "runs", "import", "approve", "compare", "baselines", "revoke", "export"], "required": true},
+    {"id": "asset-action", "flag": null, "default": null, "help": "", "choices": ["list", "show", "timeline", "conflicts", "reconcile", "confirm", "separate", "unlink", "retire", "risks", "criticality", "disposition", "fleet", "runs", "import", "approve", "compare", "baselines", "revoke", "export", "dossier", "profile"], "required": true},
     {"id": "site", "flag": "--site", "default": "default", "help": "Isolated site namespace"},
     {"id": "asset-id", "flag": "--id", "default": null, "help": "Asset identifier, e.g. ASSET-000001"},
     {"id": "snapshot", "flag": "--snapshot", "default": null, "help": "Saved snapshot to reconcile"},
     {"id": "observation", "flag": "--observation", "default": null, "help": "Observation number to decide"},
-    {"id": "out", "flag": "--out", "default": null, "help": "New local file for timeline or export"},
+    {"id": "out", "flag": "--out", "default": null, "help": "New local file for timeline, export or dossier (.html or .pdf)"},
     {"id": "asset-format", "flag": "--format", "default": "inventory", "help": "", "choices": ["inventory", "cmdb", "stix"]},
     {"id": "mapping", "flag": "--mapping", "default": null, "help": "Optional JSON CMDB profile"},
     {"id": "keep", "flag": "--keep", "default": null, "help": "Keep N recent site snapshots uncompressed"},
@@ -90,6 +90,8 @@ const COMMAND_FIELDS = {
     {"id": "until", "flag": "--until", "default": null, "help": "Expiry with UTC offset for acceptance"},
     {"id": "due", "flag": "--due", "default": null, "help": "Optional remediation deadline with UTC offset for planned, controlled or pending work"},
     {"id": "note", "flag": "--note", "default": null, "help": "Reason or ticket for operator decisions"},
+    {"id": "reference", "flag": "--reference", "default": null, "help": "Engineering document reference to record as plain text"},
+    {"id": "dossier-format", "flag": "--dossier-format", "default": "auto", "help": "Auto uses the --out extension or returns JSON. HTML and PDF default to the output folder.", "choices": ["auto", "html", "pdf"]},
   ],
   review: [
     {"id": "action", "flag": null, "default": null, "help": "", "choices": ["list", "show", "approve", "revoke", "window", "cancel", "ack", "reopen"], "required": true},

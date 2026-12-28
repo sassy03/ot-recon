@@ -264,7 +264,10 @@ def register_commands(parser):
     asset.add_argument("--id", help="Asset identifier, e.g. ASSET-000001")
     asset.add_argument("--snapshot", help="Saved snapshot to reconcile")
     asset.add_argument("--observation", type=int, help="Observation number to decide")
-    asset.add_argument("--out", help="New local file for timeline or export")
+    asset.add_argument("--out", help="New local file for timeline, export or dossier (.html or .pdf)")
+    asset.add_argument("--reference", help="Engineering document reference to record as plain text")
+    asset.add_argument("--dossier-format", choices=["auto", "html", "pdf"], default="auto",
+                       help="Auto uses the --out extension or returns JSON. HTML and PDF default to the output folder.")
     asset.add_argument("--format", choices=sdk.FORMATS, default="inventory")
     asset.add_argument("--mapping", help="Optional JSON CMDB profile")
     asset.add_argument("--keep", type=int, help="Keep N recent site snapshots uncompressed")

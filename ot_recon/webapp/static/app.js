@@ -37,6 +37,7 @@ const ASSET_FIELDS = {
   export: ["asset-format", "out"], fleet: [], runs: [], import: ["bundle", "sha256", "keep"], baselines: [],
   approve: ["name", "run", "note"], compare: ["name", "run"], revoke: ["name", "note"],
   risks: ["asset-id"], criticality: ["asset-id", "level", "note"],
+  dossier: ["asset-id","dossier-format","out"], profile: ["asset-id","observation","owner","reference","note"],
   disposition: ["asset-id", "observation", "finding", "state", "owner", "note"],
   list: [], conflicts: [], show: ["asset-id"], timeline: ["asset-id", "out"],
   reconcile: ["snapshot", "keep"], retire: ["asset-id", "note"],
@@ -145,6 +146,10 @@ function syncForm() {
   }
   $("bundle").required = fields.includes("bundle") || (command === "evidence" && !pack);
   $("out").required = pack || fields.includes("asset-format");
+  if (assets && val("asset-action") === "profile") {
+    $("owner").required = $("reference").required = false;
+  }
+  if (assets && val("asset-action") === "dossier") $("out").placeholder = "Optional .html or .pdf file";
   if (fields.includes("asset-format")) $("out").placeholder = "New export file";
   $("snapshot").placeholder = command === "review" || assets || pack ? "Explicit snapshot path or name" : "optional: default newest";
   $("start").textContent = command === "review"
@@ -542,6 +547,7 @@ $("cancel").addEventListener("click", async () => {
 
 for (const id of ["command", "asset-action", "evidence-action"]) {
   $(id).addEventListener("change", () => {
+    $("owner").value = $("reference").value = $("due").value = "";
     $("note").value = "";
     $("capture").value = "";
     $("out").value = "";
