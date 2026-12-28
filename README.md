@@ -482,6 +482,23 @@ list, and writes an audit log to `output/audit/tags_*.jsonl`. It sends read
 requests only and never writes values, changes the CPU state, or downloads
 blocks.
 
+### Live interface monitoring
+
+Open **Live monitor** in the Web sidebar, choose a local adapter and start
+sampling. The same controls are in Gooey under `monitor`. Install the optional
+dependency in the Python environment used by your launcher.
+
+```sh
+python -m pip install -e ".[monitor]"
+ot-recon monitor
+ot-recon monitor --interface "Ethernet 2" --interval 2 --duration 300
+```
+
+The first command after installation lists local adapter names. The sampler
+reads OS counters without sending probes, resolving names or holding an
+assessment lock. Windows and concurrent applications can still transmit.
+For per-device inventory and protocol evidence, use the PCAP workflow below.
+
 ### Passive Discovery (no device probes)
 
 An active scan is not always authorised on a live plant. `passive` reads a

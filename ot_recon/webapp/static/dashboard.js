@@ -65,7 +65,8 @@ function showPage(id) {
   $("page-title").focus();
   document.title = pages.get(page) + " | OT-Recon";
   stopJobCenter();
-  const local = page === "settings" || page === "workflows";
+  monitorPage(page === "monitor");
+  const local = page === "monitor" || page === "settings" || page === "workflows";
   $("reload").hidden = $("dashboard-status").hidden = local;
   if (page === "job-center") {
     loadJobCenter();

@@ -19,7 +19,7 @@ from pathlib import Path
 
 from flask import Flask, Response, jsonify, request, send_from_directory
 
-from ot_recon.core import engine, jobs
+from ot_recon.core import engine, jobs, monitor
 from ot_recon.core.job_history import JobHistory
 from ot_recon import __version__
 from ot_recon.main import build_parser
@@ -91,7 +91,7 @@ def create_app(token, manager=None):
 
     @app.after_request
     def private_jobs(response):
-        if request.path.startswith("/api/jobs"):
+        if request.path.startswith(("/api/jobs", "/api/monitor")):
             response.headers["Cache-Control"] = "private, no-store"
         return response
 
@@ -109,6 +109,35 @@ def create_app(token, manager=None):
         if not authorized():
             return jsonify({"error": "unauthorized"}), 401
         return None
+
+    live = monitor.Service()
+
+    @app.errorhandler(monitor.MonitorError)
+    def monitor_error(exc):
+        return jsonify(error=str(exc)), 400
+
+    @app.get("/api/monitor/interfaces")
+    def interfaces():
+        return jsonify(interfaces=sorted(monitor.counters()))
+
+    @app.get("/api/monitor")
+    def monitor_status():
+        return jsonify(live.status())
+
+    @app.post("/api/monitor/start")
+    def monitor_start():
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or set(body) - {"interface", "interval", "duration"}:
+            return jsonify(error="Invalid monitor options."), 400
+        return jsonify(live.start(interface=body.get("interface"), interval=body.get("interval", monitor.INTERVAL),
+                                  duration=body.get("duration", monitor.DURATION))), 202
+
+    @app.post("/api/monitor/stop")
+    def monitor_stop():
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify(error="Supply the monitor session ID."), 400
+        return jsonify(live.stop(body.get("id"))), 202
 
     @app.get("/")
     def index():

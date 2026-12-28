@@ -53,7 +53,7 @@ const sample = {total:3, skipped:["bad.json"], reports:[{name:"sample one.html",
     hosts:n, high:1, mode:"passive", target:"<img>"}))};
 let data = sample, saved, download, anchor, prepared;
 const context = {
-  $, val:id => $(id).value, location:{hash:""}, window:{addEventListener() {}},
+  $, clearTimeout() {}, val:id => $(id).value, location:{hash:""}, window:{addEventListener() {}},
   document:{documentElement:{classList:{toggle() {}}},createElement:tag => {
     const el = new Item(tag);
     if (tag === "a") anchor = el;
@@ -71,6 +71,7 @@ vm.runInNewContext(read("governance.js"), context);
 vm.runInNewContext(read("job-center.js"), context);
 vm.runInNewContext(read("quality.js"), context);
 vm.runInNewContext(read("findings.js"), context);
+vm.runInNewContext(read("monitor.js"), context);
 vm.runInNewContext(read("dashboard.js"), context);
 const find = (id, tag) => [...$(id).walk()].filter(el => el.tag === tag);
 async function test() {
@@ -552,4 +553,32 @@ async function settingsTest() {
   assert(!settingsCells().includes("fingerprint.workers"));
 }
 
-test().then(settingsTest).catch(err => { console.error(err); process.exitCode = 1; });
+async function monitorTest() {
+  const calls = [];
+  context.setTimeout = () => 1;
+  context.api = async (url, options) => {
+    calls.push([url, options]);
+    if (url.endsWith("/interfaces")) return {interfaces:["Ethernet 2"]};
+    if (url.endsWith("/monitor")) return {state:"idle"};
+    return {id:"one", interface:"Ethernet 2", count:1, resets:0, interval:1, duration:10,
+      state:url.endsWith("/stop") ? "stopped" : "running",
+      totals:{bytes_recv:500, bytes_sent:0, packets_recv:2, packets_sent:0, errin:0, errout:0, dropin:0, dropout:0},
+      samples:[{rx_bps:4000, tx_bps:0, rx_pps:2, tx_pps:0}]};
+  };
+  await context.monitorPage(true);
+  assert.equal($("live-start").disabled, true);
+  $("live-interface").value = "Ethernet 2";
+  $("live-interface").onchange();
+  $("live-interval").value = "1";
+  $("live-duration").value = "10";
+  await $("live-form").onsubmit({preventDefault() {}});
+  assert.deepEqual(JSON.parse(calls.at(-1)[1].body), {interface:"Ethernet 2", interval:1, duration:10});
+  assert.equal(find("live-cards","strong")[0].textContent, "4.00 kb/s");
+  assert.equal($("live-stop").disabled, false);
+  await $("live-stop").onclick();
+  assert.equal(JSON.parse(calls.at(-1)[1].body).id, "one");
+  assert.equal($("live-stop").disabled, true);
+  assert.equal($("live-save").disabled, false);
+}
+
+test().then(settingsTest).then(monitorTest).catch(err => { console.error(err); process.exitCode = 1; });

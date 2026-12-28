@@ -11,6 +11,7 @@
   <div class="brand"><span aria-hidden="true">OT</span> OT-Recon</div>
   <nav aria-label="Workspace" id="sidebar">
     <a href="#overview">Overview</a>
+    <a href="#monitor">Live monitor</a>
     <a href="#explorer">Asset explorer</a>
     <a href="#findings">Findings</a>
     <a href="#quality">Assessment quality</a>
@@ -42,12 +43,46 @@
       <h2>Continue your review</h2>
       <div id="latest-actions"></div>
       <div class="actions">
-        <a href="#explorer">Explore assets</a>
+        <a href="#monitor">Live monitor</a>
+    <a href="#explorer">Explore assets</a>
         <a href="#quality">Review quality</a>
         <a href="#governance">Change review</a>
         <a href="#reports">Manage reports</a>
         <a href="#workflows">Open workflows</a>
       </div>
+    </section>
+  </div>
+  <div id="monitor" hidden>
+    <section>
+      <header><h2>Interface activity</h2>
+        <button id="live-refresh" type="button">Refresh adapters</button>
+      </header>
+      <p class="hint">Reads local counters only. Windows and other applications may transmit.
+        Use a receive-only monitoring connection when the link must stay silent.</p>
+      <form id="live-form">
+        <div class="filters">
+          <label>Local interface<select id="live-interface" required></select></label>
+          <label>Interval (s)<input type="number" id="live-interval" value="2" min="1" max="60" required></label>
+          <label>Duration (s, 0 until stopped)<input type="number" id="live-duration" value="300" min="0" max="86400" required></label>
+        </div>
+        <div class="actions">
+          <button id="live-start" type="submit" disabled>Start monitoring</button>
+          <button id="live-stop" type="button" disabled>Stop</button>
+          <button id="live-save" type="button" disabled>Save session JSON</button>
+        </div>
+      </form>
+      <p id="live-status" role="status"></p>
+      <p id="live-error" role="alert"></p>
+    </section>
+    <div id="live-cards"></div>
+    <section>
+      <header><h2>Throughput</h2><span id="live-scale"></span></header>
+      <div id="live-chart" role="img" aria-label="Recent receive and transmit rates"></div>
+      <p id="live-totals"></p>
+      <p id="live-outbound" role="status"></p>
+      <p class="hint">Receive and transmit share a scale. Gaps indicate counter resets.
+        Totals cover the session. The chart and export retain up to 300 recent samples.
+        Starting a new session replaces the previous one.</p>
     </section>
   </div>
   <div id="job-center" hidden>
@@ -646,6 +681,7 @@
 <script src="/static/job-center.js"></script>
 <script src="/static/quality.js"></script>
 <script src="/static/findings.js"></script>
+<script src="/static/monitor.js"></script>
 <script src="/static/dashboard.js"></script>
 <script src="/static/settings.js"></script>
 </body>

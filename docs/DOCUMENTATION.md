@@ -774,6 +774,47 @@ ot-recon scan [OPTIONS] TARGET
 
 ---
 
+#### Live monitor
+
+Use **Live monitor** in the sidebar or the `monitor` command in Gooey or the
+CLI. Install locally with `python -m pip install -e ".[web,monitor]"`. The
+monitor dependency is optional. Existing PCAP and assessment workflows run
+without it.
+
+```sh
+ot-recon monitor
+ot-recon monitor --interface "Ethernet 2" --interval 2 --duration 300
+```
+
+Omit the interface to list adapters. Select a name exactly as displayed.
+The interval accepts 1–60 seconds. Duration accepts one interval through
+86400 seconds, or 0 until stopped. The CLI emits one JSON object per line
+with session metadata, successive intervals and a final summary. Ctrl+C
+ends a foreground session.
+
+The Web server hosts one independent session shared across tabs. Leaving
+the page stops polling. Sampling continues until the timer expires, the
+operator clicks **Stop** or the server exits. Use **Save session JSON** to
+keep a copy before replacing the session or closing the server. Totals
+cover all valid intervals and the latest 300 samples remain in memory.
+No job history, assessment snapshot or artifact is created. The monitor
+does not acquire the output lock. Concurrent jobs can generate their own
+traffic and affect the readings.
+
+Rates use elapsed monotonic time. A decreasing counter marks a reset
+and excludes that interval. Adapter disappearance ends sampling with an
+error and preserves earlier observations. Packet errors and drop counts
+depend on driver support. Zero values do not establish lossless capture.
+Transmit counters cover the entire selected interface. An outbound warning
+cannot identify the sending process.
+
+The sampler reads local adapter statistics without probes, DNS queries,
+packet capture or remote enrichment. Browser controls communicate with
+the local server over loopback. Windows and other applications may still
+send traffic. Use an independently verified receive-only feed when silence
+is required. Monitoring provides aggregate activity only. Use the following
+workflow for device identities, flows and protocol evidence.
+
 ### 10.2 `ot-recon passive`
 Analyses a capture without device probes. Optional NVD enrichment and webhooks can send external requests. Options follow `scan`: `--pcap <file>` (required), `--config`, `--format`, `--outfile`, `--report-name`, `--no-history`, `--verbose`, `--compare`, `--fail-on-drift`, `--webhook`, `--webhook-timeout`, `--cve-live`, `--cve-refresh`, `--cve-timeout`.
 
