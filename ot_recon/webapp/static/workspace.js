@@ -34,6 +34,7 @@ $("verify").onclick = () => prepare("evidence", {"evidence-action": "verify"});
 
 function snapshotActions(path) {
   return buttons({
+    "Export topology": () => prepare("history", {"history-action":"topology", "topology-file":path, "migration-out":""}),
     Communications: () => prepare("history", {"history-action":"communications", communications:path}),
     Report: () => {
       $("nodiff").checked = false;

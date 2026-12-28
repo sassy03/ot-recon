@@ -287,6 +287,22 @@ role or physical link. An unavailable count means the assessment lacks this
 evidence. Zero means the selection matched no packets. Earlier captures can be
 reanalyzed from the original PCAP or PCAPNG when available.
 
+### Network topology
+
+Open **Network topology** in the Web sidebar to explore recorded service
+traffic. Choose a snapshot and capture interface, then select an address
+or arrow to inspect the underlying observations. Use **Prepare HTML export**
+to save the full interactive view for offline review. The same export is
+available under **Snapshot history** in Gooey and from the CLI.
+
+```sh
+ot-recon history --topology 20261201_093000 --out output/plant-map.html
+```
+
+The map shows observed packet directions. It cannot establish physical
+wiring or prove application identity. See [Using the topology view](docs/DOCUMENTATION.md#using-the-topology-view)
+for selection rules and export scope.
+
 ### Snapshot upgrades
 
 New history snapshots use schema 3. OT-Recon reads unversioned, version 1

@@ -1025,6 +1025,53 @@ Port inventories, scanner reachability and zone violations never create
 communication rows. Reanalyze the original recording for a new observation.
 The independent Live monitor continues to provide aggregate counters only.
 
+#### Using the topology view
+
+Open **Network topology** in the Web sidebar or choose **Topology** beside
+a recorded assessment in Historical trends. The default selection favors
+the newest snapshot with recorded traffic in the current dashboard window.
+Increase the history limit in Settings to see more snapshots. No collection
+or external service is required.
+
+1. Choose a snapshot and a section/interface pair. The graph shows one
+   pair at a time. Numbers are local to the original recording.
+2. Filter by destination port and transport or search either endpoint by
+   address. **Reset filters** keeps the current capture interface.
+3. Select a node to inspect snapshot inventory matches by IP. Dashed
+   nodes have no host match. All matching entries are shown when available.
+   An address shared by multiple interfaces does not establish a common
+   identity. **Focus on this address** matches the exact endpoint in either
+   direction under the current service filter.
+4. Select an arrow or direction in the side panel to see contributing
+   services, packet totals, timed counts and UTC bounds. Press Enter or
+   Space on a focused node or arrow for keyboard inspection.
+5. Drag nodes to separate overlapping paths. Drag the background to pan,
+   use the zoom buttons, or choose **Fit** to include moved nodes. Resetting
+   the layout or changing pages discards manual positions.
+
+Each arrow groups matching records with the same source and destination.
+Reverse directions remain separate. Arrow width increases with packet count.
+The page displays at most 16 directions in descending packet-count order.
+Use **Next** to inspect the remainder. The packet counter compares the full
+filtered selection with the whole recording's selected service traffic.
+The address count covers the current page. Missing evidence and a recorded
+empty selection have separate messages. Avoid inferring a missing connection
+from an incomplete capture, applied filters or a single page.
+
+**Prepare HTML export** fills in the snapshot path under **Workflows & jobs**.
+Choose a new HTML filename and submit the workflow. Alternatively, use
+`ot-recon history --topology <snapshot> --out output/map.html` or the
+equivalent history options in Gooey. Export requires recorded evidence.
+The file is self-contained and requires JavaScript. Files written directly
+under the managed output root appear in Reports & evidence for verification.
+
+The exported file includes **all recorded directions and interfaces** regardless
+of the current filters, plus the snapshot name, ID, capture warnings and
+selected IP-level inventory fields. It omits packet bodies and unrelated
+hosts. Protect it as sensitive network documentation. A map represents
+recorded logical communication only. It cannot verify physical connections,
+protocol semantics, successful sessions or asset ownership.
+
 ### 10.4 `ot-recon history`
 Displays historical scan inventory stored in the local archive.
 

@@ -90,6 +90,8 @@ async function loadDashboard() {
   resetGovernance();
   resetQuality();
   resetFindings();
+  $("map-view").replaceChildren();
+  $("map-export").disabled = $("map-source").disabled = true;
   $("link-snapshot").disabled = true;
   requestId++;
   $("dashboard-status").textContent = "Reading local history...";
@@ -106,12 +108,14 @@ async function loadDashboard() {
       total ? snapshots.length + " of " + total + " snapshots shown" : "No saved snapshots yet. Use Workflows to analyze a capture.",
       skipped.length ? "Unreadable files skipped: " + skipped.join(", ") : ""
     ].filter(Boolean).join(" / ");
-    for (const id of ["explore-source", "report-source", "quality-source", "finding-source"]) {
+    for (const id of ["explore-source", "report-source", "quality-source", "finding-source", "map-source"]) {
       const select = $(id);
       const previous = select.value;
       select.replaceChildren();
       for (const row of snapshots) option(select, row.name, row.name + " / " + source(row));
       if (snapshots.some(r => r.name === previous)) select.value = previous;
+      else if (id === "map-source") select.value = (snapshots.find(r => r.communication_count > 0)
+        || snapshots.find(r => r.communication_count === 0) || snapshots[0])?.name || "";
       select.disabled = !snapshots.length;
     }
     $("link-snapshot").disabled = $("prepare-report").disabled = !snapshots.length;
@@ -150,7 +154,8 @@ function paintPage() {
       if (latest.unrated) $("latest-actions").append(element("p", "Hosts without a recognized severity: " + latest.unrated));
       $("latest-actions").append(snapshotActions(latest.path));
     }
-  } else if (page === "quality") loadQuality();
+  } else if (page === "topology") loadTopology();
+  else if (page === "quality") loadQuality();
   else if (page === "findings") loadFindings();
   else if (page === "explorer") showExplorer(!$("persistent-assets").hidden);
   else if (page === "trends") paintTrends();
@@ -224,6 +229,28 @@ function chart(box, rows) {
   }
 }
 
+async function loadTopology() {
+  const current = ++requestId;
+  const name = val("map-source");
+  const box = $("map-view");
+  $("map-export").disabled = true;
+  if (!name) return box.replaceChildren(element("p", "No saved snapshots available."));
+  box.replaceChildren(element("p", "Loading recorded communications…"));
+  try {
+    const data = await api("/api/dashboard/topology?name=" + encodeURIComponent(name));
+    if (current !== requestId || page !== "topology") return;
+    renderTopology(box, data);
+    $("map-export").disabled = !data.communications;
+  } catch (err) {
+    if (current === requestId) box.replaceChildren(element("p", err.message));
+  }
+}
+
+$("map-source").onchange = loadTopology;
+$("map-export").onclick = () => prepare("history", {
+  "history-action":"topology", "topology-file":catalog.snapshots.find(r => r.name === val("map-source")).path, "migration-out":""
+});
+
 function explore(name) {
   $("persistent-assets").hidden = true;
   $("explore-source").value = name;
@@ -241,6 +268,10 @@ function paintTrends() {
     (r) => {
       const prior = rows[rows.indexOf(r) + 1];
       const actions = {Explore: () => explore(r.name)};
+      if (r.communication_count != null) actions.Topology = () => {
+        $("map-source").value = r.name;
+        navigate("topology");
+      };
       if (prior) actions.Compare = () => prepare("diff", {from:prior.path, to:r.path});
       return [r.name, source(r), r.hosts, r.high, r.unrated, buttons(actions)];
     }, box);
@@ -283,6 +314,9 @@ function artifactActions(row) {
     Verify: () => changeArtifact(row, "verify"),
   };
   if (row.source_path) actions.Regenerate = () => {
+    if (row.command === "history" && row.format === "html") return prepare("history", {
+      "history-action":"topology", "topology-file":row.source_path, "migration-out":""
+    });
     $("nodiff").checked = false;
     prepare("report", {snapshot:row.source_path, baseline:""});
   };

@@ -72,6 +72,7 @@ vm.runInNewContext(read("job-center.js"), context);
 vm.runInNewContext(read("quality.js"), context);
 vm.runInNewContext(read("findings.js"), context);
 vm.runInNewContext(read("monitor.js"), context);
+vm.runInNewContext(read("topology.js"), context);
 vm.runInNewContext(read("dashboard.js"), context);
 const find = (id, tag) => [...$(id).walk()].filter(el => el.tag === tag);
 async function test() {
@@ -559,6 +560,20 @@ async function settingsTest() {
   assert(!settingsCells().includes("fingerprint.workers"));
 }
 
+async function topologyTest() {
+  const row = {section:0, interface:0, src:"a", dst:"b", port:502, transport:"tcp", packets:3};
+  const pairs = context.topologyPairs([row, {...row,port:102}, {...row,src:"b",dst:"a"},
+    {...row,section:1}, {...row,interface:1}, {...row,dst:"a"}]);
+  assert.equal(pairs.length,5);
+  assert.equal(pairs[0].packets,6);
+  assert.equal(pairs[0].rows.length,2);
+  const box = new Item("div");
+  context.renderTopology(box,{snapshot:"legacy",communications:null});
+  assert.match(box.children[0].children[1].textContent,/unavailable/);
+  context.renderTopology(box,{snapshot:"empty",communications:{flows:[]},warnings:[]});
+  assert.match(box.children[0].children[1].textContent,/No packets/);
+}
+
 async function monitorTest() {
   const calls = [];
   context.setTimeout = () => 1;
@@ -587,4 +602,4 @@ async function monitorTest() {
   assert.equal($("live-save").disabled, false);
 }
 
-test().then(settingsTest).then(monitorTest).catch(err => { console.error(err); process.exitCode = 1; });
+test().then(settingsTest).then(topologyTest).then(monitorTest).catch(err => { console.error(err); process.exitCode = 1; });

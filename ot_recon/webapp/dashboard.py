@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 from flask import Blueprint, jsonify, request, send_file
 
-from ot_recon.core import assets, communications, components, dispositions, engine, findings, history, remediation
+from ot_recon.core import assets, communications, components, dispositions, engine, findings, history, remediation, topology
 
 dashboard = Blueprint("dashboard", __name__, url_prefix="/api/dashboard")
 HOST_FIELDS = ("component_inventory", "ip", "type", "vendor", "model", "firmware", "zone", "protocols",
@@ -67,6 +67,7 @@ def overview():
     return jsonify(snapshots=entries, total=len(paths), skipped=skipped, reports=reports)
 
 
+@dashboard.get("/topology")
 @dashboard.get("/inventory")
 def inventory():
     name = request.args.get("name")
@@ -76,6 +77,8 @@ def inventory():
                 snapshot = history.load_current_snapshot(path)
             except (OSError, ValueError, RecursionError):
                 return jsonify(error="Unreadable snapshot. Refresh the dashboard."), 422
+            if request.path.endswith("/topology"):
+                return jsonify(topology.project(snapshot, name))
             scan = snapshot.get("scan") or {}
             return jsonify(
                 hosts=[{k: h[k] for k in HOST_FIELDS if k in h}
