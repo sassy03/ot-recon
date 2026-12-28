@@ -88,19 +88,35 @@ def inventory(snapshot):
 
 def register(db, site, path, snapshot):
     """A migrated copy of the same run is a replay. Reject reused IDs with changed data."""
+    run, fresh, _ = _register(db, site, path, snapshot)
+    return run, fresh
+
+
+def _register(db, site, path, snapshot):
+    """Return the exact envelope matching the registered digest for archive backfill."""
     digest = hashlib.sha256(dump(snapshot).encode()).hexdigest()
     key = "id:" + snapshot["snapshot_id"] if snapshot["snapshot_id"] else "sha256:" + digest
     prior = db.execute("SELECT id,digest FROM runs WHERE site=? AND run_key=?", (site, key)).fetchone()
+    if (not prior and not snapshot["snapshot_id"]) or (prior and prior["digest"] != digest):
+        # Before v3, ID-less imports used the digest of the v2 envelope as key.
+        earlier = history.prior_identity(snapshot)
+        if earlier is not snapshot:
+            previous = hashlib.sha256(dump(earlier).encode()).hexdigest()
+            if not prior and not snapshot["snapshot_id"]:
+                prior = db.execute("SELECT id,digest FROM runs WHERE site=? AND run_key=?",
+                                   (site, "sha256:" + previous)).fetchone()
+            if prior and prior["digest"] == previous:
+                return prior["id"], False, earlier
     if prior:
         if prior["digest"] != digest:
             raise ValueError("Snapshot ID already registered with different content.")
-        return prior["id"], False
+        return prior["id"], False, snapshot
     scan = snapshot.get("scan") or {}
     stamp = snapshot.get("timestamp") or scan.get("finished")
     run = db.execute("""INSERT INTO runs(site,source,run_key,digest,stamp,mode)
                         VALUES(?,?,?,?,?,?)""",
                      (site, path.name, key, digest, stamp, scan.get("mode"))).lastrowid
-    return run, True
+    return run, True, snapshot
 
 
 def ingest(site, source, *, keep=None, check=None):
@@ -114,7 +130,7 @@ def ingest_snapshot(site, path, snapshot, keep=None, check=None):
 
     rows = inventory(snapshot)
     with registry(site) as db:
-        run, fresh = register(db, site, path, snapshot)
+        run, fresh, archived = _register(db, site, path, snapshot)
         if fresh:
             previous = db.execute("""SELECT o.asset,o.ip,o.evidence FROM observations o
                 JOIN runs r ON r.id=o.run WHERE r.site=? AND o.asset IS NOT NULL ORDER BY o.run""",
@@ -133,7 +149,7 @@ def ingest_snapshot(site, path, snapshot, keep=None, check=None):
                 else:
                     record(db, site, None, observation, "pending", reason=reason)
         remediation.retain(db, run, snapshot)
-        fleet.archive(db, site, run, snapshot, keep)
+        fleet.archive(db, site, run, archived, keep)
         if check:
             check()
         return {"site": site, "run": run, "replay": not fresh,

@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
 
-from . import carryforward, evidence, quality, runner
+from . import carryforward, evidence, history, quality, runner
 from .coverage import finding_for_display
 from .paths import OUTPUT_DIR
 
@@ -65,7 +65,7 @@ def assessment(snapshot, name):
 
 
 def attach(result, snapshot, name):
-    scope = evidence.digest([name, snapshot])
+    scope = evidence.digest([name, history.prior_identity(snapshot)])
     rows = {(r["host"], r["index"]): r for r in _findings(snapshot, scope)}
     unmatched = []
     for h, host in enumerate(result["assets"]):
@@ -112,7 +112,7 @@ def record(snapshot, name, payload):
         raise ValueError("Enter a rationale of 1 to 2000 characters.")
     note = note.strip()
     note.encode("utf-8")
-    scope = evidence.digest([name, snapshot])
+    scope = evidence.digest([name, history.prior_identity(snapshot)])
     identifier = payload["id"]
     selected = next((r for r in _findings(snapshot, scope) if r["id"] == identifier), None)
     if not selected:

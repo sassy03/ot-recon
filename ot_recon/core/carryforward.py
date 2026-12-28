@@ -175,7 +175,7 @@ def project(db, snapshot, name, scope, rows):
             if stamp == finish:
                 raise ValueError("Ambiguous assessment order")
             continue
-        old_scope = evidence.digest([path.name, earlier])
+        old_scope = evidence.digest([path.name, history.prior_identity(earlier)])
         prior = _observations(db, earlier, path.name, old_scope, addresses)
         timeline[stamp] = {k: v for k, v in prior.items() if k in current}
     ordered = [timeline[stamp] for stamp in sorted(timeline, reverse=True)]

@@ -16,7 +16,7 @@ from ot_recon.core import engine, history, jobs, reviews
 FIXTURES = Path(__file__).parent / "fixtures" / "snapshots"
 
 
-@pytest.mark.parametrize("version", [0, 1])
+@pytest.mark.parametrize("version", [0, 1, 2])
 def test_migrations_preserve_source_evidence_and_extensions(version, tmp_path):
     source = FIXTURES / f"v{version}.json"
     original = source.read_bytes()
@@ -25,8 +25,9 @@ def test_migrations_preserve_source_evidence_and_extensions(version, tmp_path):
     assert raw["schema_version"] == version
     upgraded = history.migrate_snapshot(raw)
     assert raw == before
-    assert upgraded["schema_version"] == history.SCHEMA_VERSION == 2
-    assert upgraded["snapshot_id"] is None and upgraded["host_count"] == 1
+    assert upgraded["schema_version"] == history.SCHEMA_VERSION == 3
+    assert upgraded["snapshot_id"] == raw.get("snapshot_id") and upgraded["host_count"] == 1
+    assert upgraded["communication_count"] is None
     assert history.migrate_snapshot(upgraded) == upgraded
     assert history.load_current_snapshot(source) == upgraded
     for key, value in before.items():
@@ -40,7 +41,7 @@ def test_migrations_preserve_source_evidence_and_extensions(version, tmp_path):
     assert source.read_bytes() == original
 
 
-@pytest.mark.parametrize("version", [True, False, -1, "1", None, 1.0, 3, 999])
+@pytest.mark.parametrize("version", [True, False, -1, "1", None, 1.0, 4, 999])
 def test_unsupported_versions_never_write_a_destination(tmp_path, version):
     path = tmp_path / "source.json"
     path.write_text(json.dumps({"schema_version": version, "hosts": []}))
@@ -99,7 +100,7 @@ def test_migration_through_cli_is_exclusive(tmp_path, monkeypatch, capsys):
     source = FIXTURES / "v0.json"
     monkeypatch.setattr(sys, "argv", ["ot-recon", "history", "--migrate", str(source), "--out", str(out)])
     main.main()
-    assert "Migrated schema 0 to 2" in capsys.readouterr().out
+    assert "Migrated schema 0 to 3" in capsys.readouterr().out
     assert history.load_snapshot(out) == history.load_current_snapshot(source)
     original = out.read_bytes()
     with pytest.raises(SystemExit) as exc:

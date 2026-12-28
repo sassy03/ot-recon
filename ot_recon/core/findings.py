@@ -51,7 +51,7 @@ def _connect_reviews(rows, source, digest, warnings):
         if path.name != source or not report_context.managed(path):
             raise ValueError
         snapshot = history.load_current_snapshot(path)
-        if evidence.digest(snapshot) != digest:
+        if evidence.digest(snapshot) != digest and evidence.digest(history.prior_identity(snapshot)) != digest:
             raise ValueError
         by_key = defaultdict(list)
         for row in _reviews(snapshot, source, warnings):

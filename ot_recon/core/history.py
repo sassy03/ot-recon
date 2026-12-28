@@ -17,7 +17,7 @@ from ot_recon.core.identity import normalized
 from ot_recon.core.protocol_evidence import same_modbus_product
 from ot_recon.core.paths import OUTPUT_DIR
 from ot_recon.core.snapshot_schema import (
-    LEGACY_SCHEMA_VERSION, SCHEMA_VERSION, SnapshotError, migrate_snapshot, source_version,
+    LEGACY_SCHEMA_VERSION, SCHEMA_VERSION, SnapshotError, communication_count, migrate_snapshot, prior_identity, source_version,
 )
 
 HISTORY_DIR = OUTPUT_DIR / "history"
@@ -45,6 +45,7 @@ def save_snapshot(data, history_dir=None, meta=None, keep=None):
 
     payload = {
         "schema_version": SCHEMA_VERSION,
+        "communication_count": communication_count(meta or {}),
         "timestamp": ts,
         "snapshot_id": uuid4().hex,
         "host_count": len(data),
@@ -127,7 +128,9 @@ def load_snapshot(path):
 
 def load_current_snapshot(path):
     """Application read boundary. Migration is in memory only."""
-    return migrate_snapshot(load_snapshot(path))
+    raw = load_snapshot(path)
+    # load_snapshot already validated all rows in a current document.
+    return raw if raw.get("schema_version") == SCHEMA_VERSION else migrate_snapshot(raw)
 
 
 def migrate_copy(source, destination):

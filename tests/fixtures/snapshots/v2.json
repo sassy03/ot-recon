@@ -1,0 +1,16 @@
+{
+  "schema_version": 2,
+  "snapshot_id": "legacy-capture",
+  "timestamp": "20260103_080000",
+  "host_count": 1,
+  "scan": {
+    "mode": "passive",
+    "passive": {"packets_analysed": 7},
+    "custom": {"source": "retained"}
+  },
+  "hosts": [{
+    "ip": "192.0.2.1",
+    "ports": [{"port": 502, "transport": "tcp"}],
+    "risks": [{"finding": "Operator review", "severity": "High"}]
+  }]
+}
