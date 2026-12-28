@@ -16,7 +16,7 @@ FORM = {
     "tags": "target scope config out format vendor values max_value_tags no_blocks timeout",
     "passive": "compare fail_on_drift no_history cve_live cve_refresh pcap config outfile format " + REPORT_FIELDS,
     "storage": "operation backup_id",
-    "history": "limit communications migrate out",
+    "history": "limit topology communications migrate out",
     "diff": "from_snapshot to_snapshot",
     "drift": "baseline latest fail_on format " + ALERT_FIELDS,
     "assets": ("action site id snapshot observation out format mapping keep run name bundle sha256 "
@@ -50,7 +50,7 @@ CONTROLS = {
     "cve_live": "nvd", "cve_refresh": "nvd", "no_diff": "nodiff",
     "assets.action": "asset-action", "assets.format": "asset-format", "assets.id": "asset-id",
     "evidence.action": "evidence-action", "review.start": "window-start", "review.end": "window-end",
-    "tags.out": "outfile", "history.out": "migration-out",
+    "tags.out": "outfile", "history.out": "migration-out", "history.topology": "topology-file",
 }
 SCRIPT = Path(__file__).with_name("static") / "commands.js"
 

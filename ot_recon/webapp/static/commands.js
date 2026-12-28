@@ -58,9 +58,10 @@ const COMMAND_FIELDS = {
   ],
   history: [
     {"id": "limit", "flag": "--limit", "default": 20, "help": "Max number of snapshots to list, most recent first (default: 20)"},
+    {"id": "topology-file", "flag": "--topology", "default": null, "help": "Export a recorded snapshot as interactive HTML with --out"},
     {"id": "communications", "flag": "--communications", "default": null, "help": "Read directional communication evidence from one snapshot as JSON"},
     {"id": "migrate", "flag": "--migrate", "default": null, "help": "Copy a snapshot to the current schema without changing the source"},
-    {"id": "migration-out", "flag": "--out", "default": null, "help": "New JSON file for --migrate (must not exist)"},
+    {"id": "migration-out", "flag": "--out", "default": null, "help": "New JSON file for --migrate or HTML file for --topology (must not exist)"},
   ],
   diff: [
     {"id": "from", "flag": "--from", "default": null, "help": "Path to the older snapshot (default: second-most-recent in output/history/)"},

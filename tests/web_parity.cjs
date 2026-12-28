@@ -30,10 +30,10 @@ for (const [command, fields] of Object.entries(spec)) {
   }
   const action = fields.find(f => !f.flag && f.choices);
   for (const name of action?.choices || [null]) {
-    for (const alternate of command === "history" ? [false, true, "communications"] : [false, true]) {
+    for (const alternate of command === "history" ? [false, true, "communications", "topology"] : [false, true]) {
       controls.command.value = command;
       if (action) controls[action.id].value = name;
-      controls["history-action"].value = alternate === "communications" ? alternate : alternate ? "migrate" : "list";
+      controls["history-action"].value = typeof alternate === "string" ? alternate : alternate ? "migrate" : "list";
       ctx.syncForm();
       for (const f of fields) {
         if (f === action) continue;

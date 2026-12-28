@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OT-Recon</title>
 <link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/topology.css">
 </head>
 <body>
 <aside>
@@ -12,6 +13,7 @@
   <nav aria-label="Workspace" id="sidebar">
     <a href="#overview">Overview</a>
     <a href="#monitor">Live monitor</a>
+    <a href="#topology">Network topology</a>
     <a href="#explorer">Asset explorer</a>
     <a href="#findings">Findings</a>
     <a href="#quality">Assessment quality</a>
@@ -44,12 +46,22 @@
       <div id="latest-actions"></div>
       <div class="actions">
         <a href="#monitor">Live monitor</a>
-    <a href="#explorer">Explore assets</a>
+        <a href="#topology">Network topology</a>
+        <a href="#explorer">Explore assets</a>
         <a href="#quality">Review quality</a>
         <a href="#governance">Change review</a>
         <a href="#reports">Manage reports</a>
         <a href="#workflows">Open workflows</a>
       </div>
+    </section>
+  </div>
+  <div id="topology" hidden>
+    <section>
+      <div class="filters">
+        <label>Recorded snapshot<select id="map-source"></select></label>
+        <button type="button" id="map-export" disabled>Prepare HTML export</button>
+      </div>
+      <div id="map-view"></div>
     </section>
   </div>
   <div id="monitor" hidden>
@@ -591,8 +603,12 @@
       <select id="history-action">
         <option value="list">List snapshots</option>
         <option value="communications">Recorded communications</option>
+        <option value="topology">Export interactive topology</option>
         <option value="migrate">Save upgraded copy</option>
       </select>
+    </label>
+    <label id="topology-file-row" hidden>Topology snapshot
+      <input id="topology-file" placeholder="File, name or timestamp">
     </label>
     <label id="communications-row" hidden>Evidence snapshot
       <input id="communications" placeholder="File, name or timestamp">
@@ -600,7 +616,7 @@
     <label id="migrate-row" hidden>Source snapshot
       <input id="migrate" placeholder="File, name or timestamp">
     </label>
-    <label id="migration-out-row" hidden>New JSON file
+    <label id="migration-out-row" hidden>New output file
       <input id="migration-out" placeholder="New file outside history">
     </label>
     <label id="limit-row" hidden>Limit
@@ -686,6 +702,7 @@
 <script src="/static/quality.js"></script>
 <script src="/static/findings.js"></script>
 <script src="/static/monitor.js"></script>
+<script src="/static/topology.js"></script>
 <script src="/static/dashboard.js"></script>
 <script src="/static/settings.js"></script>
 </body>

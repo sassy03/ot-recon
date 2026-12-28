@@ -82,7 +82,8 @@ def record(root, result, args):
     scan = data.get("scan") or {}
     site = scan.get("site_configuration") or {}
     source = next((a["path"] for a in outputs if a["kind"] == "snapshot"), None)
-    if result.command in {"report", "evidence"}:
+    topology = result.command == "history" and getattr(args, "topology", None)
+    if result.command in {"report", "evidence"} or topology:
         source = data.get("snapshot") or getattr(args, "snapshot", None)
     targets = {Path(a["path"]).absolute() for a in outputs if a["kind"] != "snapshot"}
     for path, version, _ in files(root):

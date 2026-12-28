@@ -142,10 +142,15 @@ function syncForm() {
   const communications = command === "history" && val("history-action") === "communications";
   if (!communications) visible.delete("communications-row");
   $("communications").required = communications;
-  if (migrate || communications) visible.delete("limit-row");
+  const graph = command === "history" && val("history-action") === "topology";
+  if (!graph) visible.delete("topology-file-row");
+  $("topology-file").required = graph;
+  $("migration-out").placeholder = graph ? "New .html file" : "New file outside history";
+  if (migrate || communications || graph) visible.delete("limit-row");
   for (const id of ["migrate", "migration-out"]) {
-    if (!migrate) visible.delete(id + "-row");
-    $(id).required = migrate;
+    const enabled = migrate || (graph && id === "migration-out");
+    if (!enabled) visible.delete(id + "-row");
+    $(id).required = enabled;
   }
   for (const id of ["site", "until", "mapping", ...Object.values(ASSET_FIELDS).flat(), ...Object.values(REVIEW_FIELDS).flat()]) {
     $(id).required = fields.includes(id) && !["ip", "kind", "out", "keep", "mapping"].includes(id);

@@ -344,9 +344,10 @@ def register_commands(parser):
         help="Max number of snapshots to list, most recent first (default: 20)"
     )
 
+    history_p.add_argument("--topology", help="Export a recorded snapshot as interactive HTML with --out")
     history_p.add_argument("--communications", help="Read directional communication evidence from one snapshot as JSON")
     history_p.add_argument("--migrate", help="Copy a snapshot to the current schema without changing the source")
-    history_p.add_argument("--out", help="New JSON file for --migrate (must not exist)")
+    history_p.add_argument("--out", help="New JSON file for --migrate or HTML file for --topology (must not exist)")
 
     # --- report ---
     report_p = subparsers.add_parser(

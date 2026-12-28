@@ -1009,10 +1009,26 @@ def storage_job(args, job):
 
 
 def history_job(args, job):
-    """List recent inventories or explicitly migrate one to a new file."""
+    """List, inspect, migrate or visualize a recorded inventory."""
     job.check_cancelled()
     source, out = getattr(args, "migrate", None), getattr(args, "out", None)
     selected = getattr(args, "communications", None)
+    graph = getattr(args, "topology", None)
+    if graph is not None:
+        from . import topology
+        if not graph or not out or selected is not None or source is not None:
+            raise EngineError("Use history --topology SOURCE --out NEW.html separately.")
+        try:
+            path = history.find_snapshot(graph)
+            snap = history.load_current_snapshot(path)
+            job.check_cancelled()
+            count = topology.export(snap, path.name, Path(out))
+        except (ValueError, OSError) as exc:
+            raise EngineError(f"Could not export topology: {exc}") from exc
+        job.artifact("topology", str(out))
+        job.log(f"[+] Wrote interactive topology to {out} ({count} recorded rows)")
+        return JobResult(command="history", data={"snapshot": str(path), "communication_count": count},
+                         artifacts=[{"kind": "topology", "path": str(out)}], output_format="html")
     if selected is not None:
         if source is not None or out is not None:
             raise EngineError("Use --communications separately from --migrate and --out.")
