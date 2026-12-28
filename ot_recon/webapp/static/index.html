@@ -347,6 +347,7 @@
           <option value="tags">Tag inventory</option>
         </optgroup>
         <optgroup label="Investigate">
+          <option value="storage">Storage and recovery</option>
           <option value="history">Snapshot history</option>
           <option value="diff">Compare snapshots</option>
           <option value="drift">Review drift</option>
@@ -542,6 +543,15 @@
     <label id="to-row" hidden>To snapshot
       <input id="to" placeholder="Newer file (leave both blank for latest pair)">
     </label>
+    <label id="operation-row" hidden>Storage action
+      <select id="operation">
+        <option value="status">Storage health</option>
+        <option value="recover">Clean abandoned assessment files</option>
+        <option value="backup">Back up databases</option>
+        <option value="verify">Verify backup restore</option>
+      </select>
+    </label>
+    <label id="backup-id-row" hidden>Backup ID<input id="backup-id"></label>
     <label id="history-action-row" hidden>History action
       <select id="history-action">
         <option value="list">List snapshots</option>

@@ -173,3 +173,10 @@ def test_worker_exit_releases_slot_and_records_failure(inline, monkeypatch):
     assert first.get(path, headers=AUTH).json["status"] == "failed"
     assert client().get(path, headers=AUTH).json["outcome"]["exit_code"] == 2
     assert submit(first).status_code == 202
+
+
+def test_web_storage_uses_existing_lease(inline):
+    c = client()
+    response = submit(c, "storage", ["--operation", "status"])
+    result = c.get(URL + "/" + response.json["id"] + "/result", headers=AUTH).json
+    assert result["result"]["data"]["sessions"] == []

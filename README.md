@@ -420,7 +420,8 @@ some advanced CLI options remain outside the web UI.
 
 Open **Jobs** to follow progress, request cancellation or search persistent
 Web execution history. Launchers sharing the same output folder allow one
-Web job at a time. After a restart, reopen a retained result or follow a
+Web job at a time. CLI and Gooey assessments share that lock. After a
+restart, reopen a retained result or follow a
 surviving worker. Check interrupted jobs for partial work before deciding
 whether to run them again. Recovery never resubmits work.
 
@@ -428,6 +429,13 @@ Protect `output/jobs.sqlite3` like your reports. It retains job metadata,
 artifact paths and eligible result bodies independently of snapshot pruning.
 Raw logs, arguments, tag result bodies and results from runs with
 `--no-history` remain session-only. See the [Job Management Center](docs/DOCUMENTATION.md#job-management-center).
+
+Use **Storage and recovery** or `ot-recon storage` to inspect disk capacity,
+interrupted sessions and database backups. Assessments save completed
+observations before rendering unless you select `--no-history`. If a report
+fails, regenerate it from that snapshot without repeating collection.
+See [Storage and recovery](docs/DOCUMENTATION.md#storage-and-recovery)
+for cleanup, backup scope and restore checks.
 
 For scan and capture reports, choose a file format and enter a report name
 or an export path. Detailed logging and NVD timeouts can be set per workflow.

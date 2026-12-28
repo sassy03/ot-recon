@@ -52,6 +52,10 @@ const COMMAND_FIELDS = {
     {"id": "webhook", "flag": "--webhook", "default": null, "help": "Send changes only to a named server destination. Events can contain sensitive inventory data."},
     {"id": "webhook-timeout", "flag": "--webhook-timeout", "default": 5.0, "help": "Timeout for the webhook POST (default: 5s)."},
   ],
+  storage: [
+    {"id": "operation", "flag": "--operation", "default": "status", "help": "Storage action", "choices": ["status", "recover", "backup", "verify"]},
+    {"id": "backup-id", "flag": "--backup-id", "default": null, "help": "Backup ID for restore verification"},
+  ],
   history: [
     {"id": "limit", "flag": "--limit", "default": 20, "help": "Max number of snapshots to list, most recent first (default: 20)"},
     {"id": "migrate", "flag": "--migrate", "default": null, "help": "Copy a snapshot to the current schema without changing the source"},

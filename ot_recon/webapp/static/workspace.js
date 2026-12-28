@@ -156,6 +156,18 @@ function renderWorkspace(command, data, artifacts = []) {
     box.append(element("h3", "Local files"), files);
   }
   if (!data) return;
+  if (command === "storage") {
+    box.append(element("h3", data.verified ? "Restore verified" : "Assessment storage"),
+      element("code", data.root), element("p", data.free_bytes.toLocaleString() + " bytes free"));
+    if (data.sessions) table("Interrupted sessions", ["Session", "Staged files", "Check report pair", "Cleanup"], data.sessions,
+      r => [r.session, r.staged_files, r.check_reports.join(", "), r.cleaned ? "Cleaned" : "Pending"]);
+    const ids = data.backups || [data.backup_id];
+    table("Database backups", ["Backup ID", "Action"], ids, id => [id, buttons({
+      Verify: () => prepare("storage", {operation: "verify", "backup-id": id})
+    })]);
+    box.append(details("Database inventory", data.databases));
+    return;
+  }
   if (data.plan) box.append(element("h3", "Dry run / no scan executed"), element("pre", data.plan));
   if (Array.isArray(data.hosts)) {
     table("Host inventory", ["Address", "Type", "Vendor", "Model", "Firmware", "Priority", "Evidence"],

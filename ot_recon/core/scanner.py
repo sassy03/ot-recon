@@ -1,5 +1,6 @@
 # core/scanner.py
 from ot_recon.core.paths import DISCOVERY_XML, SCAN_XML, UDP_SCAN_XML
+from ot_recon.core.storage import scratch
 from ot_recon.core.netutils import get_local_ips
 from ot_recon.core import runner
 import ipaddress
@@ -38,7 +39,7 @@ def clear_artifacts():
 
     for path in (DISCOVERY_XML, SCAN_XML, UDP_SCAN_XML):
         try:
-            path.unlink()
+            scratch(path).unlink()
         except FileNotFoundError:
             pass
 
@@ -47,7 +48,7 @@ def build_discovery_cmd(target, exclude=(), pacing=None):
     """The exact nmap command for the ping sweep. Shared by discover_hosts
     and --dry-run so the plan shown can never drift from what really runs."""
 
-    cmd = ["nmap", "-sn"] + list(pacing or []) + ["-oX", str(DISCOVERY_XML)]
+    cmd = ["nmap", "-sn"] + list(pacing or []) + ["-oX", str(scratch(DISCOVERY_XML))]
 
     if exclude:
         cmd += ["--exclude", ",".join(exclude)]
@@ -114,7 +115,7 @@ def parse_discovery():
     hosts = []
 
     try:  
-        tree = ET.parse(DISCOVERY_XML)
+        tree = ET.parse(scratch(DISCOVERY_XML))
 
     except FileNotFoundError:
         print("[-] Discovery results not found.")
@@ -159,7 +160,7 @@ def build_tcp_scan_cmd(hosts, tcp_ports=None, tcp_timing=None, pacing=None):
 
     return (
         ["nmap", "-n"] + flags +
-        ["-p", tcp_ports or OT_TCP_PORTS, "-sT", "-oX", str(SCAN_XML)] +
+        ["-p", tcp_ports or OT_TCP_PORTS, "-sT", "-oX", str(scratch(SCAN_XML))] +
         list(hosts)
     )
 
@@ -169,7 +170,7 @@ def build_udp_scan_cmd(hosts, udp_ports=None, udp_timing=None, pacing=None):
 
     return (
         ["nmap", "-n"] + flags +
-        ["-sU", "-p", udp_ports or OT_UDP_PORTS, "-oX", str(UDP_SCAN_XML)] +
+        ["-sU", "-p", udp_ports or OT_UDP_PORTS, "-oX", str(scratch(UDP_SCAN_XML))] +
         list(hosts)
     )
 

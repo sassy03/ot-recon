@@ -2,6 +2,7 @@
 
 import xml.etree.ElementTree as ET
 from ot_recon.core.paths import SCAN_XML, UDP_SCAN_XML
+from ot_recon.core.storage import scratch
 
 
 def _parse_nmap_xml(path, protocol="tcp"):
@@ -54,12 +55,12 @@ def _parse_nmap_xml(path, protocol="tcp"):
 def parse_results():
     print("[+] Parsing scan results...")
 
-    tcp_hosts = _parse_nmap_xml(SCAN_XML, protocol="tcp")
+    tcp_hosts = _parse_nmap_xml(scratch(SCAN_XML), protocol="tcp")
 
     if not tcp_hosts:
         print("[-] TCP scan results not found or empty.")
 
-    udp_hosts = _parse_nmap_xml(UDP_SCAN_XML, protocol="udp")
+    udp_hosts = _parse_nmap_xml(scratch(UDP_SCAN_XML), protocol="udp")
 
     if udp_hosts:
         print(f"[+] Merging UDP results for {len(udp_hosts)} host(s)")

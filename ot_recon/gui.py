@@ -17,7 +17,7 @@ from gooey import Gooey, GooeyParser
 
 from ot_recon.core.profiles import PROFILES
 from ot_recon.main import (
-    run_scan, run_diff, run_history, run_report, run_demo,
+    run_scan, run_diff, run_storage, run_history, run_report, run_demo,
     run_passive, run_drift, run_poc_command, run_tags, register_commands, run_review, run_assets, run_evidence,
 )
 
@@ -93,6 +93,8 @@ def gui_main():
         run_scan(args)
     elif args.command == "diff":
         run_diff(args)
+    elif args.command == "storage":
+        run_storage(args)
     elif args.command == "history":
         run_history(args)
     elif args.command == "report":

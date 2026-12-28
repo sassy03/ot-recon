@@ -135,6 +135,9 @@ function syncForm() {
       visible.delete("out-row");
     }
   }
+  const verifyBackup = command === "storage" && val("operation") === "verify";
+  if (!verifyBackup) visible.delete("backup-id-row");
+  $("backup-id").required = verifyBackup;
   const migrate = command === "history" && $("history-action").value === "migrate";
   if (migrate) visible.delete("limit-row");
   for (const id of ["migrate", "migration-out"]) {
@@ -602,6 +605,7 @@ async function saveDrift(jobId, format) {
 
 document.addEventListener("DOMContentLoaded", loadDestinations);
 $("state").addEventListener("change", syncForm);
+$("operation").addEventListener("change", syncForm);
 $("history-action").addEventListener("change", syncForm);
 $("action").addEventListener("change", () => {
   $("note").value = "";

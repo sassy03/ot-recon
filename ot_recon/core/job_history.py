@@ -34,14 +34,14 @@ class JobHistory:
         except (OSError, sqlite3.Error, TypeError, ValueError, OverflowError) as exc:
             raise HistoryUnavailable("Job history unavailable. Check output storage and permissions.") from exc
 
-    def _lease(self):
+    def lease(self):
         # A separate SQLite writer lock survives slow stages but not process death.
         # The connection moves from submitter to worker, never used concurrently.
         try:
             self.root.mkdir(parents=True, exist_ok=True)
             lease = sqlite3.connect(self.root / ".job-lock.sqlite3", timeout=0, check_same_thread=False)
         except (OSError, sqlite3.Error) as exc:
-            raise HistoryUnavailable("Cannot open the Web execution lock.") from exc
+            raise HistoryUnavailable("Cannot open the output directory execution lock.") from exc
         try:
             lease.execute("BEGIN IMMEDIATE")
             return lease
@@ -49,7 +49,7 @@ class JobHistory:
             lease.close()
             if "locked" in str(exc).lower():
                 return None
-            raise HistoryUnavailable("Cannot acquire the Web execution lock.") from exc
+            raise HistoryUnavailable("Cannot acquire the output directory execution lock.") from exc
 
     @staticmethod
     def _interrupt(db):
@@ -71,13 +71,13 @@ class JobHistory:
         with self._db() as db:
             if not db.execute("SELECT 1 FROM jobs WHERE status IN ('queued','running') LIMIT 1").fetchone():
                 return
-        lease = self._lease()
+        lease = self.lease()
         if lease is not None:
             with closing(lease), self._db() as db:
                 self._interrupt(db)
 
     def claim(self, job):
-        lease = self._lease()
+        lease = self.lease()
         if lease is None:
             raise RuntimeError("a job is already running in this output directory")
         try:

@@ -15,6 +15,8 @@
 import json
 from http.client import HTTPException
 import sqlite3
+from contextlib import contextmanager, ExitStack
+from functools import wraps
 import zipfile
 import sys
 from datetime import datetime
@@ -24,7 +26,7 @@ from uuid import uuid4
 from ot_recon import __version__
 from ot_recon.core import (
     alerting, assets, assurance, components, coverage, demo, drift, evidence, fleet, guardrails, history,
-    iec62443, pcap, passive, plan, profiles, remediation, report_context, reviews, runner, snmp_inventory, tags, zones,
+    iec62443, pcap, passive, plan, profiles, remediation, report_context, reviews, runner, snmp_inventory, storage, tags, zones,
 )
 from ot_recon.core.classifier import classify
 from ot_recon.core.config import load_config
@@ -62,9 +64,61 @@ class ExitCode(Exception):
         self.code = code
 
 
+@contextmanager
+def _execution(args, job):
+    from .job_history import JobHistory
+    from .jobs import HistoryUnavailable
+
+    if storage.workspace() is not None and not storage.owns_session(job):
+        raise EngineError("Another job is already running in this execution context.")
+    if storage.workspace() is not None or getattr(args, "dry_run", False):
+        yield
+        return
+    with ExitStack() as stack:
+        try:
+            # Persistent Web jobs hold this same lease from submission through terminal state.
+            if job._lease is None:
+                lease = JobHistory(OUTPUT_DIR).lease()
+                if lease is None:
+                    raise EngineError("Another job is already running in this output directory.")
+                stack.callback(lease.close)
+            stack.enter_context(storage.session(OUTPUT_DIR, job))
+        except (HistoryUnavailable, OSError) as exc:
+            raise EngineError(f"Cannot prepare assessment storage: {exc}") from exc
+        try:
+            yield
+        except OSError as exc:
+            raise EngineError(f"Assessment I/O failed: {exc}") from exc
+
+
+def _isolated(work):
+    """Also isolate callers that invoke the engine directly."""
+    @wraps(work)
+    def invoke(args, job, *positional, **options):
+        with _execution(args, job):
+            return work(args, job, *positional, **options)
+    return invoke
+
+
 def run_indexed(work, args, job, **options):
-    """Keep catalog failures separate from the original command outcome."""
-    result = work(args, job, **options)
+    """Hold output ownership through publication and indexing, including partial failures."""
+    with ExitStack() as stack:
+        if job is not None and (
+            job.command in ("scan", "passive", "tags", "report", "demo", "storage")
+            or getattr(args, "out", None) or getattr(args, "dossier_format", "auto") != "auto"
+        ):
+            stack.enter_context(_execution(args, job))
+        try:
+            result = work(args, job, **options)
+        except BaseException:
+            if job is not None and job.artifacts:
+                _index(JobResult(job.command, artifacts=job.artifacts), args, job)
+            raise
+        _index(result, args, job)
+        return result
+
+
+def _index(result, args, job):
     if getattr(result, "artifacts", None):
         from . import artifacts
         import sqlite3
@@ -72,7 +126,6 @@ def run_indexed(work, args, job, **options):
             artifacts.record(OUTPUT_DIR, result, args)
         except (OSError, sqlite3.Error, ValueError, TypeError, AttributeError) as exc:
             _log(job, f"Artifact indexing unavailable: {exc}", level="stderr")
-    return result
 
 
 def _log(job, text, level="info"):
@@ -97,9 +150,12 @@ def open_audit(config, prefix="scan", audit_dir=None):
         return None
 
     ts = datetime.now().astimezone().strftime("%Y%m%d_%H%M%S")
-    path = Path(audit_dir or AUDIT_DIR) / f"{prefix}_{ts}.jsonl"
+    path = Path(audit_dir or AUDIT_DIR) / f"{prefix}_{ts}_{uuid4().hex}.jsonl"
 
     try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("x", encoding="utf-8"):
+            pass
         runner.configure(path)
     except OSError as e:
         raise EngineError(
@@ -126,6 +182,7 @@ def _record_site_revision(args, metadata):
         metadata["site_configuration"] = dict(revision)
 
 
+@_isolated
 def tags_job(args, job):
     """Read controller tags/blocks with read-only requests."""
 
@@ -211,19 +268,23 @@ def tags_job(args, job):
 
     ts = datetime.now().astimezone().strftime("%Y%m%d_%H%M%S")
     base = Path(args.out) if args.out else OUTPUT_DIR / f"tags_{str(addr).replace('.', '_')}_{ts}"
+    if not args.out:
+        base = resolve_output_base(base, (".json", ".csv"))
     base.parent.mkdir(parents=True, exist_ok=True)
     artifacts = []
     if out_fmt in ("json", "all"):
         path = base.with_suffix(".json")
-        path.write_text(json.dumps(result, indent=2, ensure_ascii=False, default=str),
-                        encoding="utf-8")
+        with storage.output(path, replace=bool(args.out)) as stream:
+            json.dump(result, stream, indent=2, ensure_ascii=False, default=str, allow_nan=False)
+        job.artifact("json", str(path))
         artifacts.append({"kind": "json", "path": str(path)})
     if out_fmt in ("csv", "all"):
         path = base.with_suffix(".csv")
-        path.write_text(tags.result_to_csv(result), encoding="utf-8")
+        with storage.output(path, replace=bool(args.out)) as stream:
+            stream.write(tags.result_to_csv(result))
+        job.artifact("csv", str(path))
         artifacts.append({"kind": "csv", "path": str(path)})
     for art in artifacts:
-        job.artifact(art["kind"], art["path"])
         job.log(f"[+] Wrote {art['path']}")
 
     return JobResult(command="tags", data=result, artifacts=artifacts, output_format=out_fmt)
@@ -372,7 +433,7 @@ def assets_job(args, job):
                     except report_pdf.PDFError as exc:
                         raise EngineError(str(exc)) from exc
                 else:
-                    with report_html._new_report(out) as stream:
+                    with storage.output(out) as stream:
                         stream.write(content)
                 job.artifact(kind, str(out))
                 artifacts.append(dict(kind=kind, path=str(out)))
@@ -393,7 +454,7 @@ def assets_job(args, job):
                 page = render_asset_timeline(result)
                 out = Path(args.out)
                 out.parent.mkdir(parents=True, exist_ok=True)
-                with out.open("x", encoding="utf-8") as stream:
+                with storage.output(out) as stream:
                     stream.write(page)
                 job.artifact("html", str(out))
                 artifacts.append({"kind": "html", "path": str(out)})
@@ -543,7 +604,6 @@ def _export_inventory(data, scan_ctx, out_format, args, outfile=None, keep_snaps
     if active_exts:
         base = resolve_output_base(base, tuple(active_exts))
 
-    base.parent.mkdir(parents=True, exist_ok=True)
     artifacts = []
 
     def _written(kind, path):
@@ -567,6 +627,13 @@ def _export_inventory(data, scan_ctx, out_format, args, outfile=None, keep_snaps
         comparison = "Explicit baseline unavailable. No comparison was performed."
         _log(job, f"[-] Could not compare snapshots: {e}")
 
+    # Resolve the baseline before retention can prune it. Commit observations
+    # before rendering so even a killed renderer leaves a re-renderable source.
+    if not getattr(args, "no_history", False):
+        snap_path = history.save_snapshot(data, meta=scan_ctx, keep=keep_snapshots)
+        _written("snapshot", snap_path)
+
+    base.parent.mkdir(parents=True, exist_ok=True)
     if out_format in ("json", "all"):
         path = Path(str(base) + ".json")
         report_ctx = scan_ctx
@@ -580,26 +647,18 @@ def _export_inventory(data, scan_ctx, out_format, args, outfile=None, keep_snaps
         export_csv(data, path)
         _written("csv", path)
 
-    def save_history():
-        if not getattr(args, "no_history", False):
-            snap_path = history.save_snapshot(data, meta=scan_ctx, keep=keep_snapshots)
-            _written("snapshot", snap_path)
-
     if report_format in ("html", "pdf"):
         path = Path(str(base) + "." + report_format)
         review = report_context.review({"hosts": data, "scan": scan_ctx})
-        try:
-            reports = _export_reports(data, path, report_format, scan_ctx=scan_ctx,
-                                      diff=diff, previous_timestamp=prev_ts, comparison=comparison,
-                                      review=review)
-        except EngineError:
-            # A missing optional renderer must not discard completed observations.
-            save_history()
-            raise
+        reports = _export_reports(data, path, report_format, scan_ctx=scan_ctx,
+                                  diff=diff, previous_timestamp=prev_ts, comparison=comparison,
+                                  review=review)
         for artifact in reports:
             _written(artifact["kind"], artifact["path"])
 
-    save_history()
+    # Preserve the legacy ordering of returned paths. Job events follow disk order.
+    if artifacts and artifacts[0]["kind"] == "snapshot":
+        artifacts.append(artifacts.pop(0))
 
     outcome = {"state": "completed", "exit_code": 0}
     if compare and diff is not None:
@@ -680,6 +739,7 @@ def _finish_inventory(data, scan_ctx, config, args, job, on_report, *, flows=Non
                      output_format=out_format, outcome=outcome)
 
 
+@_isolated
 def scan_job(args, job, on_report=None):
     """Run an active scan: guardrails, discovery, fingerprint, risk, export.
 
@@ -852,6 +912,7 @@ def scan_job(args, job, on_report=None):
     return result
 
 
+@_isolated
 def passive_job(args, job, on_report=None):
     """Analyse a capture with the shared assessment and reporting pipeline."""
     job.check_cancelled()
@@ -930,6 +991,18 @@ def passive_job(args, job, on_report=None):
     }
 
     return _finish_inventory(data, scan_ctx, config, args, job, on_report, flows=capture["flows"])
+
+
+@_isolated
+def storage_job(args, job):
+    from . import maintenance
+    job.check_cancelled()
+    try:
+        data = maintenance.execute(OUTPUT_DIR, args, job)
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        raise EngineError(f"Storage operation failed: {exc}") from exc
+    job.log(json.dumps(data, indent=2))
+    return JobResult(command="storage", data=data, output_format="json")
 
 
 def history_job(args, job):
@@ -1075,6 +1148,7 @@ def report_comparison(args, snap):
         raise EngineError(str(e)) from e
 
 
+@_isolated
 def report_job(args, job):
     """Render HTML or PDF reports from a saved snapshot, with no rescan."""
 
@@ -1128,6 +1202,7 @@ def report_job(args, job):
                      artifacts=reports, output_format=fmt)
 
 
+@_isolated
 def demo_job(args, job):
     """Generate demonstration reports from synthetic data."""
     job.check_cancelled()

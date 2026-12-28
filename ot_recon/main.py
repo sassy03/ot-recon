@@ -13,7 +13,7 @@ from ot_recon.core.reporter import (
 )
 from ot_recon.core.paths import OUTPUT_DIR, AUDIT_DIR, PROJECT_ROOT
 from ot_recon.core.config import load_config
-from ot_recon.core import applicability, assets, engine, history, jobs, remediation, reviews, runner
+from ot_recon.core import applicability, assets, engine, history, jobs, maintenance, remediation, reviews, runner
 
 
 def banner():
@@ -327,6 +327,10 @@ def register_commands(parser):
         help="Path to the newer snapshot (default: most recent in output/history/)"
     )
 
+    storage_p = subparsers.add_parser("storage", help="Inspect storage, recover staging files or check backups")
+    storage_p.add_argument("--operation", choices=maintenance.OPERATIONS, default="status", help="Storage action")
+    storage_p.add_argument("--backup-id", help="Backup ID for restore verification")
+
     # --- history ---
     history_p = subparsers.add_parser("history", help="List saved scan snapshots")
     history_p.add_argument(
@@ -510,7 +514,7 @@ def _console_job(command, args, **options):
     except engine.ExitCode as exc:
         raise SystemExit(exc.code) from exc
     except engine.EngineError as exc:
-        machine = command in ("assets", "review", "evidence") or (command == "drift" and args.format in ("csv", "json"))
+        machine = command in ("assets", "review", "evidence", "storage") or (command == "drift" and args.format in ("csv", "json"))
         print(f"[-] {exc}", file=sys.stderr if machine else sys.stdout)
         if isinstance(exc, engine.SnapshotUnavailable):
             return None
@@ -571,6 +575,10 @@ def run_diff(args):
     if result is not None:
         data = result.data
         generate_diff_report(data, data["baseline_timestamp"], data["latest_timestamp"])
+
+
+def run_storage(args):
+    _console_job("storage", args)
 
 
 def run_history(args):
@@ -745,7 +753,7 @@ def main():
     args = parser.parse_args()
 
     # Machine-readable drift output stays byte-clean for pipes and CI.
-    if args.command not in ("assets", "review", "evidence") and not (args.command == "drift" and args.format in ("json", "csv")):
+    if args.command not in ("assets", "review", "evidence", "storage") and not (args.command == "drift" and args.format in ("json", "csv")):
         banner()
 
     if args.command == "scan":
@@ -762,6 +770,8 @@ def main():
         run_drift(args)
     elif args.command == "diff":
         run_diff(args)
+    elif args.command == "storage":
+        run_storage(args)
     elif args.command == "history":
         run_history(args)
     elif args.command == "report":

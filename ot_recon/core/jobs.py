@@ -266,9 +266,8 @@ class ConsoleJob(Job):
 class JobManager:
     """Runs one job at a time on a background thread.
 
-    Commands share working files under output/ (scan clears them first), so
-    running two at once is unsafe. A second submit() is refused while a job
-    is active; a queue can be added later if the web UI needs one.
+    Persistent managers also reserve the output root across processes until
+    the terminal state is recorded. A second submission fails immediately.
     """
 
     def __init__(self, history=None):

@@ -1437,8 +1437,8 @@ print the private link without opening a browser.
 
 Open **Jobs** in the sidebar. The center lists Web executions from this
 output folder, including previous launcher sessions. CLI and Gooey jobs
-are outside this history and its execution lock. Avoid concurrent CLI
-work that modifies the same files.
+stay outside this history. Their assessments and report exports share
+the Web execution lock. A busy root rejects competing assessments immediately.
 
 - **Follow** opens the current workflow and polls for new events. The
   progress bar measures the current stage. Some stages have no total.
@@ -1464,7 +1464,7 @@ work that modifies the same files.
 **Storage and privacy**
 
 The authenticated jobs API uses `jobs.sqlite3` in the configured output
-root. The separate `.job-lock.sqlite3` coordinates one Web worker per
+root. The separate `.job-lock.sqlite3` coordinates one assessment per
 local root using a SQLite write transaction. Leave both files in place
 while servers are running. Use local storage with reliable SQLite locking.
 An unavailable ledger or lock prevents new submissions. A persistence
@@ -1516,6 +1516,54 @@ work returns HTTP 409. Unavailable job storage returns HTTP 503.
   files) and table page size in browser storage for the current origin.
   With storage disabled, changes last until reload. These preferences do
   not store tokens or inventory, edit YAML or change snapshot retention.
+
+#### Storage and recovery
+
+Choose **Storage and recovery** in Workflows or use the following commands.
+Status is the default. Each action reserves the local output root, checks
+workspace creation and returns JSON with free and total bytes. Free space
+is measured at the time of the check. A job can still exhaust the volume.
+
+```sh
+ot-recon storage
+ot-recon storage --operation recover
+ot-recon storage --operation backup
+ot-recon storage --operation verify --backup-id <id-from-backup>
+```
+
+Each assessment gets a unique `.runs/<id>/` under the configured output root.
+Scratch XML stays inside it. Legacy root XML is ignored during assessment
+and left alone. The lock lasts through export, artifact indexing and cleanup.
+Separate output roots coordinate independently. Avoid directing multiple
+roots to the same external file. Database-only edits still use SQLite
+transactions. CLI dry runs require no workspace.
+
+Completed inventory is saved before rendering unless history is disabled.
+Retention runs after snapshot publication. If rendering fails, open the
+saved snapshot in the report workflow or run `ot-recon report --snapshot <file>`.
+A cancelled job can retain files published before cancellation. Check the
+job artifacts and history before repeating any work.
+
+Files are staged beside their destination, flushed and published individually.
+Both report variants finish staging before publication. A process failure
+between renames can leave one complete variant. **Storage health** lists
+interrupted session IDs, staged file counts and report names to inspect.
+**Clean abandoned assessment files** removes recognized scratch files and
+matching temporary files in the root and history folder for marked sessions.
+It preserves final files, unrelated data and external export paths. Check
+custom destinations manually after a crash. Cleanup never retries a job.
+
+**Back up databases** creates an unencrypted `backups/<id>/` with a SHA-256
+manifest and available SQLite databases for assets, dispositions, reviews
+(including site reviews), site configurations, Web jobs and artifact metadata.
+Each database has its own consistent copy. Pause edits for consistency across
+databases. Protect backups like the originals and store a separate trusted
+copy. The manifest detects damage but is unsigned. Reports, history JSON,
+audit logs, captures and standalone configuration files need separate backups.
+
+**Verify backup restore** checks the database set and digests, copies each
+database into temporary storage and runs SQLite integrity checks. Allow space
+for these copies. Verification never replaces live databases or replays jobs.
 
 #### Assessment quality
 
