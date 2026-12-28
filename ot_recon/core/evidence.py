@@ -5,7 +5,7 @@ import zipfile
 import json
 from pathlib import Path
 
-from ot_recon.core import history, paths
+from ot_recon.core import history, paths, storage
 
 
 def digest(value):
@@ -73,9 +73,8 @@ def package(source, destination, capture=None, check=None):
     members = manifest["members"]
     out = Path(destination)
     out.parent.mkdir(parents=True, exist_ok=True)
-    stream = out.open("xb")
-    try:
-        with stream, zipfile.ZipFile(stream, "w") as archive:
+    with storage.output(out, binary=True) as stream:
+        with zipfile.ZipFile(stream, "w") as archive:
             with archive.open("snapshot.json", "w", force_zip64=True) as target:
                 members["snapshot.json"] = transfer(io.BytesIO(raw), target, check)
             if capture:
@@ -85,10 +84,9 @@ def package(source, destination, capture=None, check=None):
                         raise ValueError("Capture does not match the recorded digest.")
                     members["capture.bin"] = info
             archive.writestr("manifest.json", json.dumps(manifest, sort_keys=True))
-        return {"path": str(out), **fingerprint(out, check), **manifest}
-    except BaseException:
-        out.unlink(missing_ok=True)
-        raise
+        stream.flush()
+        digest = fingerprint(Path(stream.name), check)
+    return {"path": str(out), **digest, **manifest}
 
 
 def verify(path, expected=None, check=None, *, include_snapshot=False):

@@ -9,7 +9,7 @@ import csv
 import json
 from datetime import datetime, timezone
 
-from ot_recon.core import components, iec62443
+from ot_recon.core import components, iec62443, storage
 
 
 def _now_iso():
@@ -76,8 +76,8 @@ def export_json(data, path, scan=None):
     if scan:
         payload["scan"] = scan
 
-    with open(path, "w") as f:
-        json.dump(payload, f, indent=2, default=str)
+    with storage.output(path, replace=storage.workspace() is None) as f:
+        json.dump(payload, f, indent=2, default=str, allow_nan=False)
 
     print(f"[+] JSON report written to {path}")
 
@@ -116,7 +116,7 @@ def export_csv(data, path):
     if include_cve:
         fieldnames.extend(("cve_retrieval", "cve_status"))
 
-    with open(path, "w", newline="") as f:
+    with storage.output(path, replace=storage.workspace() is None, newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
 

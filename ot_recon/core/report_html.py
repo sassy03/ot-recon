@@ -17,11 +17,10 @@ import html
 import json
 import re
 from collections import Counter
-from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from ot_recon.core import applicability, assurance, components, dispositions, iec62443, quality
+from ot_recon.core import applicability, assurance, components, dispositions, iec62443, quality, storage
 from ot_recon.core.coverage import cve_lines, cve_source, finding_for_display, nvd_basis
 from ot_recon.core.identity import source_label
 from ot_recon.core.report_style import CSS
@@ -1583,18 +1582,6 @@ def render_executive_html(data, scan_ctx=None, diff=None, previous_timestamp=Non
     return _document(None, "", header, sections, executive=True)
 
 
-@contextmanager
-def _new_report(path, *, binary=False):
-    """Only roll back files created by this export, including on flush failure."""
-    stream = Path(path).open("xb") if binary else Path(path).open("x", encoding="utf-8")
-    try:
-        with stream:
-            yield stream
-    except BaseException:
-        Path(path).unlink(missing_ok=True)
-        raise
-
-
 def export_html(data, path, scan_ctx=None, diff=None, previous_timestamp=None, snapshot_timestamp=None,
                 *, comparison=None, show_changes=True, review=None, executive=False):
     content = render_html(data, scan_ctx=scan_ctx, diff=diff,
@@ -1604,14 +1591,13 @@ def export_html(data, path, scan_ctx=None, diff=None, previous_timestamp=None, s
         brief = render_executive_html(data, scan_ctx, diff, previous_timestamp, snapshot_timestamp,
                                       comparison=comparison, show_changes=show_changes, review=review)
         companion = executive_path(path)
-        # Reserve both names exclusively, including when concurrent jobs chose the same stem.
-        with _new_report(companion) as f, _new_report(path) as engineering:
+        with storage.publish(path, companion) as (engineering, f):
             engineering.write(content)
             f.write(brief)
             f.flush()
         print(f"[+] Executive brief written to {companion}")
     else:
-        with open(path, "w", encoding="utf-8") as f:
+        with storage.output(path, replace=True) as f:
             f.write(content)
     print(f"[+] HTML report written to {path}")
 

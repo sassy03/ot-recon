@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from io import BytesIO
 
 from ot_recon import __version__
-from ot_recon.core import report_html
+from ot_recon.core import report_html, storage
 
 
 class PDFError(Exception):
@@ -84,7 +84,7 @@ def _print_pair(documents):
 
 def export_dossier(content, path):
     raw, = _print_documents([("OT-Recon Asset Dossier", content)])
-    with report_html._new_report(path, binary=True) as stream:
+    with storage.output(path, binary=True) as stream:
         stream.write(raw)
 
 
@@ -96,7 +96,7 @@ def export_pdf(data, path, **options):
     ]
     engineering, executive = _print_pair(documents)
     companion = report_html.executive_path(path, ".pdf")
-    with report_html._new_report(companion, binary=True) as brief, report_html._new_report(path, binary=True) as full:
+    with storage.publish(path, companion, binary=True) as (full, brief):
         full.write(engineering)
         brief.write(executive)
         brief.flush()

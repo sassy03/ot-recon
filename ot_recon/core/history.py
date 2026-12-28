@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from ot_recon.core import assurance
+from ot_recon.core import assurance, storage
 from ot_recon.core.identity import normalized
 from ot_recon.core.protocol_evidence import same_modbus_product
 from ot_recon.core.paths import OUTPUT_DIR
@@ -56,7 +56,7 @@ def save_snapshot(data, history_dir=None, meta=None, keep=None):
 
     # Two runs can finish in the same second. Never overwrite an existing
     # snapshot: add a zero-padded suffix so names still sort in write order.
-    # "x" mode also prevents a race when two runs write at the same time.
+    # Exclusive publication also prevents a race when two runs write at the same time.
     # Pruning can free the unsuffixed name while a newer suffix still exists.
     suffixes = (p.stem[len(ts) + 1:] for p in history_dir.glob(f"{ts}_*.json"))
     counter = max((int(n) + 1 for n in suffixes if n.isdecimal()), default=0)
@@ -64,8 +64,8 @@ def save_snapshot(data, history_dir=None, meta=None, keep=None):
         suffix = "" if counter == 0 else f"_{counter:04d}"
         path = history_dir / f"{ts}{suffix}.json"
         try:
-            with open(path, "x", encoding="utf-8") as f:
-                json.dump(payload, f, indent=2, default=str)
+            with storage.output(path) as f:
+                json.dump(payload, f, indent=2, default=str, allow_nan=False)
             break
         except FileExistsError:
             counter += 1
@@ -137,7 +137,7 @@ def migrate_copy(source, destination):
     text = json.dumps(current, indent=2, allow_nan=False)
     target = Path(destination)
     target.parent.mkdir(parents=True, exist_ok=True)
-    with target.open("x", encoding="utf-8") as stream:
+    with storage.output(target) as stream:
         stream.write(text)
     return {"source": str(source), "path": str(target), "from_version": raw["schema_version"],
             "schema_version": current["schema_version"], "hosts": current["host_count"]}

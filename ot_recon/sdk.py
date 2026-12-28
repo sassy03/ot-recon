@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from ot_recon.core import assets
+from ot_recon.core import assets, storage
 
 VERSION = 1
 FORMATS = ("inventory", "cmdb", "stix")
@@ -120,7 +120,7 @@ def export(site, destination, kind="inventory", profile=None):
         payload = json.dumps(stix(data) if kind == "stix" else data, indent=2, allow_nan=False)
     path = Path(destination)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("x", encoding="utf-8", newline="") as stream:
+    with storage.output(path, newline="") as stream:
         if kind == "cmdb":
             writer = csv.writer(stream)
             writer.writerow(fields)
