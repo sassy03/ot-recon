@@ -274,10 +274,23 @@ to inspect evidence, score contributions and decisions. The [remediation
 workflow](docs/DOCUMENTATION.md#remediation-register) covers ownership, expiring
 acceptance, compensating controls and verification.
 
+### Recorded communications
+
+Open **Asset explorer → Snapshot inventory** to filter the service observations
+from a saved passive assessment. The **Snapshot history → Recorded communications**
+workflow and Gooey also accept a snapshot file, name or timestamp. To read the
+same evidence as JSON, use `ot-recon history --communications <snapshot>`.
+
+Each row describes packets sent toward a selected service destination on one
+capture interface. A row alone cannot establish a successful session, endpoint
+role or physical link. An unavailable count means the assessment lacks this
+evidence. Zero means the selection matched no packets. Earlier captures can be
+reanalyzed from the original PCAP or PCAPNG when available.
+
 ### Snapshot upgrades
 
-New history snapshots use schema 2. OT-Recon reads unversioned and version 1
-inventories in memory without changing the original files or frozen approvals.
+New history snapshots use schema 3. OT-Recon reads unversioned, version 1
+and version 2 inventories in memory without changing the original files or frozen approvals.
 To give another system a current-format copy, substitute a local timestamp and
 choose a new destination outside the history directory.
 

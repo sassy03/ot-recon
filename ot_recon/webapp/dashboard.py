@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 from flask import Blueprint, jsonify, request, send_file
 
-from ot_recon.core import assets, components, dispositions, engine, findings, history, remediation
+from ot_recon.core import assets, communications, components, dispositions, engine, findings, history, remediation
 
 dashboard = Blueprint("dashboard", __name__, url_prefix="/api/dashboard")
 HOST_FIELDS = ("component_inventory", "ip", "type", "vendor", "model", "firmware", "zone", "protocols",
@@ -37,7 +37,7 @@ def _summary(path):
     return {
         "name": path.name, "path": str(path), "timestamp": snapshot.get("timestamp") or path.stem,
         "mode": scan.get("mode") or "unknown", "target": scan.get("target"),
-        "hosts": len(hosts),
+        "hosts": len(hosts), "communication_count": snapshot["communication_count"],
         "high": sum(h.get("risk_severity") in ("Critical", "High") for h in hosts),
         "unrated": sum(h.get("risk_severity") not in
                        ("Critical", "High", "Medium", "Low", "Info", "None") for h in hosts),
@@ -76,8 +76,12 @@ def inventory():
                 snapshot = history.load_current_snapshot(path)
             except (OSError, ValueError, RecursionError):
                 return jsonify(error="Unreadable snapshot. Refresh the dashboard."), 422
-            return jsonify(hosts=[{k: h[k] for k in HOST_FIELDS if k in h}
-                                  for h in map(components.view, snapshot["hosts"])])
+            scan = snapshot.get("scan") or {}
+            return jsonify(
+                hosts=[{k: h[k] for k in HOST_FIELDS if k in h}
+                       for h in map(components.view, snapshot["hosts"])],
+                mode=scan.get("mode"), communications=communications.projection(scan),
+            )
     return jsonify(error="Snapshot unavailable. Refresh the dashboard."), 404
 
 

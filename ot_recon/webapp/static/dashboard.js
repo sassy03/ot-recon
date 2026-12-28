@@ -256,7 +256,7 @@ async function loadInventory() {
   if (!name) return box.replaceChildren(element("p", "No readable snapshot selected."));
   box.replaceChildren(element("p", "Loading inventory..."));
   try {
-    const {hosts} = await api("/api/dashboard/inventory?name=" + encodeURIComponent(name));
+    const {hosts, mode, communications} = await api("/api/dashboard/inventory?name=" + encodeURIComponent(name));
     if (current !== requestId) return;
     const level = h => String(h.risk_severity || "Unrated");
     severity.replaceChildren();
@@ -269,6 +269,7 @@ async function loadInventory() {
       table("Observed assets", ["Address", "Type", "Vendor", "Model", "Firmware", "Severity", "Details"], rows,
         h => [h.ip, h.type, h.vendor, h.model, h.firmware, level(h), details("Inspect", h)], box);
       componentTable(rows, box);
+      if (mode === "passive") communicationTable(communications, box);
     };
     severity.onchange();
   } catch (err) {

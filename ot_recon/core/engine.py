@@ -25,7 +25,7 @@ from uuid import uuid4
 
 from ot_recon import __version__
 from ot_recon.core import (
-    alerting, assets, assurance, components, coverage, demo, drift, evidence, fleet, guardrails, history,
+    alerting, assets, assurance, communications, components, coverage, demo, drift, evidence, fleet, guardrails, history,
     iec62443, pcap, passive, plan, profiles, remediation, report_context, reviews, runner, snmp_inventory, storage, tags, zones,
 )
 from ot_recon.core.classifier import classify
@@ -959,6 +959,9 @@ def passive_job(args, job, on_report=None):
 
     summary = passive.capture_summary(counted, data)
     summary["quality"] = quality
+    if "communications" in capture:
+        summary["communications"] = capture["communications"]
+        job.log(f"[+] Recorded {len(capture['communications']['flows'])} directional service observations.")
     tcp_ports = sorted({p["port"] for h in data for p in h["ports"] if p.get("transport") == "tcp"})
     udp_ports = sorted({p["port"] for h in data for p in h["ports"] if p.get("transport") == "udp"})
 
@@ -1009,6 +1012,21 @@ def history_job(args, job):
     """List recent inventories or explicitly migrate one to a new file."""
     job.check_cancelled()
     source, out = getattr(args, "migrate", None), getattr(args, "out", None)
+    selected = getattr(args, "communications", None)
+    if selected is not None:
+        if source is not None or out is not None:
+            raise EngineError("Use --communications separately from --migrate and --out.")
+        try:
+            path = history.find_snapshot(selected)
+            snap = history.load_current_snapshot(path)
+        except (ValueError, OSError) as exc:
+            raise EngineError(f"Could not read snapshot: {exc}") from exc
+        job.check_cancelled()
+        scan = snap.get("scan") or {}
+        data = {"snapshot": path.name, "snapshot_id": snap["snapshot_id"], "mode": scan.get("mode"),
+                "communication_count": snap["communication_count"],
+                "communications": communications.projection(scan)}
+        return JobResult(command="history", data=data, output_format="json")
     if source is not None or out is not None:
         if not source or not out:
             raise EngineError("Use history --migrate SOURCE --out NEW.json together.")
@@ -1041,7 +1059,11 @@ def history_job(args, job):
         timestamp = snap.get("timestamp", path.stem)
         entries.append({"timestamp": timestamp, "hosts": snap["host_count"],
                         "high_severity": high, "path": str(path),
+                        "communication_count": snap["communication_count"],
                         "schema_version": raw.get("schema_version", 0)})
+        count = snap["communication_count"]
+        if count is not None:
+            job.log(f"  {count} recorded communication row(s) for {timestamp}")
         job.log(f"  {timestamp}  |  {snap['host_count']} host(s)  |  {high} Critical/High  |  {path}")
     data = {"total": len(snapshots), "snapshots": entries}
     if errors:

@@ -344,6 +344,7 @@ def register_commands(parser):
         help="Max number of snapshots to list, most recent first (default: 20)"
     )
 
+    history_p.add_argument("--communications", help="Read directional communication evidence from one snapshot as JSON")
     history_p.add_argument("--migrate", help="Copy a snapshot to the current schema without changing the source")
     history_p.add_argument("--out", help="New JSON file for --migrate (must not exist)")
 
@@ -512,6 +513,12 @@ def _render_scan_console(data, scan_ctx):
     print_alignment(data, scan_ctx)
 
 
+def _machine_output(command, args):
+    return (command in ("assets", "review", "evidence", "storage", "monitor")
+            or (command == "drift" and args.format in ("json", "csv"))
+            or (command == "history" and getattr(args, "communications", None) is not None))
+
+
 def _console_job(command, args, **options):
     """Translate engine outcomes to the existing CLI and desktop conventions."""
     job = jobs.Job(command) if command == "diff" else jobs.ConsoleJob(command)
@@ -520,7 +527,7 @@ def _console_job(command, args, **options):
     except engine.ExitCode as exc:
         raise SystemExit(exc.code) from exc
     except engine.EngineError as exc:
-        machine = command in ("assets", "review", "evidence", "storage") or (command == "drift" and args.format in ("csv", "json"))
+        machine = _machine_output(command, args)
         print(f"[-] {exc}", file=sys.stderr if machine else sys.stdout)
         if isinstance(exc, engine.SnapshotUnavailable):
             return None
@@ -614,7 +621,9 @@ def run_storage(args):
 
 
 def run_history(args):
-    _console_job("history", args)
+    result = _console_job("history", args)
+    if result and getattr(args, "communications", None) is not None:
+        print(json.dumps(result.data, indent=2))
 
 
 def _poc_dir(config):
@@ -785,7 +794,7 @@ def main():
     args = parser.parse_args()
 
     # Machine-readable drift output stays byte-clean for pipes and CI.
-    if args.command not in ("assets", "review", "evidence", "storage", "monitor") and not (args.command == "drift" and args.format in ("json", "csv")):
+    if not _machine_output(args.command, args):
         banner()
 
     if args.command == "scan":

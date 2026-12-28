@@ -907,6 +907,17 @@ def _section_coverage(data, ctx):
         out.append('<h3>Capture quality</h3><table class="data kv">' + "".join(
             f'<tr><td>{_e(label)}</td><td>{_e(value)}</td></tr>' for label, value in rows) + '</table>')
 
+    if (ctx or {}).get("mode") == "passive":
+        recorded = (ctx.get("passive") or {}).get("communications")
+        if recorded is None:
+            out.append('<p>Directional communication evidence unavailable for this assessment.</p>')
+        else:
+            flows = recorded["flows"]
+            out.append(f'<p><b>Recorded communications</b> · {len(flows)} directional service rows '
+                       f'across {_e(recorded["packets"])} selected packets. Counts are separated by capture '
+                       'section and interface. Destination ports alone cannot confirm a protocol, '
+                       'an established session or a physical connection.</p>')
+
     scov = (ctx or {}).get("coverage")
     if scov is None:
         out.append('<div class="note">Coverage details were not recorded for this report.</div>')

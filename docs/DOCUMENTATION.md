@@ -350,8 +350,7 @@ records alone do not establish advisory applicability.
   linked records. **Lifecycle timeline** shows changes to comparable fields.
 - JSON reports and new snapshots use the optional `component_inventory`
   object. CSV includes a JSON column when any host has an inventory.
-  The component format has its own version, currently 1. Snapshot schema
-  version 2 remains unchanged.
+  The component format has its own version, currently 1.
 - Older snapshots can be projected in memory when reopened or reconciled.
   Stored snapshot bytes, approval digests and existing registry entries
   remain unchanged. Older registry entries may lack component evidence.
@@ -979,6 +978,53 @@ Rendering does not rescore findings, acknowledge changes or write decisions.
 
 ---
 
+#### Reading historical communication evidence
+
+Use **Asset explorer → Snapshot inventory** or **Snapshot history → Recorded
+communications**. The table accepts address, transport and port searches.
+It covers the entire selected snapshot, independently of host severity.
+The engineering report summarizes the evidence in Coverage & Limitations.
+For machine-readable output use `ot-recon history --communications <snapshot>`.
+This read-only action accepts a path, snapshot filename or timestamp. It does
+not perform collection, enrichment or reconciliation.
+
+The history envelope has a `communication_count`. JSON reports, passive job
+results and history share the `scan.passive.communications` object. The
+standalone history action returns it under `communications` with the source
+name and snapshot ID. Evidence bundles and registry archives retain the
+original observations. The host-oriented CSV format is unchanged.
+
+| Field | Interpretation |
+| --- | --- |
+| `communication_count` | Number of distinct directional rows. JSON `null` means unavailable. Zero means the selection ran and produced no matching rows. |
+| `version`, `selection` | Version 1 uses `service_destination`, the existing passive zone-analysis selection. |
+| `packets` | Sum of selected records. The separate capture-quality counts include other traffic. |
+| `flows[].src`, `dst`, `transport`, `port` | Source IP, destination IP, TCP or UDP and destination port. Multiple source ports can contribute to one row. |
+| `flows[].section`, `interface` | Zero-based capture coordinates, scoped to the recording. Classic PCAP uses 0 and 0. |
+| `flows[].packets`, `timed_packets` | Selected records and the subset with usable timestamps. |
+| `flows[].first_seen`, `last_seen` | Minimum and maximum valid UTC timestamps with up to nanosecond precision. Both are null for entirely untimed rows. |
+
+Both addresses must satisfy the configured scope. The destination must pass
+the passive unicast filter and its port must be recognized by the service
+map or fall in the privileged range. A reply to a mapped high port can match.
+Retransmissions and duplicate observations can contribute multiple records.
+A destination can appear without sending a packet of its own, so an address
+may have no corresponding host record. Treat directions as observations.
+They do not prove application identity, session success, physical adjacency
+or client/server roles.
+
+Capture interface numbers can repeat across PCAPNG sections. Keep them
+separate when visualizing evidence. The existing zone analysis still groups
+across interfaces, so its checked-flow total can be smaller. Memory and
+snapshot size grow with the number of distinct observations. This evidence
+stores no packet bodies. Protect the address and service history like other
+inventory data.
+
+Existing snapshots without this evidence remain unavailable after migration.
+Port inventories, scanner reachability and zone violations never create
+communication rows. Reanalyze the original recording for a new observation.
+The independent Live monitor continues to provide aggregate counters only.
+
 ### 10.4 `ot-recon history`
 Displays historical scan inventory stored in the local archive.
 
@@ -997,8 +1043,9 @@ and fill in both paths. The destination must be new. Keep copies outside
 | Unversioned or 0 | Add a host count from the inventory, then apply the version 1 upgrade. |
 | 1 | Recalculate the host count and retain the original snapshot ID. A missing ID becomes JSON `null`. |
 | 2 | Check that the count matches the inventory and the ID is a nonblank string or explicit `null`. |
+| 3 | Validate the communication count, selection, distinct rows, packet totals, timestamps and interface coordinates. |
 
-New history snapshots use version 2 and receive a fresh run ID. Migration
+New history snapshots use version 3 and receive a fresh run ID. Migration
 preserves host data, scan metadata and extension fields. It never fabricates
 coverage, evidence or timestamps. It leaves source files and review records
 unchanged. Approved baselines are checked against their stored digest before

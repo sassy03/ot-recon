@@ -139,7 +139,10 @@ function syncForm() {
   if (!verifyBackup) visible.delete("backup-id-row");
   $("backup-id").required = verifyBackup;
   const migrate = command === "history" && $("history-action").value === "migrate";
-  if (migrate) visible.delete("limit-row");
+  const communications = command === "history" && val("history-action") === "communications";
+  if (!communications) visible.delete("communications-row");
+  $("communications").required = communications;
+  if (migrate || communications) visible.delete("limit-row");
   for (const id of ["migrate", "migration-out"]) {
     if (!migrate) visible.delete(id + "-row");
     $(id).required = migrate;

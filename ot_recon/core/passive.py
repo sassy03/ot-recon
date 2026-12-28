@@ -19,7 +19,7 @@ import ipaddress
 from collections import Counter
 from contextlib import closing
 
-from ot_recon.core import pcap
+from ot_recon.core import communications, pcap
 from ot_recon.core.identity import Observations, capture_time_ns
 from ot_recon.core.enricher import load_port_map
 from ot_recon.core.protocols import cip, modbus
@@ -60,7 +60,9 @@ def read_capture(path, scope=None, check_cancelled=None):
     """Stream the same file-wide diagnostics to CLI and job callers."""
     stats = pcap.CaptureQuality()
     with closing(pcap.read_packets(path, quality=stats, check_cancelled=check_cancelled)) as packets:
-        result = capture(packets, scope=scope)
+        observations = communications.Observations()
+        result = capture(packets, scope=scope, observations=observations)
+    result["communications"] = observations.finish()
     quality = stats.summary()
     quality["first_seen"] = capture_time_ns(stats.first_ts_ns)
     quality["last_seen"] = capture_time_ns(stats.last_ts_ns)
@@ -90,7 +92,7 @@ def analyse(packets, scope=None):
     return capture(packets, scope=scope)["hosts"]
 
 
-def capture(packets, scope=None):
+def capture(packets, scope=None, *, observations=None):
     """Return {"hosts": [...], "flows": [...]} for captured packets.
 
     `scope` is an optional iterable of networks; hosts outside all of them are
@@ -148,6 +150,8 @@ def capture(packets, scope=None):
                 flow = {"src": src, "dst": dst, "port": dport, "transport": transport, "packets": 0}
                 flows[key] = flow
             flow["packets"] += 1
+            if observations is not None:
+                observations.add(key, interface, timestamp)
 
         observed = _infer(packet)
         if observed.get("diagnostic"):

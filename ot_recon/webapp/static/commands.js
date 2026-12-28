@@ -58,6 +58,7 @@ const COMMAND_FIELDS = {
   ],
   history: [
     {"id": "limit", "flag": "--limit", "default": 20, "help": "Max number of snapshots to list, most recent first (default: 20)"},
+    {"id": "communications", "flag": "--communications", "default": null, "help": "Read directional communication evidence from one snapshot as JSON"},
     {"id": "migrate", "flag": "--migrate", "default": null, "help": "Copy a snapshot to the current schema without changing the source"},
     {"id": "migration-out", "flag": "--out", "default": null, "help": "New JSON file for --migrate (must not exist)"},
   ],

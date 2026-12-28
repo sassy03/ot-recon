@@ -111,6 +111,9 @@ def test_passive_capture_writes_matching_json_html_and_history(tmp_path, monkeyp
     assert quality == payload["scan"]["passive"]["quality"]
     assert quality["decoded"] == 2 and quality["short_records"] == 1
     assert "Capture quality" in html and "Incomplete final records" in html
+    assert "Recorded communications" in html and "0 directional service rows" in html
+    assert snapshot["communication_count"] == 0
+    assert snapshot["scan"]["passive"]["communications"] == payload["scan"]["passive"]["communications"]
     assert "Offline capture analysis" in html and "ping sweep" not in html
     diff = history_module.compare_snapshots(snapshot, snapshot)
     assert any("Incomplete final records" in reason for reason in diff["limitations"])

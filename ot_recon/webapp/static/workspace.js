@@ -34,6 +34,7 @@ $("verify").onclick = () => prepare("evidence", {"evidence-action": "verify"});
 
 function snapshotActions(path) {
   return buttons({
+    Communications: () => prepare("history", {"history-action":"communications", communications:path}),
     Report: () => {
       $("nodiff").checked = false;
       prepare("report", {snapshot: path, baseline: ""});
@@ -132,6 +133,20 @@ function compareRows(rows, container = $("workspace")) {
   container.append(element("h3", "Compare observations"), box);
 }
 
+function communicationTable(data, box) {
+  if (!data) {
+    box.append(element("p", "Directional communication evidence unavailable in this snapshot.", "hint"));
+    return;
+  }
+  box.append(element("p", data.packets + " selected packets across all severities. Destination ports alone " +
+    "do not confirm protocols or established sessions. Section and interface numbers are capture-local.", "hint"));
+  table("Recorded communications", ["Source", "Destination", "Service port", "Section / interface",
+    "Packets", "Timed", "First seen (UTC)", "Last seen (UTC)"], data.flows, r => [
+    r.src, r.dst, r.port + "/" + r.transport, r.section == null ? "Unknown" : r.section + " / " + r.interface,
+    r.packets, r.timed_packets, r.first_seen, r.last_seen
+  ], box);
+}
+
 function renderWorkspace(command, data, artifacts = []) {
   const box = $("workspace");
   box.replaceChildren();
@@ -175,6 +190,8 @@ function renderWorkspace(command, data, artifacts = []) {
         [h.risk_severity, h.risk_score].filter(v => v != null).join(" / ") || "-",
         details("Inspect", h)]);
   }
+  if (command === "history" && "communications" in data) communicationTable(data.communications, box);
+  if (data.scan?.mode === "passive") communicationTable(data.scan.passive?.communications, box);
   const asset = (action, id, extra = {}) => prepare("assets", {
     site: data.site, "asset-action": action, "asset-id": id, ...extra
   });
@@ -216,8 +233,8 @@ function renderWorkspace(command, data, artifacts = []) {
         buttons({Decide: () => asset("disposition", data.id, {observation: data.observation,
           state: "reviewed", finding: r.finding, owner: r.decision?.owner || "", until: ""})})]);
   }
-  if (Array.isArray(data.snapshots)) table("Snapshots", ["Time", "Hosts", "High or critical", "Actions"], data.snapshots,
-    r => [r.timestamp, r.hosts, r.high_severity, snapshotActions(r.path)]);
+  if (Array.isArray(data.snapshots)) table("Snapshots", ["Time", "Hosts", "High or critical", "Communication rows", "Actions"], data.snapshots,
+    r => [r.timestamp, r.hosts, r.high_severity, r.communication_count ?? "Unavailable", snapshotActions(r.path)]);
   if (data.errors?.length) box.append(details("Errors (" + data.errors.length + ")", data.errors));
   if (Array.isArray(data.baselines)) table("Baselines", ["Name", "Status", "Actions"], data.baselines,
     r => [r.name, r.revoked ? "Revoked" : "Approved", command === "assets" ? buttons({

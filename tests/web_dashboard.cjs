@@ -92,6 +92,12 @@ async function test() {
   $("severity").onchange();
   assert.equal(find("explore-result","tbody")[0].children.length, 1);
   assert.equal(find("explore-result","img").length, 0);
+  const evidence = new Item("div");
+  context.communicationTable({packets:1, flows:[{src:"<img>", dst:"192.0.2.2", port:502, transport:"tcp",
+    section:0, interface:1, packets:1, timed_packets:0, first_seen:null, last_seen:null}]}, evidence);
+  const row = [...evidence.walk()].find(el => el.tag === "td");
+  assert.equal(row.children[0], "<img>");
+  assert.equal([...evidence.walk()].some(el => el.tag === "img"), false);
   let resume;
   const api = context.api;
   context.api = () => new Promise(resolve => { resume = resolve; });
