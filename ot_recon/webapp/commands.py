@@ -33,6 +33,8 @@ API_ONLY = {
     "tags": "port slot program db force",
 }
 CLI_ONLY = {"poc"}
+# Independent services have dedicated authenticated endpoints outside the job queue.
+SERVICES = {"monitor"}
 
 # Presentation constraints only. Existing API and CLI parsers keep their defaults.
 WORKLOAD_LIMITS = {
@@ -70,7 +72,7 @@ def actions(parser, command):
 
 def manifest():
     children = parsers(build_parser())
-    if set(children) != set(COMMANDS) | CLI_ONLY:
+    if set(children) != set(COMMANDS) | CLI_ONLY | SERVICES:
         raise ValueError("Classify each top-level command in webapp.commands")
     result = {}
     for name in COMMANDS:

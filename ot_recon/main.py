@@ -327,6 +327,12 @@ def register_commands(parser):
         help="Path to the newer snapshot (default: most recent in output/history/)"
     )
 
+    from ot_recon.core.monitor import DURATION, INTERVAL
+    monitor = subparsers.add_parser("monitor", help="Watch local network counters independently")
+    monitor.add_argument("--interface", help="Exact adapter name. Omit to list local adapters.")
+    monitor.add_argument("--interval", type=int, default=INTERVAL, help="Sampling interval in seconds (1-60)")
+    monitor.add_argument("--duration", type=int, default=DURATION, help="Seconds to monitor (0 until stopped)")
+
     storage_p = subparsers.add_parser("storage", help="Inspect storage, recover staging files or check backups")
     storage_p.add_argument("--operation", choices=maintenance.OPERATIONS, default="status", help="Storage action")
     storage_p.add_argument("--backup-id", help="Backup ID for restore verification")
@@ -577,6 +583,32 @@ def run_diff(args):
         generate_diff_report(data, data["baseline_timestamp"], data["latest_timestamp"])
 
 
+def run_monitor(args):
+    from ot_recon.core import monitor
+
+    def emit(row):
+        print(json.dumps(row), flush=True)
+
+    try:
+        if args.interface is None:
+            emit({"interfaces": sorted(monitor.counters())})
+            return
+        session = monitor.Session(args.interface, args.interval, args.duration)
+        emit(session.snapshot())
+        try:
+            session.run(emit)
+        except KeyboardInterrupt:
+            session.stop.set()
+        summary = session.snapshot()
+        summary.pop("samples")
+        emit(summary)
+        if summary["error"]:
+            raise SystemExit(1)
+    except monitor.MonitorError as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(1) from exc
+
+
 def run_storage(args):
     _console_job("storage", args)
 
@@ -753,7 +785,7 @@ def main():
     args = parser.parse_args()
 
     # Machine-readable drift output stays byte-clean for pipes and CI.
-    if args.command not in ("assets", "review", "evidence", "storage") and not (args.command == "drift" and args.format in ("json", "csv")):
+    if args.command not in ("assets", "review", "evidence", "storage", "monitor") and not (args.command == "drift" and args.format in ("json", "csv")):
         banner()
 
     if args.command == "scan":
@@ -770,6 +802,8 @@ def main():
         run_drift(args)
     elif args.command == "diff":
         run_diff(args)
+    elif args.command == "monitor":
+        run_monitor(args)
     elif args.command == "storage":
         run_storage(args)
     elif args.command == "history":

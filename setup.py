@@ -31,6 +31,7 @@ setup(
         "tags": ["pycomm3>=1.2.14"],
         # Optional localhost web UI (`ot-recon-web`).
         "web": ["flask>=3.0"],
+        "monitor": ["psutil>=5.9"],
     },
     entry_points={
         'console_scripts': [
