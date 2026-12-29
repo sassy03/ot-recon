@@ -92,6 +92,7 @@ function paintFindings(rows, site) {
   }
   const filters = [["Asset", findingAsset], ["Severity", findingSeverity], ["Verification", findingReview],
     ["Evidence", r => r.completeness]];
+  if (rows.some(r => r.detail?.cve)) filters.push(["Advisory metadata", r => r.advisory_quality || "Unrecorded"]);
   if (site) filters.push(["Remediation", r => workLabels[r.work_state]], ["Acceptance", r => acceptanceLabels[r.acceptance_state]],
     ["Owner", findingOwner], ["Deadline", r => r.overdue ? "Overdue" : r.work?.due ? "Scheduled" : "No deadline"],
     ["Observation", r => r.present ? "Present" : "Previously observed"]);
@@ -151,6 +152,12 @@ function openFinding(row, mode) {
   context.append(element("p", [row.snapshot, row.ip, findingSeverity(row), findingReview(row)].join(" · ")),
     element("p", row.detail.recommendation || "No recommendation recorded."),
     details("Finding evidence", row.detail));
+  if (row.advisory_lines?.length) {
+    const sources = element("section");
+    sources.append(element("h3", "Advisory evidence"));
+    for (const line of row.advisory_lines) sources.append(element("p", line));
+    context.append(sources);
+  }
   if (technical) context.append(details("Technical decisions and inherited evidence", technical));
   if (row.asset) {
     context.append(element("p", "Last observed #" + row.last_observed + " · Current observation #" + row.observation +

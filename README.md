@@ -85,6 +85,15 @@ cache decision, configured lifetime and entry age at lookup where recorded.
 An empty or incomplete response leaves advisory coverage inconclusive.
 See the [CVE source guide](docs/DOCUMENTATION.md#cve-correlation-architecture).
 
+### Advisory evidence
+
+In **Findings**, filter by **Advisory metadata** and open an occurrence.
+The panel and engineering report distinguish local and NVD sources,
+publication, modification and retrieval times, missing evidence and the
+last eight revisions observed in the product cache. A repeated local
+and NVD match retains both sources on one finding. Metadata completeness
+cannot establish applicability. See [advisory history](docs/DOCUMENTATION.md#advisory-source-quality-and-revisions).
+
 ### Read-only SNMP monitoring inventory
 
 The optional scan argument `--snmp-inventory FILE` reads a vendor-independent

@@ -5,7 +5,7 @@ import sqlite3
 from collections import defaultdict
 from contextlib import closing
 
-from . import assets, dispositions, evidence, history, remediation, report_context
+from . import advisories, assets, dispositions, evidence, history, remediation, report_context
 from .coverage import finding_for_display
 
 
@@ -34,6 +34,7 @@ def _reviews(snapshot, name, warnings):
                 continue
             yield dict(ip=host.get("ip"), snapshot=name, technical=rows.get((h, i)),
                        completeness=_quality(view["assets"][h]), detail=finding_for_display(item),
+                       advisory_lines=list(advisories.lines(item)), advisory_quality=advisories.quality(item),
                        finding=remediation.key(item))
 
 
@@ -75,6 +76,8 @@ def asset_rows(register, sources, retired):
                    observation=register["observation"], criticality=register["criticality"],
                    ip=obs["ip"], snapshot=obs["source"], technical=None, completeness="unknown")
         row["detail"] = finding_for_display(row["detail"])
+        row["advisory_quality"] = advisories.quality(row["detail"])
+        row["advisory_lines"] = list(advisories.lines(row["detail"]))
         yield row
 
 

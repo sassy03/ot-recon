@@ -37,7 +37,7 @@ def assessment(scan, config):
                 "deep_inspection", "udp_scanned", "cve_live", "scope", "excluded", "exclude_self")}
     policy = {key: config.get(key) or default for key, default in (("zones", {}), ("conduits", []))}
     rules = [Path(__file__).with_name(name + ".py") for name in
-             ("risk", "cve", "applicability", "classifier", "coverage", "zones")]
+             ("risk", "cve", "advisories", "applicability", "classifier", "coverage", "zones")]
     knowledge = [paths.CVE_DB_YAML, paths.KEV_YAML, paths.PORTS_YAML]
 
     def files(items):

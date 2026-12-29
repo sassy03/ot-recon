@@ -20,7 +20,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from ot_recon.core import applicability, assurance, components, dispositions, iec62443, quality, storage
+from ot_recon.core import advisories, applicability, assurance, components, dispositions, iec62443, quality, storage
 from ot_recon.core.coverage import cve_lines, cve_source, finding_for_display, nvd_basis
 from ot_recon.core.identity import source_label
 from ot_recon.core.report_style import CSS
@@ -976,6 +976,10 @@ def _render_finding(f, row=None):
         refs.append(_link(f["advisory"], "advisory"))
     if refs:
         out.append(f'<div class="small">Reference: {" &middot; ".join(refs)}</div>')
+    sources = list(advisories.lines(f))
+    if sources:
+        out.append('<div class="small"><b>Advisory evidence</b>' +
+                   "".join(f"<div>{_e(line)}</div>" for line in sources) + "</div>")
     out.append("</div>")
     return "".join(out)
 
@@ -1563,6 +1567,12 @@ def render_executive_html(data, scan_ctx=None, diff=None, previous_timestamp=Non
     evidence = ['<h2>Evidence and operator review</h2>',
                 f'<p>Asset coverage &middot; {coverage["full"]} full &middot; {gaps} partial or limited '
                 f'&middot; {coverage["unknown"]} unknown &middot; {coverage["n/a"]} not applicable</p>']
+    sources = [advisories.quality(r) for host in data for r in host.get("risks") or [] if r.get("cve")]
+    if sources:
+        evidence.append(f'<p>CVE finding occurrences &middot; {len(sources)} total &middot; '
+                        f'{sources.count("Source limitations")} with source limitations &middot; '
+                        f'{sources.count("Unrecorded")} without advisory metadata. '
+                        'Metadata alone cannot establish applicability.</p>')
     if review["gaps"]:
         evidence.append(f'<p>Assessment-wide evidence gaps &middot; {len(review["gaps"])}</p>')
     if not review["scan_coverage_recorded"]:

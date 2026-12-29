@@ -16,7 +16,7 @@ import time
 import yaml
 
 from ot_recon.core.paths import CVE_DB_YAML, KEV_YAML
-from ot_recon.core import nvd_client, cve_cache
+from ot_recon.core import advisories, nvd_client, cve_cache
 from ot_recon.core.nvd_client import CandidatePage
 
 
@@ -318,6 +318,7 @@ def _correlate_local(host):
             "severity": severity,
             "cve": ", ".join(cve_ids),
             "advisory": advisory_url,
+            "advisory_evidence": [advisories.local(entry)],
             "impact": entry.get("severity", "Medium"),
             "likelihood": likelihood,
             "recommendation": recommendation,
@@ -391,7 +392,7 @@ def _lookup_error(exc):
     return "NVD request failed"
 
 
-def _correlate_live(host, cve_config, known_cve_ids, verbose=False):
+def _correlate_live(host, cve_config, known_cve_ids, verbose=False, *, local_findings=()):
     """Supplement local findings with a live NVD lookup, cache-first.
     Never raises - any failure (no internet, timeout, bad response, rate
     limit) is caught and treated as "no live data this run"."""
@@ -471,6 +472,9 @@ def _correlate_live(host, cve_config, known_cve_ids, verbose=False):
     for r in raw_results:
         if r["id"] in known_cve_ids:
             status["duplicates"] += 1
+            for local in local_findings:
+                if r["id"] in _collect_known_cve_ids([local]):
+                    local["advisory_evidence"].append(advisories.nvd(r, status))
             continue  # already covered by a curated local_db entry
 
         fw_match = _firmware_in_nvd_ranges(firmware, r.get("version_ranges"))
@@ -501,6 +505,7 @@ def _correlate_live(host, cve_config, known_cve_ids, verbose=False):
             "severity": severity,
             "cve": r["id"],
             "advisory": r.get("advisory"),
+            "advisory_evidence": [advisories.nvd(r, status)],
             "impact": severity,
             "likelihood": likelihood,
             "recommendation": recommendation,
@@ -554,7 +559,7 @@ def _correlate_chassis_modules(host, cve_config, known_cve_ids, verbose=False):
         mod_live = []
         if live_enabled:
             mod_known = seen_cves | _collect_known_cve_ids(mod_local)
-            mod_live = _correlate_live(mod_host, cve_config, mod_known, verbose=verbose)
+            mod_live = _correlate_live(mod_host, cve_config, mod_known, verbose=verbose, local_findings=mod_local)
 
         host["cve_status"].setdefault("modules", []).append(
             {"slot": slot, **mod_host["cve_status"]})
@@ -589,7 +594,7 @@ def correlate(host, cve_config=None, verbose=False):
         live_findings = []
     else:
         known_ids = _collect_known_cve_ids(local_findings)
-        live_findings = _correlate_live(host, cve_config, known_ids, verbose=verbose)
+        live_findings = _correlate_live(host, cve_config, known_ids, verbose=verbose, local_findings=local_findings)
 
     all_top = local_findings + live_findings
     chassis_findings = _correlate_chassis_modules(

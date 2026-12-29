@@ -12,6 +12,7 @@ from tempfile import NamedTemporaryFile
 import time
 
 from ot_recon.core.nvd_client import CandidatePage
+from . import advisories
 from ot_recon.core.paths import CVE_CACHE_JSON
 
 DEFAULT_TTL_DAYS = 7
@@ -102,6 +103,11 @@ def set_cached(vendor, model, results, cache=None, *, fetched_at=None):
 
     owns_cache = cache is None
     cache = cache if cache is not None else load_cache()
+
+    if fetched_at is not None:
+        old = cache.get(_cache_key(vendor, model))
+        prior = old.get("results") if isinstance(old, dict) else None
+        advisories.observe(results, prior if isinstance(prior, list) else [], utc_stamp(fetched_at))
 
     cache[_cache_key(vendor, model)] = {
         "vendor": vendor,

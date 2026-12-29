@@ -23,6 +23,8 @@
 import re
 import time
 
+from . import advisories
+
 
 NVD_BASE_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 
@@ -264,6 +266,7 @@ def query_nvd(vendor, model, api_key=None, timeout=30, max_results=20):
 
         results.append({
             "id": cve_id,
+            "metadata": advisories.metadata(cve_obj),
             "title": description_text[:300] if description_text else cve_id,
             "severity": severity,
             "cvss_score": cvss_score,

@@ -4,7 +4,7 @@ from collections import Counter
 from dataclasses import dataclass
 import ipaddress
 
-from . import components, evidence, history, identity, instants, reconciliation, vendors
+from . import advisories, components, evidence, history, identity, instants, reconciliation, vendors
 
 
 def _key(risk):
@@ -36,6 +36,8 @@ def _host_basis(scan, host):
     coverage = host.get("coverage") or {}
     capture = ((scan.get("passive") or {}).get("quality") or {}).get("warnings")
     checks = sorted((c.get("check", ""), c.get("status", "")) for c in coverage.get("checks") or [])
+    if any(isinstance(r, dict) and r.get("advisory_evidence") for r in host.get("risks") or []):
+        checks = sorted((label.replace("(cached NVD)", "(live NVD)"), state) for label, state in checks)
     fields = {f: identity.normalized(f, host.get(f)) for f in identity.FIELDS}
     basis = {
         "assessment settings, rules or policy": [scan.get("assessment"), scan.get("site_configuration")],
@@ -69,7 +71,7 @@ def _finding_basis(host, risk, index):
     ports = set(risk.get("related_ports") or [])
     services = [service for field in ("services", "ot_ports") for service in host.get(field) or []
                 if isinstance(service, dict) and service.get("port") in ports]
-    return {"finding evidence": evidence.digest(risk),
+    return {"finding evidence": evidence.digest(advisories.review_basis(risk)),
             "related services": evidence.digest(_stable(services)),
             "applicability": evidence.digest(_stable(matches)),
             "scoring basis": evidence.digest(scoring)}

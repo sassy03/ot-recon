@@ -631,6 +631,63 @@ Use finding `retrieval` (`local`, `live`, `cached`) for provenance.
 For compatibility, `source` remains `local_db` or `nvd_live`. Historical
 NVD findings without retrieval metadata have uncertain freshness.
 
+#### Advisory source quality and revisions
+
+Open **Findings**, filter by **Advisory metadata**, then inspect the occurrence.
+The snapshot and site views share the same saved evidence. The executive
+brief counts CVE finding occurrences with limitations or unrecorded metadata.
+The engineering report and console show details. JSON keeps
+`risks[].advisory_evidence` and CSV adds a JSON column of that name when
+present. Legacy snapshots remain readable without invented source dates.
+
+- **Metadata present** means no tracked metadata gaps were detected.
+  **Source limitations** flags missing, inconsistent or invalid fields,
+  missing history or provider statuses requiring review. **Unrecorded**
+  indicates that the CVE finding lacks a source record. None of these
+  labels establishes authenticity, applicability, patch availability or
+  the current state of an upstream advisory.
+- For NVD, the source identifier and provider status describe the CVE
+  record. The reference host is taken from the retained advisory URL.
+  Publication and modification dates describe the NVD record. They may
+  differ from the vendor bulletin. UTC is assumed for timestamps without
+  an offset. Local rules can supply date-only values. Missing dates stay
+  unknown. Retrieval time and cache age are frozen at lookup. These do
+  not indicate the age of the underlying vulnerability.
+- The existing product cache retains up to eight consecutive distinct
+  observations per retained CVE. A fingerprint covers the retained title,
+  severity, CVSS score, reference, version ranges, CPE criteria, identifier
+  and source metadata. A new observation lists changed fields and its
+  first observed time. Identical refreshes preserve the previous history.
+  Regressing provider dates are flagged. The digest identifies the observed
+  fields and cannot authenticate the publisher.
+- Observed revisions are a partial history. Cache removal, a changed product
+  key, a failed cache write or a CVE missing from a subsequent page can
+  interrupt continuity. Previous snapshots retain their own history.
+  No additional provider requests are made. A duplicate NVD match for
+  the same local subject contributes provenance without a second finding.
+  Material source changes affect disposition carry-forward. A new fetch
+  time or changed cache age alone does not.
+
+A local entry in `data/cve_db.yaml` may include the following optional
+metadata. This example is fictional. Use verified publisher dates and
+keep declared revisions oldest first. The latest eight are retained.
+
+```yaml
+advisory_metadata:
+  publisher: Example Product Security
+  published: "2025-01-01"
+  lastModified: "2025-03-01"
+  reviewed: "2025-03-04"
+  revision: "2"
+  history:
+    - {revision: "1", modified: "2025-01-01"}
+    - {revision: "2", modified: "2025-03-01"}
+```
+
+The review date records a local curator check. It is independent of an
+operator disposition. Existing local records without these fields report
+limitations. The application does not infer them from file timestamps.
+
 ---
 
 ## 8. Audit-Grade HTML Assessment Reporting & Visual Chassis

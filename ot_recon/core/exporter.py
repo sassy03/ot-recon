@@ -112,6 +112,10 @@ def export_csv(data, path):
     if include_scores:
         fieldnames.extend(("score_model", "review_peak", "review_count", "legacy_score"))
 
+    include_advisories = any(r.get("advisory_evidence") for host in sorted_hosts for r in host.get("risks") or [])
+    if include_advisories:
+        fieldnames.append("advisory_evidence")
+
     include_cve = any("cve_status" in host for host in sorted_hosts)
     if include_cve:
         fieldnames.extend(("cve_retrieval", "cve_status"))
@@ -186,6 +190,8 @@ def export_csv(data, path):
                 writer.writerow({
                     **base_row,
                     **({"cve_retrieval": r.get("retrieval", "")} if include_cve else {}),
+                    **({"advisory_evidence": json.dumps(r.get("advisory_evidence", []),
+                                                        separators=(",", ":"))} if include_advisories else {}),
                     "finding_severity": r.get("severity", ""),
                     "finding": r.get("finding", ""),
                     "remediation_priority": r.get("remediation_priority", ""),
