@@ -49,7 +49,8 @@ def test_fully_assessed_host_has_no_gaps():
         },
         protection_level="Level 2 (Write Protection)",
         cve_status={"local": {"state": "evaluated", "rules": 4, "matched": 0},
-                    "live": {"state": "queried", "results": 0}},
+                    "live": {"state": "queried", "results": 1, "added": 0, "outside_range": 1,
+                             "page": {"received": 1, "total": 1, "filtered": 0}}},
     )
     cov = coverage.build_host_coverage(host, _ctx())
     assert cov["status"] == "full" and cov["gaps"] == []

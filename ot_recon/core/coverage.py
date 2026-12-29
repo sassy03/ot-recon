@@ -113,12 +113,23 @@ def nvd_summary(data):
         for _, subject in _subjects(host):
             live = subject.get("live", {})
             states[live.get("state", "unknown")] += 1
+            if live.get("state") in ("queried", "cache_hit"):
+                issue = _nvd_limitation(live)
+                if issue:
+                    states[issue[0]] += 1
             states["added"] += live.get("added", 0)
             states["write_errors"] += int(bool(live.get("cache_write_failed")))
-    return (f"NVD outcomes by host or module: {states['queried']} live, "
-            f"{states['cache_hit']} cached, {states['failed']} failed, "
-            f"{states['skipped']} skipped, {states['unknown']} unrecorded, "
-            f"{states['added']} new findings from NVD, {states['write_errors']} cache write errors.")
+    summary = (
+        f"NVD outcomes by host or module: {states['queried']} live, "
+        f"{states['cache_hit']} cached, {states['failed']} failed, "
+        f"{states['skipped']} skipped, {states['unknown']} unrecorded, "
+        f"{states['added']} new findings from NVD, {states['write_errors']} cache write errors."
+    )
+    if any(states[k] for k in ("partial", "unknown_total", "empty", "filtered")):
+        summary += (f" Inconclusive NVD lookups by host or module: {states['partial']} partial, "
+                    f"{states['unknown_total']} unknown total, {states['empty']} empty, "
+                    f"{states['filtered']} fully filtered.")
+    return summary
 
 
 def finding_for_display(finding):
@@ -159,6 +170,21 @@ def _page_counts(live):
     if total is not None and (type(total) is not int or total < received):
         return None
     return received, total, received - retained
+
+
+def _nvd_limitation(live):
+    """One reason per successful retrieval, prioritizing incomplete provider data."""
+    counts = _page_counts(live)
+    if not counts or counts[1] is None:
+        return "unknown_total", "NVD response completeness unknown. Provider counts unavailable."
+    received, total, filtered = counts
+    if received < total:
+        return "partial", f"Partial NVD response. Received {received} of {total} records."
+    if not received:
+        return "empty", "NVD returned no records for this keyword search."
+    if filtered == received:
+        return "filtered", f"All {received} NVD records were filtered before correlation."
+    return None
 
 
 def cve_lines(host):
@@ -370,12 +396,15 @@ def build_host_coverage(host, scan_ctx=None):
         if state in ("queried", "cache_hit"):
             label = "cached NVD" if state == "cache_hit" else "live NVD"
             counts = _page_counts(live)
-            partial = counts and counts[1] is not None and counts[1] > counts[0]
-            if partial:
-                gaps.append(prefix + f"Partial NVD response. Received {counts[0]} of {counts[1]} records.")
+            issue = _nvd_limitation(live)
+            if issue:
+                gaps.append(prefix + issue[1])
+            detail = f"{live.get('results', 'unknown')} candidate(s)"
+            if counts:
+                detail += f", {counts[0]} received, {counts[2]} filtered"
             checks.append({"check": prefix + f"CVE correlation ({label})",
-                           "status": "inconclusive" if partial else "completed",
-                           "detail": f"{live.get('results', 'unknown')} candidate(s)"})
+                           "status": "inconclusive" if issue else "completed",
+                           "detail": detail})
             if live.get("cache_write_failed"):
                 gaps.append(prefix + "NVD cache write failed. Live results were retained.")
         elif state == "failed":

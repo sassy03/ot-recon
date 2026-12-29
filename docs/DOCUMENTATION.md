@@ -593,7 +593,18 @@ data is absent. This is incomplete coverage. Candidates require review.
 
 **Reading the outputs**
 
-Job logs count host and module outcomes. JSON records `cve_status.local`,
+Job logs count host and module outcomes. A successful live or cached
+retrieval can still yield an inconclusive coverage check. The summary
+counts each such lookup once, in priority order. Unknown totals include
+legacy entries without usable page metadata. Partial responses have fewer
+records than the provider reported. Empty means the provider reported zero
+records for this query. Fully filtered means every returned record was
+discarded before correlation. These outcomes add coverage gaps without
+changing finding severity or adding findings. A completed check covers
+only the recorded keyword query. Zero new findings can also mean that
+retained candidates were duplicates or outside the recorded firmware ranges.
+
+JSON records `cve_status.local`,
 `cve_status.live` and optional `cve_status.modules`. Live states include
 `queried`, `cache_hit`, `disabled`, `skipped` and `failed`. On success,
 `results` counts candidates after client filtering. `added`, `duplicates`

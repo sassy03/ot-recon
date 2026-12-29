@@ -135,6 +135,11 @@ def test_zero_retained_preserves_page_counts_in_cache(transport, filtered):
         assert status["page"] == dict(total=len(rows), received=len(rows), filtered=len(rows))
         lines = " ".join(coverage.cve_lines(sample))
         assert f"{len(rows)} filtered" in lines and "No retained candidates" in lines
+        reason = "filtered before correlation" if filtered else "no records for this keyword search"
+        view = coverage.build_host_coverage(sample)
+        assert any(reason in gap for gap in view["gaps"])
+        assert any(c["status"] == "inconclusive" and "NVD" in c["check"] for c in view["checks"])
+        assert ("1 fully filtered" if filtered else "1 empty") in coverage.nvd_summary([sample])
     transport.assert_called_once()
 
 
@@ -165,4 +170,19 @@ def test_cache_without_valid_counts_does_not_invent_empty_response(transport):
         cve.correlate(sample, {"live_lookup": True})
         assert "page" not in sample["cve_status"]["live"]
         assert "Cannot distinguish empty from filtered" in " ".join(coverage.cve_lines(sample))
+        assert "1 unknown total" in coverage.nvd_summary([sample])
     transport.assert_not_called()
+
+
+def test_inconclusive_module_summary_prioritizes_incomplete_pages():
+    from ot_recon.core import coverage
+
+    modules = [
+        dict(slot=2, live=dict(state="queried", results=0, page=dict(received=1, total=4))),
+        dict(slot=3, live=dict(state="cache_hit", results=1, page=dict(received=1, total=None))),
+    ]
+    sample = dict(host(), cve_status=dict(modules=modules))
+    assert "1 partial, 1 unknown total, 0 empty, 0 fully filtered" in coverage.nvd_summary([sample])
+    gaps = coverage.build_host_coverage(sample)["gaps"]
+    assert any("Slot 2 / Partial NVD response" in g for g in gaps)
+    assert any("Slot 3 / NVD response completeness unknown" in g for g in gaps)
