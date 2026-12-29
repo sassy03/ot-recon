@@ -16,7 +16,7 @@ def recorded():
     flows = [row, dict(row, interface=1), dict(row, src=row["dst"], dst=row["src"])]
     communications = dict(version=1, selection="service_destination", flows=flows, packets=12)
     meta = dict(mode="passive", target="private path", passive=dict(
-        communications=communications, quality={"warnings": ["Short capture"]}))
+        communications=communications, protocols={"Modbus": 1}, quality={"warnings": ["Short capture"]}))
     return history.save_snapshot([
         dict(ip=row["src"], vendor="</script><img src=x>", serial_number="private serial"),
         dict(ip=row["src"], vendor="Conflicting"), dict(ip="192.0.2.9", vendor="Unrelated")
@@ -34,6 +34,8 @@ def test_standalone_export_and_artifact_registration(recorded, monkeypatch):
     data = json.loads(html.split('id="evidence">')[1].split('</script>')[0])
     assert data == topology.project(history.load_current_snapshot(recorded), recorded.name)
     assert data["warnings"] == ["Short capture"]
+    assert data["protocol_hosts"] == {"Modbus": 1}
+    assert "communicationStats" in html
     assert len(data["inventory"]["192.0.2.1"]) == 2
     assert "192.0.2.2" not in data["inventory"]
     assert len(data["communications"]["flows"]) == 3
@@ -79,3 +81,26 @@ def test_dashboard_requires_token_and_managed_source(recorded):
     assert response.json == topology.project(history.load_current_snapshot(recorded), recorded.name)
     recorded.write_text("{}")
     assert client.get(url, headers=auth, query_string={"name": recorded.name}).status_code == 422
+
+
+@pytest.mark.parametrize("value", [None, [], {"x": True}, {"x": -1}, {"x": "2"}, {" ": 1}])
+def test_protocol_labels_do_not_fall_back_to_service_ports(recorded, value):
+    snap = history.load_current_snapshot(recorded)
+    snap["scan"]["passive"]["protocols"] = value
+    data = topology.project(snap, recorded.name)
+    assert data["protocol_hosts"] is None
+    assert len(data["communications"]["flows"]) == 3
+
+
+def test_protocol_labels_shared_with_cli_and_escaped(recorded, tmp_path, monkeypatch, capsys):
+    snap = history.load_current_snapshot(recorded)
+    counts = {"</script><img src=x>": 1, "Modbus": 1}
+    snap["scan"]["passive"]["protocols"] = counts
+    recorded.write_text(json.dumps(snap))
+    capsys.readouterr()
+    monkeypatch.setattr(sys, "argv", ["ot-recon", "history", "--communications", str(recorded)])
+    main.main()
+    assert json.loads(capsys.readouterr().out)["protocol_hosts"] == counts
+    target = tmp_path / "offline.html"
+    topology.export(snap, recorded.name, target)
+    assert "<img src=x>" not in target.read_text(encoding="utf-8")

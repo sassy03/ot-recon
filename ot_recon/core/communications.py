@@ -49,6 +49,20 @@ def recorded(scan):
     return passive.get("communications") if isinstance(passive, dict) else None
 
 
+def protocol_counts(scan):
+    """Capture-wide host counts from the passive summary, independent of service rows."""
+    if not scan or scan.get("mode") != "passive":
+        return None
+    passive = scan.get("passive")
+    counts = passive.get("protocols") if isinstance(passive, dict) else None
+    if not isinstance(counts, dict) or any(
+        not isinstance(label, str) or not label.strip() or type(n) is not int or n < 0
+        for label, n in counts.items()
+    ):
+        return None
+    return dict(counts)
+
+
 def projection(scan):
     """Allowlist the public fields. Keep extensions in the original snapshot."""
     data = recorded(scan)

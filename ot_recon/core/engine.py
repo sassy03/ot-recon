@@ -1041,6 +1041,7 @@ def history_job(args, job):
         scan = snap.get("scan") or {}
         data = {"snapshot": path.name, "snapshot_id": snap["snapshot_id"], "mode": scan.get("mode"),
                 "communication_count": snap["communication_count"],
+                "protocol_hosts": communications.protocol_counts(scan),
                 "communications": communications.projection(scan)}
         return JobResult(command="history", data=data, output_format="json")
     if source is not None or out is not None:

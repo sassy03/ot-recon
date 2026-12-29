@@ -15,7 +15,7 @@ def project(snapshot, name):
     scan = snapshot.get("scan") or {}
     recorded = communications.projection(scan)
     result = dict(snapshot=name, snapshot_id=snapshot["snapshot_id"], communications=recorded,
-                  inventory={}, warnings=[])
+                  inventory={}, warnings=[], protocol_hosts=communications.protocol_counts(scan))
     if recorded is None:
         return result
     quality = scan["passive"].get("quality") or {}
