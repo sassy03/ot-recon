@@ -92,7 +92,10 @@ function paintFindings(rows, site) {
   }
   const filters = [["Asset", findingAsset], ["Severity", findingSeverity], ["Verification", findingReview],
     ["Evidence", r => r.completeness]];
-  if (rows.some(r => r.detail?.cve)) filters.push(["Advisory metadata", r => r.advisory_quality || "Unrecorded"]);
+  if (rows.some(r => r.detail?.cve)) {
+    filters.push(["Applicability evidence", r => r.applicability_confidence || (r.detail?.cve ? "unrecorded" : "Not applicable")],
+      ["Advisory metadata", r => r.advisory_quality || "Unrecorded"]);
+  }
   if (site) filters.push(["Remediation", r => workLabels[r.work_state]], ["Acceptance", r => acceptanceLabels[r.acceptance_state]],
     ["Owner", findingOwner], ["Deadline", r => r.overdue ? "Overdue" : r.work?.due ? "Scheduled" : "No deadline"],
     ["Observation", r => r.present ? "Present" : "Previously observed"]);
@@ -152,6 +155,12 @@ function openFinding(row, mode) {
   context.append(element("p", [row.snapshot, row.ip, findingSeverity(row), findingReview(row)].join(" · ")),
     element("p", row.detail.recommendation || "No recommendation recorded."),
     details("Finding evidence", row.detail));
+  if (row.applicability_lines?.length) {
+    const section = element("section");
+    section.append(element("h3", "CVE applicability"));
+    for (const line of row.applicability_lines) section.append(element("p", line));
+    context.append(section);
+  }
   if (row.advisory_lines?.length) {
     const sources = element("section");
     sources.append(element("h3", "Advisory evidence"));

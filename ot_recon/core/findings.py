@@ -5,7 +5,7 @@ import sqlite3
 from collections import defaultdict
 from contextlib import closing
 
-from . import advisories, assets, dispositions, evidence, history, remediation, report_context
+from . import advisories, assets, cve_evidence, dispositions, evidence, history, remediation, report_context
 from .coverage import finding_for_display
 
 
@@ -15,6 +15,12 @@ def _quality(asset):
     if asset["gaps"] or asset["coverage"] in ("limited", "partial"):
         return "incomplete"
     return "complete" if asset["coverage"] == "full" else "unknown"
+
+
+def _confidence(host, item):
+    detail = cve_evidence.view(host, item)
+    return dict(applicability_confidence=detail["confidence"] if detail else None,
+                applicability_lines=cve_evidence.lines(detail))
 
 
 def _reviews(snapshot, name, warnings):
@@ -35,7 +41,7 @@ def _reviews(snapshot, name, warnings):
             yield dict(ip=host.get("ip"), snapshot=name, technical=rows.get((h, i)),
                        completeness=_quality(view["assets"][h]), detail=finding_for_display(item),
                        advisory_lines=list(advisories.lines(item)), advisory_quality=advisories.quality(item),
-                       finding=remediation.key(item))
+                       finding=remediation.key(item), **_confidence(host, item))
 
 
 def snapshot_view(snapshot, name):
@@ -75,6 +81,7 @@ def asset_rows(register, sources, retired):
         row = dict(finding, site=register["site"], asset=register["id"], retired=retired,
                    observation=register["observation"], criticality=register["criticality"],
                    ip=obs["ip"], snapshot=obs["source"], technical=None, completeness="unknown")
+        row.update(_confidence({}, row["detail"]))
         row["detail"] = finding_for_display(row["detail"])
         row["advisory_quality"] = advisories.quality(row["detail"])
         row["advisory_lines"] = list(advisories.lines(row["detail"]))

@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
 
-from . import carryforward, evidence, history, quality, runner
+from . import carryforward, cve_evidence, evidence, history, quality, runner
 from .coverage import finding_for_display
 from .paths import OUTPUT_DIR
 
@@ -39,7 +39,8 @@ def _findings(snapshot, scope):
                        ip=_label(host.get("ip")), finding=_label(display.get("finding")), rule=rule,
                        cve=_label(risk.get("cve")), slot=_label(risk.get("slot")),
                        severity=_label(risk.get("severity")), detection=_label(display.get("detection")),
-                       recommendation=_label(display.get("recommendation")), history=[])
+                       recommendation=_label(display.get("recommendation")), history=[],
+                       applicability_lines=cve_evidence.lines(cve_evidence.view(host, risk)))
 
 
 def _check_database():

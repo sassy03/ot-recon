@@ -20,7 +20,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from ot_recon.core import advisories, applicability, assurance, components, dispositions, iec62443, quality, storage
+from ot_recon.core import advisories, applicability, assurance, components, cve_evidence, dispositions, iec62443, quality, storage
 from ot_recon.core.coverage import cve_lines, cve_source, finding_for_display, nvd_basis
 from ot_recon.core.identity import source_label
 from ot_recon.core.report_style import CSS
@@ -947,7 +947,8 @@ def _section_coverage(data, ctx):
     return "".join(out)
 
 
-def _render_finding(f, row=None):
+def _render_finding(f, row=None, host=None):
+    detail = cve_evidence.view(host or {}, f)
     basis = nvd_basis(f)
     f = finding_for_display(f)
     sev = f.get("severity", "Info")
@@ -976,6 +977,8 @@ def _render_finding(f, row=None):
         refs.append(_link(f["advisory"], "advisory"))
     if refs:
         out.append(f'<div class="small">Reference: {" &middot; ".join(refs)}</div>')
+    if detail:
+        out.append('<div class="small">' + "<br>".join(_e(line) for line in cve_evidence.lines(detail)) + "</div>")
     sources = list(advisories.lines(f))
     if sources:
         out.append('<div class="small"><b>Advisory evidence</b>' +
@@ -1224,7 +1227,7 @@ def _render_host(h, decisions=None):
         SEVERITY_ORDER.index(pair[1]["severity"]) if pair[1].get("severity") in SEVERITY_ORDER else 99))
     if findings:
         out.append("<h3>Findings</h3>" + "".join(
-            _render_finding(f, (decisions or {}).get(index)) for index, f in findings))
+            _render_finding(f, (decisions or {}).get(index), h) for index, f in findings))
     else:
         out.append('<p class="muted">No findings were raised for this host'
                    + (" - but see its coverage gaps below." if cov.get("gaps") else ".") + "</p>")
@@ -1236,18 +1239,21 @@ def _render_host(h, decisions=None):
                    'rules. A confirmed rule match alone does not establish exploitability or feature access.</p>')
         out.append('<table class="data"><tr><th>CVE</th><th>Recorded verdict</th>'
                    '<th>Evidence scope</th><th>Recorded checks</th></tr>')
+        subject = cve_evidence.context(h)
         for item in app_items:
             v = item.get("status", "unknown")
-            basis = applicability.rule_basis(item, h.get("identity_conflicts"))
+            basis = applicability.rule_basis(item, subject[0])
+            explanation = cve_evidence.rule(item, *subject)
+            detail = "<br>".join(_e(line) for line in cve_evidence.lines(explanation))
             pcs = " &middot; ".join(
                 f'{_e(pc.get("name"))}: <b>{_e(pc.get("result"))}</b>'
-                for pc in (item.get("preconditions") or [])
+                for pc in (item.get("preconditions") or []) if isinstance(pc, dict)
             )
             out.append(
                 f'<tr><td>{_cve_links(item.get("cve"))}</td>'
                 f'<td>{_badge(v, "det")}<br><span class="small">Rule confidence: '
                 f'{_e(item.get("confidence") or "-")}</span></td>'
-                f'<td>{_e(basis)}</td><td class="small">{pcs or "-"}</td></tr>'
+                f'<td>{_e(basis)}<br>{detail}</td><td class="small">{pcs or "-"}</td></tr>'
             )
         out.append("</table>")
 
@@ -1569,6 +1575,11 @@ def render_executive_html(data, scan_ctx=None, diff=None, previous_timestamp=Non
                 f'&middot; {coverage["unknown"]} unknown &middot; {coverage["n/a"]} not applicable</p>']
     sources = [advisories.quality(r) for host in data for r in host.get("risks") or [] if r.get("cve")]
     if sources:
+        levels = [cve_evidence.view(host, r)["confidence"] for host in data
+                  for r in host.get("risks") or [] if r.get("cve")]
+        counts_by_level = " &middot; ".join(f"{levels.count(k)} {k}" for k in cve_evidence.LEVELS)
+        evidence.append(f'<p>Applicability evidence &middot; {counts_by_level}. '
+                        'Support describes recorded rule checks alone.</p>')
         evidence.append(f'<p>CVE finding occurrences &middot; {len(sources)} total &middot; '
                         f'{sources.count("Source limitations")} with source limitations &middot; '
                         f'{sources.count("Unrecorded")} without advisory metadata. '

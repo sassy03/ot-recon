@@ -9,7 +9,7 @@ import csv
 import json
 from datetime import datetime, timezone
 
-from ot_recon.core import components, iec62443, storage
+from ot_recon.core import components, cve_evidence, iec62443, storage
 
 
 def _now_iso():
@@ -112,6 +112,10 @@ def export_csv(data, path):
     if include_scores:
         fieldnames.extend(("score_model", "review_peak", "review_count", "legacy_score"))
 
+    include_confidence = any(r.get("cve") for host in sorted_hosts for r in host.get("risks") or [])
+    if include_confidence:
+        fieldnames.extend(("applicability_confidence", "applicability_evidence"))
+
     include_advisories = any(r.get("advisory_evidence") for host in sorted_hosts for r in host.get("risks") or [])
     if include_advisories:
         fieldnames.append("advisory_evidence")
@@ -186,9 +190,12 @@ def export_csv(data, path):
                 continue
 
             for r in risks:
+                detail = cve_evidence.view(host, r)
                 rel_ports = ", ".join(str(p) for p in r.get("related_ports", []))
                 writer.writerow({
                     **base_row,
+                    **({"applicability_confidence": detail["confidence"],
+                        "applicability_evidence": json.dumps(detail, separators=(",", ":"))} if detail else {}),
                     **({"cve_retrieval": r.get("retrieval", "")} if include_cve else {}),
                     **({"advisory_evidence": json.dumps(r.get("advisory_evidence", []),
                                                         separators=(",", ":"))} if include_advisories else {}),

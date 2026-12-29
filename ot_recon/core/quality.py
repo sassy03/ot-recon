@@ -23,7 +23,7 @@ def _text(value):
     return str(value) if type(value) in (str, int, float) else ""
 
 
-def _attribute(host, field, conflicts):
+def attribute(host, field, conflicts):
     value = _text(host.get(field))
     selected = identity.normalized(field, value)
     observations = []
@@ -89,7 +89,7 @@ def _asset(host):
         status = "unknown"
     conflicts = {key: [_text(v) for v in _list(values)]
                  for key, values in _mapping(host.get("identity_conflicts")).items() if values}
-    attributes = {f: _attribute(host, f, conflicts) for f in FIELDS}
+    attributes = {f: attribute(host, f, conflicts) for f in FIELDS}
     for field, attr in attributes.items():
         if attr["state"] == "conflict":
             conflicts.setdefault(field, [r["value"] for r in attr["evidence"] if r["kind"] == "observed"])

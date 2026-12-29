@@ -16,7 +16,7 @@ import time
 import yaml
 
 from ot_recon.core.paths import CVE_DB_YAML, KEV_YAML
-from ot_recon.core import advisories, nvd_client, cve_cache
+from ot_recon.core import advisories, cve_cache, cve_evidence, nvd_client
 from ot_recon.core.nvd_client import CandidatePage
 
 
@@ -601,4 +601,6 @@ def correlate(host, cve_config=None, verbose=False):
         host, cve_config, _collect_known_cve_ids(all_top), verbose=verbose
     )
 
-    return all_top + chassis_findings
+    findings = all_top + chassis_findings
+    cve_evidence.annotate(host, findings)
+    return findings

@@ -29,7 +29,7 @@
 
 import ipaddress
 
-from ot_recon.core import cve as cve_module
+from ot_recon.core import cve as cve_module, cve_evidence
 
 
 STATUSES = ("confirmed", "likely", "possible", "not_applicable", "unknown")
@@ -158,7 +158,7 @@ def _assess_firmware(host, firmware_lt):
                "firmware was not read or could not be parsed")
 
 
-def assess_entry(host, entry, entry_vendor_key):
+def assess_entry(host, entry, entry_vendor_key, *, subject=None):
     """Assess one curated CVE rule against one host. Pure/offline."""
 
     match = entry.get("match", {}) or {}
@@ -203,7 +203,7 @@ def assess_entry(host, entry, entry_vendor_key):
 
     cve_ids = [entry["id"]] + list(entry.get("also", []) or [])
 
-    return {
+    assessment = {
         "cve": entry["id"],
         "also": list(entry.get("also", []) or []),
         "cve_ids": cve_ids,
@@ -218,6 +218,9 @@ def assess_entry(host, entry, entry_vendor_key):
         "missing": [p for p in preconditions if p["result"] != "met"],
         "note": note,
     }
+    subject = subject if subject is not None else cve_evidence.context(host)
+    assessment["applicability_evidence"] = cve_evidence.rule(assessment, *subject)
+    return assessment
 
 
 def _load_db(db=None):
@@ -233,7 +236,8 @@ def assess_host(host, db=None):
     if vendor_key is None or vendor_key not in db:
         return []
 
-    return [assess_entry(host, entry, vendor_key) for entry in db[vendor_key]]
+    subject = cve_evidence.context(host)
+    return [assess_entry(host, entry, vendor_key, subject=subject) for entry in db[vendor_key]]
 
 
 def assess_cve(host, cve_id, db=None):
@@ -273,6 +277,9 @@ def rule_basis(assessment, conflicts=None):
         return "Rule evidence unrecorded"
     if conflicts:
         return "Review conflicting identity evidence"
+    if not isinstance(checks, list) or any(not isinstance(pc, dict) or not isinstance(pc.get("name"), str)
+                                           for pc in checks):
+        return "Review malformed rule evidence"
     results = {pc.get("name"): pc.get("result") for pc in checks}
     if len(results) != len(checks):
         return "Review repeated preconditions"
@@ -305,7 +312,8 @@ def summarize(assessment):
     if missing:
         line += f" - missing: {', '.join(missing)}"
 
-    return line + " - " + rule_basis(assessment)
+    detail = assessment.get("applicability_evidence") or cve_evidence.rule(assessment)
+    return line + " - " + rule_basis(assessment, detail["conflicts"]) + " - " + " / ".join(cve_evidence.lines(detail))
 
 
 def target_is_single_private_host(target):

@@ -231,7 +231,7 @@ function editDecision(data, row) {
   const context = $("decision-context");
   context.append(element("h3", row.ip + " / " + findingTitle(row)),
     element("p", name + " / Host " + (row.host + 1) + " / Finding " + (row.index + 1) + " / " + decisionLabels[row.state]));
-  for (const value of [row.reason, row.detection, row.recommendation]) {
+  for (const value of [row.reason, row.detection, ...(row.applicability_lines || []), row.recommendation]) {
     if (value) context.append(element("p", value));
   }
   context.append(qualityDetail(data.assets[row.host]));

@@ -85,6 +85,16 @@ cache decision, configured lifetime and entry age at lookup where recorded.
 An empty or incomplete response leaves advisory coverage inconclusive.
 See the [CVE source guide](docs/DOCUMENTATION.md#cve-correlation-architecture).
 
+### CVE applicability evidence
+
+In **Findings**, use **Applicability evidence** to filter CVE occurrences
+by **supported**, **limited**, **conflicting** or **unrecorded**. Open a
+finding to see which checks were met, missing or unmet and which evidence
+conflicts. The original rule verdict, operator decision, source quality
+and severity remain separate. A product-only rule can have high legacy
+rule confidence while firmware applicability remains unresolved.
+See [interpreting applicability evidence](docs/DOCUMENTATION.md#cve-applicability-evidence).
+
 ### Advisory evidence
 
 In **Findings**, filter by **Advisory metadata** and open an occurrence.

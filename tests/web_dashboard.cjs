@@ -287,6 +287,7 @@ async function findingTest() {
   const row = {ip:"192.0.2.2", asset:"ASSET-000001", site:"a", snapshot:"1.json", occurrences:1,
     observation:3, finding:"F", revision:"version", technical:{id:"occ", state:"reopened", history:[],
       carry:{token:"review-basis"}}, detail:{finding:"<img>", severity:"High", cve:"CVE-EXAMPLE"},
+    applicability_confidence:"conflicting", applicability_lines:["Conflicting evidence: firmware"],
     advisory_quality:"Source limitations", advisory_lines:["NVD record <img>"],
     completeness:"unknown", work_state:"planned", acceptance_state:"none", present:true, history:[]};
   let submitted;
@@ -302,7 +303,9 @@ async function findingTest() {
   assert.equal(find("finding-results","strong")[0].textContent, "<img>");
   const action = title => find("finding-results","button").find(b => b.textContent === title).onclick();
   assert(find("finding-filters","option").some(o => o.textContent === "Source limitations"));
+  assert(find("finding-filters","option").some(o => o.textContent === "conflicting"));
   action("Review");
+  assert(find("finding-context","p").some(p => p.textContent === "Conflicting evidence: firmware"));
   assert(find("finding-context","p").some(p => p.textContent === "NVD record <img>"));
   assert.equal(find("finding-context","img").length, 0);
   $("finding-note").value = "checked";

@@ -631,6 +631,44 @@ Use finding `retrieval` (`local`, `live`, `cached`) for provenance.
 For compatibility, `source` remains `local_db` or `nvd_live`. Historical
 NVD findings without retrieval metadata have uncertain freshness.
 
+#### CVE applicability evidence
+
+**Findings > Applicability evidence** filters saved CVE occurrences.
+The detail panel, operator review, console and engineering report explain
+each occurrence. Executive counts refer to finding occurrences, so a
+grouped entry with several CVE aliases counts once.
+
+| Evidence confidence | Interpretation |
+|---|---|
+| Supported | One attributable local rule has a confirmed verdict, recorded vendor, model and firmware values, and all its checks agree. |
+| Limited | The evidence is incomplete, relies on inference, falls outside a rule, or cannot establish a unique product and configuration match. |
+| Conflicting | Identity observations disagree, checks are inconsistent, or rules sharing an identifier have mixed verdicts. Review the rules individually. |
+| Unrecorded | No attributable checks were saved for the occurrence. |
+
+**Met** and **unmet** refer to recorded preconditions. **Missing or
+unchecked** includes missing observations, unknown checks and omitted
+identity or firmware checks. For example, a product-only rule can satisfy
+all its declared checks while leaving firmware unchecked. An unobserved
+service alone cannot establish exclusion. Multiple rules can describe
+different products. Disagreement between those rules does not by itself
+mean that a device reported conflicting identity values.
+
+External candidates remain limited or conflicting even when a range
+matched. Module occurrences require separate verification and never
+inherit the parent's checks. Source completeness, rule verdict, operator
+verification, host score and finding severity are independent of this
+explanation. No level establishes exploitability or authorizes a change.
+
+New JSON assessments include version 1 `applicability_evidence` on local
+rule assessments and CVE findings. The object records `confidence`,
+`explanation`, `rules`, `met`, `missing`, `unmet` and `conflicts`.
+CSV adds `applicability_confidence` and `applicability_evidence` when CVE
+findings are present. Legacy verdicts and confidence fields are preserved.
+Views can explain older records from their saved evidence without querying
+a provider, consulting current rules or rewriting the original snapshot.
+The explanation itself is excluded from review comparison. Changes to
+underlying evidence and assessment fingerprints still apply.
+
 #### Advisory source quality and revisions
 
 Open **Findings**, filter by **Advisory metadata**, then inspect the occurrence.

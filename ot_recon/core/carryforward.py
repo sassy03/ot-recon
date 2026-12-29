@@ -71,7 +71,10 @@ def _finding_basis(host, risk, index):
     ports = set(risk.get("related_ports") or [])
     services = [service for field in ("services", "ot_ports") for service in host.get(field) or []
                 if isinstance(service, dict) and service.get("port") in ports]
-    return {"finding evidence": evidence.digest(advisories.review_basis(risk)),
+    # Explanations are derived from the evidence already compared here.
+    raw = {k: v for k, v in risk.items() if k != "applicability_evidence"}
+    matches = [{k: v for k, v in row.items() if k != "applicability_evidence"} for row in matches]
+    return {"finding evidence": evidence.digest(advisories.review_basis(raw)),
             "related services": evidence.digest(_stable(services)),
             "applicability": evidence.digest(_stable(matches)),
             "scoring basis": evidence.digest(scoring)}
