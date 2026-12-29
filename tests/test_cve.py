@@ -1,6 +1,6 @@
 import yaml
 import pytest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from ot_recon.core import cve as cve_module
 
@@ -296,7 +296,7 @@ def test_live_lookup_queries_nvd_on_cache_miss_and_caches_result(isolated_db):
         )
 
     mock_query.assert_called_once_with("Siemens", "S7-1500", api_key="k", timeout=5)
-    mock_set.assert_called_once_with("Siemens", "S7-1500", live_results)
+    mock_set.assert_called_once_with("Siemens", "S7-1500", live_results, fetched_at=ANY)
 
     live_findings = [f for f in findings if f["source"] == "nvd_live"]
     assert len(live_findings) == 1

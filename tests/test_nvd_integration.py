@@ -186,3 +186,68 @@ def test_inconclusive_module_summary_prioritizes_incomplete_pages():
     gaps = coverage.build_host_coverage(sample)["gaps"]
     assert any("Slot 2 / Partial NVD response" in g for g in gaps)
     assert any("Slot 3 / NVD response completeness unknown" in g for g in gaps)
+
+
+def test_retrieval_provenance_frozen_through_expiry(transport, monkeypatch):
+    from ot_recon.core import coverage, quality, report_html
+
+    now = 1767225600
+    monkeypatch.setattr(cve_cache.time, "time", lambda: now)
+    settings = {"live_lookup": True, "cache_ttl_days": 2}
+
+    def lookup(**options):
+        sample = host()
+        sample["risks"] = cve.correlate(sample, dict(settings, **options))
+        sample["coverage"] = coverage.build_host_coverage(sample)
+        return sample, sample["cve_status"]["live"]
+
+    _, first = lookup()
+    assert first["cache"] == {"decision": "miss", "ttl_days": 2}
+    assert first["retrieved_at"] == "2026-01-01T00:00:00+00:00"
+    now += 90061
+    cached, hit = lookup()
+    assert hit["cache"] == dict(decision="hit", ttl_days=2, age_seconds=90061,
+                                fetched_at=first["retrieved_at"])
+    assert hit["retrieved_at"] == first["retrieved_at"]
+    transport.assert_called_once()
+    now = 1767225600 + 2 * 86400
+    _, expired = lookup()
+    assert expired["cache"]["decision"] == "expired"
+    assert expired["cache"]["age_seconds"] == 172800
+    assert expired["retrieved_at"] == "2026-01-03T00:00:00+00:00"
+    assert expired["cache"]["fetched_at"] == first["retrieved_at"]
+    _, refreshed = lookup(refresh=True)
+    assert refreshed["cache"] == {"ttl_days": 2, "decision": "refresh"}
+    assert transport.call_count == 3
+
+    original = "entry age at lookup 1d 01:01:01, TTL 2d, retrieved 2026-01-01 00:00:00 UTC"
+    assert original in " ".join(coverage.cve_lines(cached))
+    assert original in report_html.render_html([cached])
+    view = quality.assess({"scan": {}, "hosts": [cached]})
+    assert any(original in c["detail"] for c in view["assets"][0]["checks"])
+
+
+@pytest.mark.parametrize("stamp", [True, 10**100, -1, "invalid"])
+def test_unusable_cache_clocks_and_failed_retrieval(transport, stamp):
+    from ot_recon.core import coverage
+
+    cve_cache.save_cache({"sample|widget": {"fetched_at": stamp, "results": []}})
+    transport.side_effect = TimeoutError("private")
+    sample = host()
+    cve.correlate(sample, {"live_lookup": True})
+    live = sample["cve_status"]["live"]
+    assert live["state"] == "failed" and live["cache"]["decision"] == "invalid"
+    assert "retrieved_at" not in live
+    lines = " ".join(coverage.cve_lines(sample))
+    assert "invalid cache entry" in lines and "private" not in lines
+
+
+def test_unreadable_cache_and_legacy_reporting(transport):
+    from ot_recon.core import coverage
+
+    cve_cache.CVE_CACHE_JSON.write_text("broken")
+    sample = host()
+    cve.correlate(sample, {"live_lookup": True})
+    assert sample["cve_status"]["live"]["cache"]["decision"] == "unreadable"
+    legacy = dict(host(), cve_status={"live": {"state": "cache_hit", "results": 0}})
+    assert "retrieved" not in " ".join(coverage.cve_lines(legacy))

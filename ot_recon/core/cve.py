@@ -12,6 +12,7 @@
 # rather than presented with false confidence.
 
 import re
+import time
 import yaml
 
 from ot_recon.core.paths import CVE_DB_YAML, KEV_YAML
@@ -424,11 +425,19 @@ def _correlate_live(host, cve_config, known_cve_ids, verbose=False):
     refreshed = cve_config.get("_refreshed")
     product = (vendor.casefold(), query_model.casefold())
     refresh = cve_config.get("refresh") and (refreshed is None or product not in refreshed)
-    cached = None if refresh else cve_cache.get_cached(vendor, query_model, ttl_days=ttl_days)
+    cache_info = {"ttl_days": ttl_days}
+    status["cache"] = cache_info
+    if refresh:
+        cache_info["decision"] = "refresh"
+        cached = None
+    else:
+        cached = cve_cache.get_cached(vendor, query_model, ttl_days=ttl_days, diagnostics=cache_info)
     if cached is not None:
         raw_results = cached
         status["state"] = "cache_hit"
         retrieval = "cached"
+        if "fetched_at" in cache_info:
+            status["retrieved_at"] = cache_info["fetched_at"]
     else:
         try:
             raw_results = nvd_client.query_nvd(
@@ -443,8 +452,10 @@ def _correlate_live(host, cve_config, known_cve_ids, verbose=False):
             return []
         status["state"] = "queried"
         retrieval = "live"
+        fetched_at = time.time()
+        status["retrieved_at"] = cve_cache.utc_stamp(fetched_at)
         try:
-            cve_cache.set_cached(vendor, query_model, raw_results)
+            cve_cache.set_cached(vendor, query_model, raw_results, fetched_at=fetched_at)
         except (OSError, ValueError, TypeError):
             status["cache_write_failed"] = True
         else:

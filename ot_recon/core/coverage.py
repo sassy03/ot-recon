@@ -16,6 +16,7 @@
 # live CVE lookup off, protocols we have no probe for, exclusions).
 
 from collections import Counter
+from datetime import datetime, timezone
 
 from ot_recon.core.protocol_evidence import counts_text
 from ot_recon.core.vendors import BR_RAW_PORTS
@@ -187,6 +188,38 @@ def _nvd_limitation(live):
     return None
 
 
+def _retrieval_detail(live):
+    """Use only frozen assessment metadata, including for regenerated reports."""
+    cache = live.get("cache")
+    if not isinstance(cache, dict):
+        return ""
+    labels = {"hit": "cache hit", "miss": "cache miss", "refresh": "forced refresh",
+              "expired": "expired cache entry", "invalid": "invalid cache entry",
+              "unreadable": "unreadable cache"}
+    parts = []
+    decision = cache.get("decision")
+    if isinstance(decision, str) and decision in labels:
+        parts.append(labels[decision])
+    age = cache.get("age_seconds")
+    if decision in ("hit", "expired") and type(age) is int and age >= 0:
+        days, seconds = divmod(age, 86400)
+        hours, seconds = divmod(seconds, 3600)
+        minutes, seconds = divmod(seconds, 60)
+        parts.append(f"entry age at lookup {days}d {hours:02}:{minutes:02}:{seconds:02}")
+    ttl = cache.get("ttl_days")
+    if type(ttl) is int and ttl >= 0:
+        parts.append(f"TTL {ttl}d")
+    stamp = live.get("retrieved_at")
+    if live.get("state") in ("cache_hit", "queried") and isinstance(stamp, str):
+        try:
+            dt = datetime.fromisoformat(stamp)
+            if dt.tzinfo:
+                parts.append("retrieved " + dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"))
+        except (ValueError, OverflowError):
+            pass
+    return ", ".join(parts)
+
+
 def cve_lines(host):
     for prefix, subject in _subjects(host):
         local = subject.get("local", {})
@@ -225,6 +258,9 @@ def cve_lines(host):
             yield prefix + f"Live NVD {state}: {live.get('reason', 'unknown')}"
         elif state == "disabled":
             yield prefix + "NVD disabled"
+        detail = _retrieval_detail(live)
+        if detail:
+            yield prefix + "NVD retrieval: " + detail
 
 
 def build_host_coverage(host, scan_ctx=None):
@@ -401,7 +437,14 @@ def build_host_coverage(host, scan_ctx=None):
                 gaps.append(prefix + issue[1])
             detail = f"{live.get('results', 'unknown')} candidate(s)"
             if counts:
-                detail += f", {counts[0]} received, {counts[2]} filtered"
+                total = f" of {counts[1]}" if counts[1] is not None else ""
+                detail += f", {counts[0]}{total} received, {counts[2]} filtered"
+            if "added" in live:
+                detail += (f", {live['added']} added, {live.get('duplicates', 0)} duplicates, "
+                           f"{live.get('outside_range', 0)} outside firmware range")
+            provenance = _retrieval_detail(live)
+            if provenance:
+                detail += " / " + provenance
             checks.append({"check": prefix + f"CVE correlation ({label})",
                            "status": "inconclusive" if issue else "completed",
                            "detail": detail})
@@ -410,7 +453,7 @@ def build_host_coverage(host, scan_ctx=None):
         elif state == "failed":
             gaps.append(prefix + f"Live NVD lookup failed ({live.get('reason', 'unknown')}).")
             checks.append({"check": prefix + "CVE correlation (live NVD)", "status": "failed",
-                           "detail": live.get("reason", "")})
+                           "detail": " / ".join(filter(None, [live.get("reason", ""), _retrieval_detail(live)]))})
         elif state == "skipped" and ot_services:
             gaps.append(prefix + f"Live NVD lookup skipped: {live.get('reason', 'insufficient identification')}.")
 

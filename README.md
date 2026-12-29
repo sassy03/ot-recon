@@ -80,6 +80,9 @@ Restart an already-running terminal, GUI or web server after changing its
 environment. A key alone leaves lookup disabled. The job log distinguishes
 a configured key from anonymous access and counts live, cached, failed and
 skipped lookups. Check each host for duplicate and firmware exclusions.
+The report and Web quality panel show the original retrieval time in UTC,
+cache decision, configured lifetime and entry age at lookup where recorded.
+An empty or incomplete response leaves advisory coverage inconclusive.
 See the [CVE source guide](docs/DOCUMENTATION.md#cve-correlation-architecture).
 
 ### Read-only SNMP monitoring inventory

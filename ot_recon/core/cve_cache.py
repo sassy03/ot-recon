@@ -5,6 +5,7 @@
 # (e.g. 40x Siemens S7-1500 on a /24) queries NVD once, not 40 times - and
 # so previously-fetched results remain usable on a later offline run.
 
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -20,13 +21,19 @@ def _cache_key(vendor, model):
     return f"{(vendor or '').strip().lower()}|{(model or '').strip().lower()}"
 
 
-def load_cache():
+def load_cache(*, diagnostics=None):
     try:
         with open(CVE_CACHE_JSON, "r", encoding="utf-8") as f:
             cache = json.load(f)
-            return cache if isinstance(cache, dict) else {}
-    except (OSError, UnicodeError, json.JSONDecodeError):
+            if isinstance(cache, dict):
+                return cache
+    except FileNotFoundError:
         return {}
+    except (OSError, UnicodeError, ValueError, RecursionError):
+        pass
+    if diagnostics is not None:
+        diagnostics["decision"] = "unreadable"
+    return {}
 
 
 def save_cache(cache):
@@ -41,19 +48,31 @@ def save_cache(cache):
         temp.unlink(missing_ok=True)
 
 
-def get_cached(vendor, model, ttl_days=DEFAULT_TTL_DAYS, cache=None):
+def utc_stamp(timestamp):
+    return datetime.fromtimestamp(timestamp, timezone.utc).isoformat(timespec="seconds")
+
+
+def get_cached(vendor, model, ttl_days=DEFAULT_TTL_DAYS, cache=None, *, diagnostics=None):
     """Return cached NVD results for (vendor, model) if present and not
     expired, else None. Pass an already-loaded `cache` dict to avoid
     re-reading the file per host during a scan."""
 
-    cache = cache if cache is not None else load_cache()
-    entry = cache.get(_cache_key(vendor, model))
-
-    if not isinstance(entry, dict) or not isinstance(entry.get("fetched_at"), (int, float)):
+    info = diagnostics if diagnostics is not None else {}
+    info["decision"] = "miss"
+    cache = cache if cache is not None else load_cache(diagnostics=info)
+    key = _cache_key(vendor, model)
+    if key not in cache:
         return None
-
-    age_seconds = time.time() - entry.get("fetched_at", 0)
-    if not 0 <= age_seconds < ttl_days * 86400:
+    entry = cache[key]
+    info["decision"] = "invalid"
+    stamp = entry.get("fetched_at") if isinstance(entry, dict) else None
+    now = time.time()
+    if type(stamp) not in (int, float) or not 0 <= stamp <= now:
+        return None
+    age_seconds = now - stamp
+    info.update(fetched_at=utc_stamp(stamp), age_seconds=int(age_seconds))
+    if not age_seconds < ttl_days * 86400:
+        info["decision"] = "expired"
         return None
 
     rows = entry.get("results")
@@ -67,6 +86,7 @@ def get_cached(vendor, model, ttl_days=DEFAULT_TTL_DAYS, cache=None):
         for r in rows
     ):
         return None
+    info["decision"] = "hit"
     page = entry.get("page")
     if isinstance(page, dict):
         try:
@@ -76,7 +96,7 @@ def get_cached(vendor, model, ttl_days=DEFAULT_TTL_DAYS, cache=None):
     return rows
 
 
-def set_cached(vendor, model, results, cache=None):
+def set_cached(vendor, model, results, cache=None, *, fetched_at=None):
     """Store results for (vendor, model). Pass an already-loaded `cache`
     dict to batch multiple updates before a single save_cache() call."""
 
@@ -86,7 +106,7 @@ def set_cached(vendor, model, results, cache=None):
     cache[_cache_key(vendor, model)] = {
         "vendor": vendor,
         "model": model,
-        "fetched_at": time.time(),
+        "fetched_at": time.time() if fetched_at is None else fetched_at,
         "results": results,
         **({"page": results.counts()} if isinstance(results, CandidatePage) else {}),
     }

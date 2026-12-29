@@ -612,6 +612,21 @@ and `outside_range` explain their disposition. A cache write error leaves
 live findings usable. CSV includes `cve_status` and `cve_retrieval` when
 assessment status is available.
 
+New assessments record `live.retrieved_at` in UTC after a successful
+response, including when writing the cache failed. A hit preserves the
+original retrieval time. Failed requests have no result timestamp.
+`live.cache.decision` distinguishes `hit`, `miss`, `expired`, `invalid`,
+`unreadable` and `refresh` (explicit bypass). `ttl_days` is the configured
+lifetime. When available, `cache.fetched_at` and `cache.age_seconds`
+describe the entry inspected before the request. For expired entries,
+these refer to the old data and `retrieved_at` refers to the replacement.
+Times use the assessment machine's clock. They do not indicate when NVD
+last updated an advisory.
+
+Inspect **Recorded checks** in the Web quality panel for each host or slot.
+A historical report uses the saved metadata even after cache replacement.
+Earlier snapshots may lack these fields. No historical times are inferred.
+
 Use finding `retrieval` (`local`, `live`, `cached`) for provenance.
 For compatibility, `source` remains `local_db` or `nvd_live`. Historical
 NVD findings without retrieval metadata have uncertain freshness.
