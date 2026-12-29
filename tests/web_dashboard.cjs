@@ -567,6 +567,28 @@ async function topologyTest() {
   assert.equal(pairs.length,5);
   assert.equal(pairs[0].packets,6);
   assert.equal(pairs[0].rows.length,2);
+  const timed = {...row,timed_packets:2};
+  const traffic = context.communicationStats(context.topologyPairs([
+    timed, {...timed, transport:"udp"}, {...timed, src:"b", dst:"a"}, {...timed,dst:"a"}
+  ]));
+  assert.equal(traffic.packets,12);
+  assert.equal(traffic.timed,8);
+  assert.equal(traffic.sources[0][1],9);
+  assert.equal(traffic.destinations[0][1],6);
+  assert.equal(traffic.cells.get("a").get("b").packets,6);
+  assert.equal(traffic.cells.get("b").get("a").packets,3);
+  assert.equal(traffic.cells.get("a").get("a").packets,3);
+  assert.equal(traffic.cells.get("b").has("b"),false);
+  assert.deepEqual(JSON.parse(JSON.stringify(traffic.services)), [
+    {key:"502/tcp",packets:9,timed:6,directions:3},
+    {key:"502/udp",packets:3,timed:2,directions:1}
+  ]);
+  const many = Array.from({length:120}, (_,i)=>({...timed,src:"s"+i,dst:"d"+i}));
+  const large = context.communicationStats(context.topologyPairs(many));
+  assert.equal(large.packets,360);
+  assert.equal(large.services[0].directions,120);
+  assert.equal(large.cells.get("s119").size,1);
+  assert.equal(context.communicationStats([]).packets,0);
   const box = new Item("div");
   context.renderTopology(box,{snapshot:"legacy",communications:null});
   assert.match(box.children[0].children[1].textContent,/unavailable/);

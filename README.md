@@ -299,6 +299,12 @@ available under **Snapshot history** in Gooey and from the CLI.
 ot-recon history --topology 20261201_093000 --out output/plant-map.html
 ```
 
+Switch between **Map**, **Matrix** and **Protocols** in the dashboard or a
+new HTML export. Select a matrix count to inspect service records and jump
+to the corresponding arrow. Select a destination service in **Protocols**
+to filter the matrix. Packet counts follow the current filters. Protocol
+host counts apply to the entire recording.
+
 The map shows observed packet directions. It cannot establish physical
 wiring or prove application identity. See [Using the topology view](docs/DOCUMENTATION.md#using-the-topology-view)
 for selection rules and export scope.

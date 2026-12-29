@@ -31,7 +31,7 @@
 .topo-panel h3 { margin:0 0 10px; font-size:1.08rem }
 .topo-panel h4 { border-top:1px solid var(--edge); padding-top:14px; margin:14px 0 6px; color:var(--accent) }
 .topo-panel button { display:block; width:100%; margin:8px 0; text-align:left; font-size:.85rem; overflow-wrap:anywhere }
-.topo-panel p,.topo-legend,.topo > p:last-child { color:var(--sub); line-height:1.5; font-size:.86rem }
+.topo-panel p,.topo-legend,.topo .comm-note, .topo-legend + p { color:var(--sub); line-height:1.5; font-size:.86rem }
 .topo-panel p { margin:6px 0 }
 .topo-edge,.topo-node { cursor:pointer }
 .topo-edge path:first-child { stroke:var(--link) }
@@ -52,3 +52,26 @@
   .topo-panel { height:auto; max-height:330px }
   .topo-tools span { margin-left:0 }
 }
+
+.topo [hidden] { display:none !important }
+.topo .comm-tabs,.topo .comm-pages,.topo .comm-page { display:flex; gap:8px; align-items:center; flex-wrap:wrap }
+.topo .comm-tabs { margin:1rem 0; padding-bottom:12px; border-bottom:1px solid var(--edge) }
+.topo .comm-tabs button[aria-pressed=true] { color:var(--page); background:var(--accent); font-weight:700 }
+.topo .comm-pages { justify-content:space-between; margin:12px 0 }
+.topo .comm-page { font-size:.85rem; color:var(--sub); margin-bottom:8px }
+.topo .comm-page button { padding:4px 12px; font-size:1.18rem }
+.topo .comm-scroll { max-width:100%; overflow:auto; border:1px solid var(--edge); border-radius:10px }
+.topo .comm-scroll table { border-collapse:separate; border-spacing:0; width:100%; font-size:.87rem; font-variant-numeric:tabular-nums }
+.topo .comm-scroll :is(th,td) { padding:9px; min-width:5rem; text-align:center; border-bottom:1px solid var(--edge); white-space:nowrap }
+.topo .comm-scroll th { font-weight:600; color:var(--sub); background:var(--page) }
+.topo .comm-scroll tr > :first-child { text-align:left; position:sticky; left:0; background:var(--page); z-index:1 }
+.topo .comm-scroll tr:hover td { background-color:var(--surface) }
+.topo .comm-scroll .comm-cell {
+  background:color-mix(in srgb,var(--accent) var(--heat),var(--page)); width:100%; min-width:4rem; font-weight:650
+}
+.topo .comm-cell:is([aria-pressed=true],:hover) { outline:2px solid var(--accent); outline-offset:1px }
+.topo .comm-detail { border-top:1px solid var(--edge); margin-top:16px; padding-top:8px }
+.topo .comm-scroll meter { accent-color:var(--accent); width:7rem; vertical-align:middle }
+.topo .comm-labels { display:flex; flex-wrap:wrap; gap:10px }
+.topo .comm-labels div { border:1px solid var(--edge); padding:14px; border-radius:10px; min-width:8rem }
+.topo .comm-labels strong { display:block; margin-top:6px; color:var(--accent); font-size:1.15rem }

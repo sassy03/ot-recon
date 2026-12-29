@@ -1072,6 +1072,43 @@ hosts. Protect it as sensitive network documentation. A map represents
 recorded logical communication only. It cannot verify physical connections,
 protocol semantics, successful sessions or asset ownership.
 
+#### Communication matrix and protocol analytics
+
+**Network topology** includes **Map**, **Matrix** and **Protocols**.
+The Web dashboard and newly exported standalone HTML share these views.
+To add them to an older export, regenerate the HTML from the saved snapshot.
+Switching views keeps the capture section, interface, destination service,
+address search and exact address focus. **Reset filters** clears the service,
+search and focus within the current interface.
+
+**Matrix** shows source addresses down the rows and destinations across
+the columns. A cell sums the matching packets from its source to its
+destination. Reverse traffic has its own cell. Self-directed traffic
+counts once. Read the address headings because the two axes sort
+independently by volume. A dash indicates no matching record. Shading
+is relative to the busiest filtered direction.
+
+The matrix displays ten sources and six destinations per page. Both
+axes page independently. Row and column totals include every filtered
+page. Use **Show a matching destination** when the displayed intersection
+has no traffic. Select a packet count to see its contributing service rows,
+timed packet counts and UTC bounds. **Show on map** opens the corresponding
+direction on the correct map page.
+
+**Protocols** groups filtered traffic by destination port and transport.
+Each row shows distinct directions, packets, packet share and the split
+between timed and untimed packets. Packet share uses the filtered total
+across all pages. TCP and UDP on the same port remain separate. Select
+a service to open the filtered matrix.
+
+The protocol label cards use the recorded `scan.passive.protocols` summary
+for the entire snapshot. These are host counts across all interfaces,
+including hosts outside the displayed directions. A host may appear in
+several counts. The labels cannot establish which application generated
+a particular flow. A missing summary stays unavailable. An empty summary
+means no labels were recorded. The JSON output of
+`history --communications` includes these counts under `protocol_hosts`.
+
 ### 10.4 `ot-recon history`
 Displays historical scan inventory stored in the local archive.
 

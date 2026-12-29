@@ -12,6 +12,31 @@ function topologyPairs(rows) {
     a.dst.localeCompare(b.dst));
 }
 
+// Input is a single section/interface after the shared service and address filters.
+function communicationStats(pairs) {
+  const sources = new Map(), destinations = new Map(), services = new Map(), cells = new Map();
+  let packets = 0, timed = 0;
+  for (const pair of pairs) {
+    if (!cells.has(pair.src)) cells.set(pair.src, new Map());
+    cells.get(pair.src).set(pair.dst, pair);
+    sources.set(pair.src, (sources.get(pair.src) || 0) + pair.packets);
+    destinations.set(pair.dst, (destinations.get(pair.dst) || 0) + pair.packets);
+    packets += pair.packets;
+    for (const row of pair.rows) {
+      const key = row.port + "/" + row.transport;
+      if (!services.has(key)) services.set(key, {key, packets:0, timed:0, directions:0});
+      const item = services.get(key);
+      item.packets += row.packets;
+      item.timed += row.timed_packets;
+      item.directions++;
+      timed += row.timed_packets;
+    }
+  }
+  const order = entries => [...entries].sort(([a,x],[b,y]) => y-x || a.localeCompare(b));
+  return {sources:order(sources), destinations:order(destinations), cells, packets, timed,
+    services:[...services.values()].sort((a,b) => b.packets-a.packets || a.key.localeCompare(b.key))};
+}
+
 function renderTopology(root, data) {
   function html(tag, text, cls) {
     const node = document.createElement(tag);
@@ -42,6 +67,7 @@ function renderTopology(root, data) {
   for (const warning of data.warnings) box.append(html("p", warning, "topo-warning"));
   if (!evidence.flows.length) {
     box.append(html("p","No packets met the service destination selection in this recording."));
+    if (data.protocol_hosts) protocolSummary(box);
     return;
   }
   const context = r => r.section == null ? "Unknown" : r.section + " / " + r.interface;
@@ -93,9 +119,169 @@ function renderTopology(root, data) {
   const legend = html("div",null,"topo-legend");
   for (const text of ["Inventory match","Address only","Packet direction"]) legend.append(html("span",text));
   stage.append(canvas,panel);
-  box.append(controls,stats,tools,stage,legend,html("p",
+  let mode = "Map", sourceStart = 0, destStart = 0, serviceStart = 0, summary, mapStats;
+  const tabs = html("div",null,"comm-tabs");
+  tabs.setAttribute("role","group");
+  tabs.setAttribute("aria-label","Communication views");
+  for (const name of ["Map","Matrix","Protocols"]) tabs.append(button(name,()=>{
+    if (mode !== name) { mode = name; display(); }
+  }));
+  const map = html("div"), analysis = html("div",null,"comm-analysis");
+  box.append(tabs, controls, stats, map, analysis);
+  map.append(tools,stage,legend,html("p",
     "One capture interface at a time. Drag nodes to arrange, drag the background to pan, or select an address or arrow for evidence. " +
     "Arrows show selected packet directions. They do not prove protocol identity, session success or physical links."));
+  function protocolSummary(parent) {
+    parent.append(html("h3","Protocol labels · whole snapshot"));
+    if (!data.protocol_hosts) {
+      parent.append(html("p","Protocol host counts were not recorded."));
+      return;
+    }
+    const counts = Object.entries(data.protocol_hosts).sort(([a,x],[b,y]) => y-x || a.localeCompare(b));
+    const strip = html("div",null,"comm-labels");
+    for (const [label,n] of counts) {
+      const item = html("div",label);
+      item.append(html("strong",n.toLocaleString() + (n === 1 ? " host" : " hosts")));
+      strip.append(item);
+    }
+    if (!counts.length) strip.append(html("p","No passive protocol labels recorded."));
+    parent.append(strip,html("p","These host counts span all interfaces and are independent of the filters. " +
+      "A host can have several labels. The recording does not bind these labels to individual directions.","comm-note"));
+  }
+  function grid(title, columns) {
+    const wrap = html("div",null,"comm-scroll");
+    const table = html("table");
+    table.setAttribute("aria-label",title);
+    const row = table.createTHead().insertRow();
+    for (const name of columns) {
+      const cell = html("th",name);
+      cell.scope = "col";
+      row.append(cell);
+    }
+    wrap.append(table);
+    return [wrap,table.createTBody()];
+  }
+  function pager(name,items,size,offset,change) {
+    const group = html("div",null,"comm-page");
+    const prev = button("‹",()=>change(offset-size));
+    const next = button("›",()=>change(offset+size));
+    prev.setAttribute("aria-label","Previous "+name);
+    next.setAttribute("aria-label","Next "+name);
+    prev.disabled = !offset;
+    next.disabled = offset+size >= items.length;
+    group.append(prev, html("span",name+" "+(offset+1)+"–"+Math.min(offset+size,items.length)+" of "+items.length),next);
+    return group;
+  }
+  function matrix(summary) {
+    const {sources,destinations,cells} = summary;
+    const nav = html("div",null,"comm-pages");
+    nav.append(pager("sources",sources,10,sourceStart,n=>{ sourceStart=n; display(); }),
+      pager("destinations",destinations,6,destStart,n=>{ destStart=n; display(); }));
+    const columns = destinations.slice(destStart,destStart+6);
+    const visible = sources.slice(sourceStart,sourceStart+10);
+    if (!visible.some(([src]) => columns.some(([dst]) => cells.get(src).has(dst)))) {
+      const first = cells.get(visible[0][0]).keys().next().value;
+      const offset = Math.floor(destinations.findIndex(([ip])=>ip===first)/6)*6;
+      nav.append(button("Show a matching destination",()=>{ destStart=offset; display(); }));
+    }
+    const [wrap,body] = grid("Packet counts by source and destination",
+      ["Source ↓ / Destination →",...columns.map(([ip])=>ip),"All destinations"]);
+    const detail = html("div",null,"comm-detail");
+    detail.append(html("p","Select a packet count to inspect its service rows."));
+    let previous;
+    function selectPair(pair,cell) {
+      previous?.setAttribute("aria-pressed","false");
+      previous = cell;
+      cell.setAttribute("aria-pressed","true");
+      const [list,rows] = grid("Selected service evidence",["Destination service","Packets","Timed","First UTC","Last UTC"]);
+      for (const r of pair.rows) {
+        const tr = rows.insertRow();
+        for (const value of [service(r),r.packets,r.timed_packets,r.first_seen ?? "Untimed",r.last_seen ?? "Untimed"])
+          tr.insertCell().textContent = value;
+      }
+      const actions = html("div",null,"comm-pages");
+      actions.append(html("strong",pair.src+" → "+pair.dst),
+        button("Show on map",()=>{
+          index = Math.floor(pairs.indexOf(pair)/perPage);
+          mode = "Map";
+          display(pair);
+        }));
+      detail.replaceChildren(actions,list);
+      detail.scrollIntoView({block:"nearest"});
+    }
+    for (const [src,sum] of visible) {
+      const tr = body.insertRow();
+      const label = html("th",src);
+      label.scope = "row";
+      tr.append(label);
+      for (const [dst] of columns) {
+        const td = tr.insertCell();
+        const pair = cells.get(src).get(dst);
+        if (!pair) { td.textContent = "—"; continue; }
+        const cell = button(pair.packets.toLocaleString(),()=>selectPair(pair,cell));
+        cell.setAttribute("aria-label",src+" to "+dst+", "+pair.packets+" packets");
+        cell.setAttribute("aria-pressed","false");
+        cell.style.setProperty("--heat",Math.round(9+46*Math.sqrt(pair.packets/pairs[0].packets))+"%");
+        cell.className = "comm-cell";
+        td.append(cell);
+      }
+      tr.insertCell().textContent = sum.toLocaleString();
+    }
+    const totals = body.insertRow();
+    totals.append(html("th","All sources"));
+    for (const number of [...columns.map(([,n])=>n),summary.packets])
+      totals.insertCell().textContent = number.toLocaleString();
+    analysis.append(nav,wrap,html("p","Darker or brighter shading indicates more packets. A dash means no matching row. " +
+      "Totals include all filtered pages. Rows and columns are ordered independently by volume.","comm-note"), detail);
+  }
+  function protocols(summary) {
+    const {services,packets,timed} = summary;
+    if (services.length) {
+      analysis.append(html("h3","Destination services · filtered recording"),
+        html("p",timed.toLocaleString()+" timed packets · "+(packets-timed).toLocaleString()+" untimed. "+
+          "Select a service to open its matrix. A destination port alone cannot confirm an application protocol.","comm-note"));
+      const [wrap,body] = grid("Service statistics",["Port / transport","Directions","Packets","Packet share","Timed","Untimed"]);
+      for (const item of services.slice(serviceStart,serviceStart+20)) {
+        const tr = body.insertRow();
+        tr.insertCell().append(button(item.key,()=>{
+          port.value = item.key;
+          mode = "Matrix";
+          filter();
+        }));
+        tr.insertCell().textContent = item.directions;
+        tr.insertCell().textContent = item.packets.toLocaleString();
+        const bar = html("meter");
+        bar.max = packets;
+        bar.value = item.packets;
+        bar.setAttribute("aria-label",item.key+" packet share");
+        tr.insertCell().append(bar, " "+(100*item.packets/packets).toFixed(1)+"%");
+        tr.insertCell().textContent = item.timed.toLocaleString();
+        tr.insertCell().textContent = (item.packets-item.timed).toLocaleString();
+      }
+      if (services.length > 20)
+        analysis.append(pager("services",services,20,serviceStart,n=>{ serviceStart=n; display(); }));
+      analysis.append(wrap);
+    }
+    protocolSummary(analysis);
+  }
+  function display(selected) {
+    for (const tab of tabs.children) tab.setAttribute("aria-pressed",String(tab.textContent === mode));
+    map.hidden = mode !== "Map";
+    analysis.hidden = !map.hidden;
+    analysis.replaceChildren();
+    if (!map.hidden) {
+      if (mapStats && !selected) stats.textContent = mapStats;
+      else draw(selected);
+      return;
+    }
+    summary ??= communicationStats(pairs);
+    stats.textContent = (focus ? "Focused on "+focus+" · " : "")+pairs.length+" directions · "+
+      summary.packets.toLocaleString()+" of "+evidence.packets.toLocaleString()+" recorded packets · "+
+      summary.sources.length+" sources · "+summary.destinations.length+" destinations";
+    if (!pairs.length) analysis.append(html("p","No matching directions. Try resetting filters."));
+    if (mode === "Protocols") protocols(summary);
+    else if (pairs.length) matrix(summary);
+  }
   function resetPage() {
     focus = "";
     filter();
@@ -107,8 +293,9 @@ function renderTopology(root, data) {
       (!focus || r.src === focus || r.dst === focus) &&
       (!text || r.src.toLowerCase().includes(text) || r.dst.toLowerCase().includes(text)));
     pairs = topologyPairs(rows);
-    index = 0;
-    draw();
+    summary = mapStats = null;
+    index = sourceStart = destStart = serviceStart = 0;
+    display();
   }
   scope.onchange = () => {
     port.replaceChildren();
@@ -179,7 +366,7 @@ function renderTopology(root, data) {
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fn(); }
     };
   }
-  function draw() {
+  function draw(selected) {
     const start = index * perPage;
     shown = pairs.slice(start,start+perPage);
     const nodes = new Map();
@@ -191,6 +378,7 @@ function renderTopology(root, data) {
     stats.textContent = (focus ? "Focused on " + focus + " · " : "") + pairs.length + " directions · " +
       pairs.reduce((n,p) => n+p.packets,0).toLocaleString() + " of " + evidence.packets.toLocaleString() +
       " recorded packets · " + nodes.size + " addresses on this page";
+    mapStats = stats.textContent;
     caption.textContent = shown.length ? (start+1) + "–" + (start+shown.length) + " of " + pairs.length : "No matches";
     back.disabled = !index;
     more.disabled = start+shown.length >= pairs.length;
@@ -313,7 +501,8 @@ function renderTopology(root, data) {
     }
     position();
     fit();
-    overview();
+    if (shown.includes(selected)) inspect(selected);
+    else overview();
   }
   scope.onchange();
 }
