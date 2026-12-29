@@ -37,7 +37,7 @@ function communicationStats(pairs) {
     services:[...services.values()].sort((a,b) => b.packets-a.packets || a.key.localeCompare(b.key))};
 }
 
-function renderTopology(root, data) {
+function renderTopology(root, data, selectedRow) {
   function html(tag, text, cls) {
     const node = document.createElement(tag);
     if (text != null) node.textContent = text;
@@ -89,6 +89,8 @@ function renderTopology(root, data) {
     input.onchange = resetPage;
     return input;
   }
+  const fresh = new Set((data.comparison?.changes || []).filter(c=>c.kind === "newly_observed")
+    .map(c=>evidence.flows[c.after]));
   const scopes = new Map();
   for (const row of evidence.flows) {
     const key = context(row);
@@ -423,7 +425,7 @@ function renderTopology(root, data) {
       panel.replaceChildren(button("All directions",overview),html("h3","Packet direction"),html("strong",pair.src+" → "+pair.dst),
         html("p",pair.packets+" packets · Section / interface "+scope.value));
       for (const row of pair.rows) {
-        panel.append(html("h4",service(row)),html("p",row.packets+" packets · "+row.timed_packets+" timed"),
+        panel.append(html("h4",service(row)+(fresh.has(row) ? " · Newly observed" : "")),html("p",row.packets+" packets · "+row.timed_packets+" timed"),
           html("p","First: "+(row.first_seen || "Untimed")),html("p","Last: "+(row.last_seen || "Untimed")));
       }
       panel.scrollTop = 0;
@@ -447,7 +449,7 @@ function renderTopology(root, data) {
       panel.scrollTop = 0;
     }
     for (const pair of shown) {
-      const group = svg("g",{class:"topo-edge"});
+      const group = svg("g",{class:pair.rows.some(r=>fresh.has(r)) ? "topo-edge topo-fresh" : "topo-edge"});
       const path = svg("path",{fill:"none","marker-end":"url(#topo-tip)",
         "stroke-width":Math.min(5,1.7+Math.log10(pair.packets))});
       const hit = svg("path",{fill:"none",stroke:"transparent","stroke-width":16});
@@ -504,5 +506,16 @@ function renderTopology(root, data) {
     if (shown.includes(selected)) inspect(selected);
     else overview();
   }
+  const selected = evidence.flows[selectedRow];
+  if (selected) scope.value = context(selected);
   scope.onchange();
+  if (selected) {
+    port.value = service(selected);
+    filter();
+    const found = pairs.findIndex(pair=>pair.rows.includes(selected));
+    if (found >= 0) {
+      index = Math.floor(found/perPage);
+      display(pairs[found]);
+    }
+  }
 }

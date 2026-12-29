@@ -37,6 +37,13 @@ def export(snapshot, name, target):
     data = project(snapshot, name)
     if data["communications"] is None:
         raise ValueError("This snapshot has no recorded communication evidence.")
+    write_html(data, target)
+    return len(data["communications"]["flows"])
+
+
+def write_html(data, target):
+    if target.suffix.lower() != ".html":
+        raise ValueError("Choose a new .html destination.")
     target.parent.mkdir(parents=True, exist_ok=True)
     # Only shipped markup and renderer code are executable. Escape the raw-text
     # script delimiter even when it occurs inside a JSON string or filename.
@@ -52,6 +59,10 @@ def export(snapshot, name, target):
             stream.write(part.replace("<", "\\u003c"))
         stream.write("</script><script>")
         stream.write((STATIC / "topology.js").read_text(encoding="utf-8"))
-        stream.write("\nrenderTopology(document.getElementById('graph'), "
+        if "frames" in data:
+            stream.write("\n" + (STATIC / "playback.js").read_text(encoding="utf-8"))
+            renderer = "renderPlayback"
+        else:
+            renderer = "renderTopology"
+        stream.write("\n" + renderer + "(document.getElementById('graph'), "
                      "JSON.parse(document.getElementById('evidence').textContent));</script></body></html>")
-    return len(data["communications"]["flows"])

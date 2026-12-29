@@ -6,7 +6,7 @@
 .topo-file h1 { font-size:1.45rem }
 .topo { --link:#86b8fa; overflow-wrap:anywhere; color:var(--ink); font-size:.92rem }
 .light .topo { --link:#295f9c }
-#map-view .topo-name { display:none }
+#map-view .topo:not(.playback) .topo-name { display:none }
 .topo-name { font:600 .93rem ui-monospace,monospace; color:var(--accent) }
 .topo-warning { border-left:3px solid currentColor; padding-left:12px }
 .topo-controls,.topo-tools,.topo-legend { display:flex; flex-wrap:wrap; gap:9px; align-items:end; margin:15px 0 }
@@ -75,3 +75,9 @@
 .topo .comm-labels { display:flex; flex-wrap:wrap; gap:10px }
 .topo .comm-labels div { border:1px solid var(--edge); padding:14px; border-radius:10px; min-width:8rem }
 .topo .comm-labels strong { display:block; margin-top:6px; color:var(--accent); font-size:1.15rem }
+
+.topo.playback .topo-name { display:block; line-height:1.65 }
+.playback input[type=range] { flex:1 1 150px; accent-color:var(--accent) }
+.playback .comm-labels div { flex:1 1 130px; padding:10px }
+.playback .comm-scroll { max-height:18rem }
+.topo-edge.topo-fresh path:first-child { stroke:var(--accent); stroke-dasharray:7 4 }

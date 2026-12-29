@@ -596,6 +596,34 @@ async function topologyTest() {
   assert.match(box.children[0].children[1].textContent,/No packets/);
 }
 
+async function playbackTest() {
+  const root = new Item("div");
+  const row = {src:"a",dst:"b",port:102,transport:"tcp",packets:7};
+  const frames = [{snapshot:"prior", communications:{flows:[row]}},
+    {snapshot:"latest", communications:{flows:[]}, comparison:{status:"limited", limitations:["partial"],
+      counts:{newly_observed:0,not_observed:1,count_changed:0,unchanged:0},
+      changes:[{before:0,after:null,kind:"not_observed"}]}}];
+  let scheduled, selected;
+  const view = {document:context.document, setTimeout:fn=>{ scheduled=fn; return 1; },
+    clearTimeout:()=>{ scheduled=null; }, renderTopology:(box,data,index)=>{selected=[data.snapshot,index];}};
+  vm.runInNewContext(read("playback.js"),view);
+  view.renderPlayback(root,{frames,caution:"Coverage matters"});
+  root.children[0].isConnected = true;
+  root.children[0].closest = () => null;
+  const findButton = name => [...root.walk()].find(el=>el.tag==="button" && el.textContent===name);
+  assert.deepEqual(selected,["latest",undefined]);
+  findButton("7").onclick();
+  assert.deepEqual(selected,["prior",0]);
+  findButton("Play").onclick();
+  assert.equal(typeof scheduled,"function");
+  findButton("Pause").onclick();
+  assert.equal(scheduled,null);
+  findButton("Play").onclick();
+  scheduled();
+  assert.deepEqual(selected,["latest",undefined]);
+  assert.equal(scheduled,null);
+}
+
 async function monitorTest() {
   const calls = [];
   context.setTimeout = () => 1;
@@ -624,4 +652,4 @@ async function monitorTest() {
   assert.equal($("live-save").disabled, false);
 }
 
-test().then(settingsTest).then(topologyTest).then(monitorTest).catch(err => { console.error(err); process.exitCode = 1; });
+test().then(settingsTest).then(topologyTest).then(playbackTest).then(monitorTest).catch(err => { console.error(err); process.exitCode = 1; });
