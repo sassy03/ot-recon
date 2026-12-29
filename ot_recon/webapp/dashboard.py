@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 from flask import Blueprint, jsonify, request, send_file
 
-from ot_recon.core import assets, communications, components, dispositions, engine, findings, history, remediation, topology
+from ot_recon.core import assets, communications, components, dispositions, engine, findings, history, playback, remediation, topology
 
 dashboard = Blueprint("dashboard", __name__, url_prefix="/api/dashboard")
 HOST_FIELDS = ("component_inventory", "ip", "type", "vendor", "model", "firmware", "zone", "protocols",
@@ -65,6 +65,21 @@ def overview():
                         "modified": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat()})
     reports.sort(key=lambda item: item["modified"], reverse=True)
     return jsonify(snapshots=entries, total=len(paths), skipped=skipped, reports=reports)
+
+
+@dashboard.get("/playback")
+def playback_view():
+    files = {p.name: p for p in _files(history.HISTORY_DIR, ".json")}
+    name, earlier = request.args.get("name"), request.args.get("against")
+    if name not in files or (earlier and earlier not in files):
+        return jsonify(error="Select saved snapshots from local history."), 404
+    try:
+        limit = int(request.args.get("limit", "20"))
+        return jsonify(playback.build(files[name], against=files.get(earlier), limit=limit))
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 422
+    except (OSError, RecursionError):
+        return jsonify(error="Unreadable snapshot. Refresh the dashboard."), 422
 
 
 @dashboard.get("/topology")

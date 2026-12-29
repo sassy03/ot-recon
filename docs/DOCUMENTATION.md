@@ -1109,6 +1109,82 @@ a particular flow. A missing summary stays unavailable. An empty summary
 means no labels were recorded. The JSON output of
 `history --communications` includes these counts under `protocol_hosts`.
 
+#### Historical topology comparison
+
+Open **Network topology** and select the final snapshot. **Load playback**
+reads local saved evidence. The default sequence includes up to 20 recordings.
+Choose an earlier snapshot under **Compare with** for an explicit pair.
+**Single snapshot** returns to the original workspace. Changes to the
+baseline or frame limit take effect on the next **Load playback**.
+
+The review opens at the last frame. **Play** starts again from the first
+frame when at the end. Use the slider, previous and next controls, or choose
+one, three, five or ten seconds per frame. The interval is a presentation
+setting. Each frame represents a saved recording with its own capture window.
+No packet replay, live traffic, interpolation or automatic remediation occurs.
+
+Each frame compares against its immediate predecessor. Rows match by
+source, destination, transport and destination port within a single
+capture interface. A reverse direction is a separate observation. Select
+a category or search by endpoint or service. Clicking a packet count opens
+that service and direction in the corresponding frame. Dashed arrows mark
+directions containing a newly observed service. Changing frames resets
+map filters and layout. The change table covers all selected service rows,
+independently of graph pagination and filters.
+
+| Observation | Evidence |
+| --- | --- |
+| Newly observed | Only the later recording contains the row. |
+| Not observed | Only the earlier recording contains the row. Silence does not prove removal. |
+| Packet count changed | Both recordings contain the row with different packet totals. Windows may differ in length. |
+| Same count | Both contain the row with equal totals. Timing and packet contents can still differ. |
+
+**Automatic selection** searches managed history for older recordings with
+the same site or, when no site is set, the same capture path. Scope and
+exclusion settings must match. Known differences in service map digests
+exclude candidates. Repeated run IDs and capture digests do not add frames.
+For equally ranked end times only one candidate is retained, with descending
+filename as the tie breaker. The frame limit includes the final recording.
+The dashboard history preference limits the visible selector, while the
+automatic search considers all managed history.
+
+The ordering clock is the capture end with offset and nanosecond precision.
+When that is missing, only assessments also using finish time participate.
+Assessment order alone cannot establish packet order. Explicit pairs require
+a common clock and strictly earlier baseline. Use **Compare with** or
+`--against` for two different capture paths without a site. Confirm that
+both represent the same observation point.
+
+**Limited** comparisons include warnings for incomplete scope or timing,
+untimed packets, capture issues, overlapping windows, unverified service
+maps or manually paired unverified sources. **Withheld** comparisons still
+show the frames but suppress counts and change rows for differing sites,
+scope, exclusions or known service maps, and for unknown or multiple
+interfaces or sections. Capture-local interface numbers cannot establish
+correspondence across files. Even comparable frames require operator
+confirmation of the observation point. Missing evidence never becomes an
+empty recording. No change affects risk, dispositions or drift gates.
+
+Use **Prepare playback export** to populate the history workflow. Submit
+with a new HTML filename to save a standalone file, or leave it blank for
+the JSON result. The workflow reads history again at execution time, so
+a changed archive can change automatic selection. The Gooey history form
+and CLI support the same options.
+
+```sh
+ot-recon history --playback 20261203_093000 --limit 10
+ot-recon history --playback 20261203_093000 --against 20261201_093000 --out output/review.html
+```
+
+Explicit pairs can use external snapshot paths. Automatic selection requires
+a managed final snapshot. Limits are 2–30 frames and 100,000 total service
+rows. Reduce the frame limit or use the single-snapshot viewer for larger
+recordings. JSON contains chronological `frames`. A change's `before` and
+`after` values index the preceding and current frame's `communications.flows`
+arrays from zero. A null index means no observation. Withheld comparisons
+use null counts. Protect exports and retained job results as inventory
+evidence. They include all selected frames regardless of the active filter.
+
 ### 10.4 `ot-recon history`
 Displays historical scan inventory stored in the local archive.
 

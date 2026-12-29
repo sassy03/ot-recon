@@ -91,7 +91,7 @@ async function loadDashboard() {
   resetQuality();
   resetFindings();
   $("map-view").replaceChildren();
-  $("map-export").disabled = $("map-source").disabled = true;
+  $("map-playback").disabled = $("map-export").disabled = $("map-source").disabled = true;
   $("link-snapshot").disabled = true;
   requestId++;
   $("dashboard-status").textContent = "Reading local history...";
@@ -229,27 +229,47 @@ function chart(box, rows) {
   }
 }
 
-async function loadTopology() {
+async function loadTopology(replay = false) {
   const current = ++requestId;
   const name = val("map-source");
   const box = $("map-view");
-  $("map-export").disabled = true;
+  const baseline = $("map-against");
+  if (!replay) {
+    baseline.replaceChildren();
+    option(baseline,"","Automatic matching history");
+    for (const row of catalog.snapshots)
+      if (row.name !== name && row.communication_count != null) option(baseline,row.name,row.name);
+  }
+  $("map-single").hidden = !replay;
+  $("map-export").textContent = replay ? "Prepare playback export" : "Prepare HTML export";
+  $("map-playback").disabled = $("map-export").disabled = true;
   if (!name) return box.replaceChildren(element("p", "No saved snapshots available."));
   box.replaceChildren(element("p", "Loading recorded communications…"));
   try {
-    const data = await api("/api/dashboard/topology?name=" + encodeURIComponent(name));
+    const params = new URLSearchParams({name});
+    const against = baseline.value, limit = val("map-limit");
+    if (replay) {
+      if (against) params.set("against",against);
+      params.set("limit",limit);
+    }
+    const data = await api("/api/dashboard/"+(replay ? "playback" : "topology")+"?"+params);
     if (current !== requestId || page !== "topology") return;
-    renderTopology(box, data);
-    $("map-export").disabled = !data.communications;
+    if (replay) renderPlayback(box,data);
+    else renderTopology(box, data);
+    $("map-export").disabled = !replay && !data.communications;
+    const path = file => catalog.snapshots.find(r => r.name === file)?.path || "";
+    $("map-export").onclick = () => prepare("history", replay ? {
+      "history-action":"playback", playback:path(name), against:path(against), limit, "migration-out":""
+    } : {"history-action":"topology", "topology-file":path(name), "migration-out":""});
   } catch (err) {
     if (current === requestId) box.replaceChildren(element("p", err.message));
+  } finally {
+    if (current === requestId) $("map-playback").disabled = false;
   }
 }
 
-$("map-source").onchange = loadTopology;
-$("map-export").onclick = () => prepare("history", {
-  "history-action":"topology", "topology-file":catalog.snapshots.find(r => r.name === val("map-source")).path, "migration-out":""
-});
+$("map-source").onchange = $("map-single").onclick = () => loadTopology();
+$("map-playback").onclick = () => loadTopology(true);
 
 function explore(name) {
   $("persistent-assets").hidden = true;

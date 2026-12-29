@@ -309,6 +309,24 @@ The map shows observed packet directions. It cannot establish physical
 wiring or prove application identity. See [Using the topology view](docs/DOCUMENTATION.md#using-the-topology-view)
 for selection rules and export scope.
 
+### Historical topology playback
+
+In **Network topology**, choose the final snapshot, select an earlier recording
+or leave **Automatic matching history** selected, then click **Load playback**.
+Step through the recordings or press **Play**. Select a packet count to
+inspect its original frame. The comparison covers the whole recording even
+when the map is filtered.
+
+```sh
+ot-recon history --playback 20261203_093000 --limit 10
+ot-recon history --playback 20261203_093000 --against 20261201_093000 --out output/review.html
+```
+
+The first command prints JSON. The second saves an interactive offline review.
+**Not observed** means the later recording has no matching service row.
+See [Historical topology comparison](docs/DOCUMENTATION.md#historical-topology-comparison)
+for scope, clock and interface requirements.
+
 ### Snapshot upgrades
 
 New history snapshots use schema 3. OT-Recon reads unversioned, version 1

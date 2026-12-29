@@ -143,14 +143,19 @@ function syncForm() {
   if (!communications) visible.delete("communications-row");
   $("communications").required = communications;
   const graph = command === "history" && val("history-action") === "topology";
+  const playback = command === "history" && val("history-action") === "playback";
+  for (const id of ["playback","against"]) if (!playback) visible.delete(id + "-row");
+  $("playback").required = playback;
+  $("limit").min = playback ? 2 : 1;
+  $("limit").max = playback ? "30" : "";
   if (!graph) visible.delete("topology-file-row");
   $("topology-file").required = graph;
-  $("migration-out").placeholder = graph ? "New .html file" : "New file outside history";
+  $("migration-out").placeholder = playback ? "Optional new .html file" : graph ? "New .html file" : "New file outside history";
   if (migrate || communications || graph) visible.delete("limit-row");
   for (const id of ["migrate", "migration-out"]) {
-    const enabled = migrate || (graph && id === "migration-out");
+    const enabled = migrate || ((graph || playback) && id === "migration-out");
     if (!enabled) visible.delete(id + "-row");
-    $(id).required = enabled;
+    $(id).required = enabled && !playback;
   }
   for (const id of ["site", "until", "mapping", ...Object.values(ASSET_FIELDS).flat(), ...Object.values(REVIEW_FIELDS).flat()]) {
     $(id).required = fields.includes(id) && !["ip", "kind", "out", "keep", "mapping"].includes(id);

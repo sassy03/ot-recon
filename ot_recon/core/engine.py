@@ -1014,6 +1014,27 @@ def history_job(args, job):
     source, out = getattr(args, "migrate", None), getattr(args, "out", None)
     selected = getattr(args, "communications", None)
     graph = getattr(args, "topology", None)
+    sequence = getattr(args, "playback", None)
+    against = getattr(args, "against", None)
+    if sequence is not None:
+        from . import playback, topology
+        if not sequence or any(value is not None for value in (graph, source, selected)):
+            raise EngineError("Use --playback separately from other history actions.")
+        try:
+            path = history.find_snapshot(sequence)
+            baseline = history.find_snapshot(against) if against else None
+            data = playback.build(path, against=baseline, limit=getattr(args, "limit", 20),
+                                  check=job.check_cancelled)
+            if not out:
+                return JobResult(command="history", data=data, output_format="json")
+            topology.write_html(data, Path(out))
+        except (ValueError, OSError, RecursionError) as exc:
+            raise EngineError(f"Could not prepare playback: {exc}") from exc
+        job.artifact("playback", str(out))
+        return JobResult(command="history", data={"snapshots": [f["snapshot"] for f in data["frames"]],
+                         "path": str(out)}, output_format="html", artifacts=[{"kind": "playback", "path": str(out)}])
+    if against is not None:
+        raise EngineError("Use --against with --playback.")
     if graph is not None:
         from . import topology
         if not graph or not out or selected is not None or source is not None:

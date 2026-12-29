@@ -341,13 +341,15 @@ def register_commands(parser):
     history_p = subparsers.add_parser("history", help="List saved scan snapshots")
     history_p.add_argument(
         "--limit", type=int, default=20,
-        help="Max number of snapshots to list, most recent first (default: 20)"
+        help="Max snapshots to list or playback frames (2-30 for playback, default: 20)"
     )
 
+    history_p.add_argument("--playback", help="Last recorded snapshot for playback (JSON or --out HTML)")
+    history_p.add_argument("--against", help="Optional earlier recording for a two-frame playback")
     history_p.add_argument("--topology", help="Export a recorded snapshot as interactive HTML with --out")
     history_p.add_argument("--communications", help="Read directional communication evidence from one snapshot as JSON")
     history_p.add_argument("--migrate", help="Copy a snapshot to the current schema without changing the source")
-    history_p.add_argument("--out", help="New JSON file for --migrate or HTML file for --topology (must not exist)")
+    history_p.add_argument("--out", help="New JSON file for --migrate or HTML for --topology or --playback (must not exist)")
 
     # --- report ---
     report_p = subparsers.add_parser(
@@ -517,7 +519,8 @@ def _render_scan_console(data, scan_ctx):
 def _machine_output(command, args):
     return (command in ("assets", "review", "evidence", "storage", "monitor")
             or (command == "drift" and args.format in ("json", "csv"))
-            or (command == "history" and getattr(args, "communications", None) is not None))
+            or (command == "history" and (getattr(args, "communications", None) is not None
+                                          or getattr(args, "playback", None) is not None)))
 
 
 def _console_job(command, args, **options):
@@ -623,7 +626,7 @@ def run_storage(args):
 
 def run_history(args):
     result = _console_job("history", args)
-    if result and getattr(args, "communications", None) is not None:
+    if result and _machine_output("history", args):
         print(json.dumps(result.data, indent=2))
 
 

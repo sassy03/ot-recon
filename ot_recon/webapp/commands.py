@@ -16,7 +16,7 @@ FORM = {
     "tags": "target scope config out format vendor values max_value_tags no_blocks timeout",
     "passive": "compare fail_on_drift no_history cve_live cve_refresh pcap config outfile format " + REPORT_FIELDS,
     "storage": "operation backup_id",
-    "history": "limit topology communications migrate out",
+    "history": "limit playback against topology communications migrate out",
     "diff": "from_snapshot to_snapshot",
     "drift": "baseline latest fail_on format " + ALERT_FIELDS,
     "assets": ("action site id snapshot observation out format mapping keep run name bundle sha256 "

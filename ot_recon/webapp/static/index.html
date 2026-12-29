@@ -61,6 +61,12 @@
         <label>Recorded snapshot<select id="map-source"></select></label>
         <button type="button" id="map-export" disabled>Prepare HTML export</button>
       </div>
+      <div class="filters">
+        <label>Compare with<select id="map-against"></select></label>
+        <label>Frame limit<input id="map-limit" type="number" min="2" max="30" value="20"></label>
+        <button type="button" id="map-playback" disabled>Load playback</button>
+        <button type="button" id="map-single" hidden>Single snapshot</button>
+      </div>
       <div id="map-view"></div>
     </section>
   </div>
@@ -604,8 +610,15 @@
         <option value="list">List snapshots</option>
         <option value="communications">Recorded communications</option>
         <option value="topology">Export interactive topology</option>
+        <option value="playback">Compare and replay topology</option>
         <option value="migrate">Save upgraded copy</option>
       </select>
+    </label>
+    <label id="playback-row" hidden>Final playback snapshot
+      <input id="playback" placeholder="File, name or timestamp">
+    </label>
+    <label id="against-row" hidden>Earlier snapshot
+      <input id="against" placeholder="Optional, defaults to matching history">
     </label>
     <label id="topology-file-row" hidden>Topology snapshot
       <input id="topology-file" placeholder="File, name or timestamp">
@@ -703,6 +716,7 @@
 <script src="/static/findings.js"></script>
 <script src="/static/monitor.js"></script>
 <script src="/static/topology.js"></script>
+<script src="/static/playback.js"></script>
 <script src="/static/dashboard.js"></script>
 <script src="/static/settings.js"></script>
 </body>

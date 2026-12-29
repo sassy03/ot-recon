@@ -191,6 +191,11 @@ function renderWorkspace(command, data, artifacts = []) {
         [h.risk_severity, h.risk_score].filter(v => v != null).join(" / ") || "-",
         details("Inspect", h)]);
   }
+  if (command === "history" && Array.isArray(data.frames)) {
+    const playback = element("div");
+    box.append(playback);
+    renderPlayback(playback, data);
+  }
   if (command === "history" && "communications" in data) communicationTable(data.communications, box);
   if (data.scan?.mode === "passive") communicationTable(data.scan.passive?.communications, box);
   const asset = (action, id, extra = {}) => prepare("assets", {
