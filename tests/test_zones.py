@@ -312,6 +312,11 @@ def test_passive_command_reports_segmentation_violations(tmp_path, monkeypatch):
 
     report = json.loads(next((tmp_path / "output").glob("report_*.json")).read_text())
 
+    from ot_recon.core import history, topology
+    overlay = topology.project(history.migrate_snapshot(report), "report.json")["policy"]
+    ids = {risk["finding_id"] for host in report["hosts"] for risk in host["risks"]}
+    assert overlay["violations"] >= 1
+    assert {r["finding_id"] for r in overlay["rows"] if r["status"] == "violation"} <= ids
     assert report["scan"]["segmentation"]["violations"] >= 1
     assert {host["ip"]: host.get("zone") for host in report["hosts"]} == {
         "192.168.20.2": "safety",

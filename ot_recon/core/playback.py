@@ -1,7 +1,7 @@
 """Chronological review of saved passive assessments. Never synthesize missing traffic."""
 from pathlib import Path
 
-from . import communications, evidence, history, instants, report_context, topology
+from . import communications, evidence, history, instants, policy_view, report_context, topology
 
 MAX_FRAMES = 30
 MAX_ROWS = 100_000
@@ -81,6 +81,7 @@ def _compare(before, after, a, b):
             limits.append(f"{label} selection contains untimed packets.")
     result = dict(status="withheld" if blocks else "limited" if limits else "comparable",
                   limitations=blocks + limits, counts=None, changes=[])
+    result["policy"] = policy_view.compare(before.get("policy"), after.get("policy"), bool(blocks))
     if blocks:
         return result
 

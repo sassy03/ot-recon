@@ -1064,6 +1064,8 @@ def history_job(args, job):
                 "communication_count": snap["communication_count"],
                 "protocol_hosts": communications.protocol_counts(scan),
                 "communications": communications.projection(scan)}
+        from . import policy_view
+        data["policy"] = policy_view.project(scan, data["communications"])
         return JobResult(command="history", data=data, output_format="json")
     if source is not None or out is not None:
         if not source or not out:
