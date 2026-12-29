@@ -1067,7 +1067,9 @@ under the managed output root appear in Reports & evidence for verification.
 
 The exported file includes **all recorded directions and interfaces** regardless
 of the current filters, plus the snapshot name, ID, capture warnings and
-selected IP-level inventory fields. It omits packet bodies and unrelated
+selected IP-level inventory fields. When available it also includes the
+recorded policy, including CIDRs and conduits with no observed traffic.
+It omits packet bodies and unrelated
 hosts. Protect it as sensitive network documentation. A map represents
 recorded logical communication only. It cannot verify physical connections,
 protocol semantics, successful sessions or asset ownership.
@@ -1108,6 +1110,48 @@ several counts. The labels cannot establish which application generated
 a particular flow. A missing summary stays unavailable. An empty summary
 means no labels were recorded. The JSON output of
 `history --communications` includes these counts under `protocol_hosts`.
+
+#### Historical zone and conduit policy
+
+For a passive assessment with saved traffic policy and communication rows,
+open **Network topology > Policy**. The upper section shows the whole
+assessment's policy revision, CIDRs and directed conduits. **Observed** means
+at least one selected service matched the declaration. **Insufficient evidence**
+cannot establish whether a firewall would allow or deny traffic. An empty
+recording can still display the configured boundaries.
+
+The service table reflects the selected section, interface and filters.
+**Zone at either end** includes both inbound and outbound directions.
+Select a service to inspect its original direction and port on the map.
+Zone numbers and colors are local to the displayed frame. Use zone names
+and CIDRs to compare boundaries. Red map edges and matrix cells marked **!**
+include at least one visible violation.
+
+- Membership uses the most specific matching CIDR for each address.
+  Same-zone and unassigned traffic are separate from declared crossings.
+- Conduits match direction and destination port across transports. Empty
+  port lists allow every port in that direction. A missing direction is
+  Critical. A port outside all declarations for the direction is High.
+- Snapshot totals count each source, destination, port and transport once
+  across interfaces. The table retains individual interface observations.
+  Expand the finding ID for correlation. Matched exceptions show their
+  status at assessment completion and leave the violation visible.
+- Playback compares adjacent policies, including changed CIDRs, added and
+  removed declarations, new and continuing violation IDs, IDs no longer
+  recorded, severity changes and exception status changes. Select a change
+  to open its evidence. A change in policy alone can change these results.
+  Absence from a later observation cannot establish remediation.
+
+The dashboard, standalone topology and playback exports and
+`history --communications` JSON use the saved assessment policy. They omit
+exception approvers and ticket text from the policy projection. Regenerate
+older HTML to see the new view. No snapshot rewrite is required.
+
+Missing policy evidence leaves traffic unclassified. Inconsistent revisions,
+ambiguous identical prefixes across zones or mismatched recorded decisions
+disable the overlay. This consistency check does not authenticate the source.
+Playback withholds comparisons when the underlying evidence is incompatible.
+The overlay cannot establish enforcement or compliance.
 
 #### Historical topology comparison
 

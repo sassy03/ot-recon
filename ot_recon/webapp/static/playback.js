@@ -81,9 +81,51 @@ function renderPlayback(root, data) {
     } else {
       comparison.append(el("h3","Compared with "+frames[i-1].snapshot+" · "+diff.status));
       for (const reason of diff.limitations) comparison.append(el("p",reason,"topo-warning"));
+      if (diff.policy) policyReview(i,diff.policy);
       if (diff.counts) changes(i,diff);
     }
     renderTopology(graph,frame,row);
+  }
+  function policyReview(i,policy) {
+    if (["withheld","unavailable"].includes(policy.status)) {
+      comparison.append(el("p","Policy comparison "+policy.status+". Review each recording separately.","topo-warning"));
+      return;
+    }
+    const section = el("details");
+    const changed = policy.status === "policy_changed";
+    section.append(el("summary",(changed ? "Policy changed" : "Same policy")+" · "+
+      policy.newly_recorded.length+" new violation IDs · "+policy.continuing+" continuing · "+
+      policy.not_recorded.length+" no longer recorded · "+policy.severity_changes.length+" severity changes · "+
+      policy.exception_changes.length+" exception changes"));
+    if (changed) section.append(el("p","Declaration changes can alter findings even when packet counts stay the same."));
+    if (policy.changed_zones.length) section.append(el("p","Changed zones · "+policy.changed_zones.join(", ")));
+    for (const [label,items] of [["Added",policy.added],["Removed",policy.removed]])
+      for (const rule of items) section.append(el("p",label+" · "+rule.from+" → "+rule.to+" · "+
+        (rule.ports.length ? rule.ports.join(", ") : "All ports")));
+    section.append(el("p","Select an observation to inspect its recorded decision. Missing violation IDs do not establish remediation."));
+    for (const [label,n,indices] of [["New violation",i,policy.newly_recorded],
+      ["Earlier violation",i-1,policy.not_recorded],["Severity changed",i,policy.severity_changes],
+      ["Exception changed",i,policy.exception_changes]]) {
+      if (!indices.length) continue;
+      const list = el("div",null,"topo-tools");
+      const add = button("More findings",showRows);
+      let start = 0;
+      function showRows() {
+        add.remove();
+        for (const index of indices.slice(start,start+20)) {
+          const r = frames[n].communications.flows[index];
+          list.append(button(label+" · "+r.src+" → "+r.dst+" · "+r.port+"/"+r.transport,()=>{
+            seek(n,index);
+            graph.scrollIntoView({block:"nearest"});
+          }));
+        }
+        start += 20;
+        if (start < indices.length) list.append(add);
+      }
+      showRows();
+      section.append(list);
+    }
+    comparison.append(section);
   }
   function changes(i,diff) {
     const cards = el("div",null,"comm-labels");

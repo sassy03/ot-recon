@@ -65,7 +65,58 @@ function renderTopology(root, data, selectedRow) {
     return;
   }
   for (const warning of data.warnings) box.append(html("p", warning, "topo-warning"));
+  const policy = data.policy?.status === "recorded" ? data.policy : null;
+  const decisions = new Map();
+  const zones = policy ? Object.keys(policy.zones).sort() : [];
+  const zoneNumbers = new Map(zones.map((name,i)=>[name,i+1]));
+  const zoneColor = name => name == null ? "var(--sub)" : "hsl("+((zoneNumbers.get(name)*137.508)%360)+" 60% 54%)";
+  function zoneName(ip) { return policy.membership[ip] ?? "Unassigned"; }
+  function zoneTag(name) { return name == null ? "Outside" : "Z"+zoneNumbers.get(name); }
+  function verdict(row) {
+    const result = decisions.get(row);
+    if (!result) return "Unavailable";
+    if (result.status === "violation") {
+      const notes = policy.exceptions[result.finding_id] || [];
+      return result.severity+" violation"+(notes.length ? " · Exception "+notes.join(", ") : "");
+    }
+    return {internal:"Same zone",unassigned:"Unassigned",permitted:"Declared service"}[result.status];
+  }
+  function violation(pair) { return pair.rows.some(r=>decisions.get(r)?.status === "violation"); }
+  function boundaries(parent) {
+    const head = html("div",null,"policy-head");
+    head.append(html("h3","Recorded policy · whole snapshot"),html("code","Revision "+policy.revision));
+    parent.append(head,html("p",policy.crossings+" unique cross-zone services · "+policy.violations+
+      " recorded violations. A service seen on several interfaces counts once. Exception status is historical.","comm-note"));
+    const cards = html("div",null,"policy-zones");
+    for (const name of zones) {
+      const card = html("div");
+      card.style.borderTopColor = zoneColor(name);
+      card.append(html("strong",zoneTag(name)+" · "+name));
+      for (const cidr of policy.zones[name]) card.append(html("code",cidr));
+      cards.append(card);
+    }
+    parent.append(cards,html("h3","Directed conduits"));
+    const routes = html("div",null,"policy-routes");
+    for (const rule of policy.conduits) {
+      const strip = html("div",null,"policy-route");
+      const status = rule.status === "traffic" ? "Observed" : "Insufficient evidence";
+      const path = html("div",null,"policy-line");
+      path.append(html("span",rule.ports.length ? "Ports "+rule.ports.join(", ") : "All ports"),
+        html("small",status));
+      strip.append(html("strong",zoneTag(rule.from)+" · "+rule.from),path,
+        html("strong",zoneTag(rule.to)+" · "+rule.to));
+      routes.append(strip);
+    }
+    if (!policy.conduits.length) routes.append(html("p","No conduits declared."));
+    parent.append(routes,html("p","Conduits match destination port in the declared direction across transports. "+
+      "Observed traffic cannot establish firewall enforcement or compliance.","comm-note"));
+  }
+  if (policy) evidence.flows.forEach((row,i)=>decisions.set(row,policy.rows[i]));
+  else if (data.policy?.status === "unverified") box.append(html("p",
+    "The recorded policy could not be reconciled with this evidence. Policy overlays are unavailable.","topo-warning"));
+  else if (evidence.flows.length) box.append(html("p","No recorded traffic policy is available for this snapshot.","comm-note"));
   if (!evidence.flows.length) {
+    if (policy) boundaries(box);
     box.append(html("p","No packets met the service destination selection in this recording."));
     if (data.protocol_hosts) protocolSummary(box);
     return;
@@ -99,6 +150,10 @@ function renderTopology(root, data, selectedRow) {
   }
   const scope = select("Section / interface", scopes.keys());
   const port = select("Destination service", ["All services"]);
+  const zone = policy && select("Zone at either end",["All zones",...zones.map(z=>zoneTag(z)+" · "+z)]);
+  const choices = ["All decisions","Violation","Declared service","Same zone","Unassigned"];
+  const statuses = [null,"violation","permitted","internal","unassigned"];
+  const decision = policy && select("Policy decision",choices);
   const query = field("Find address", html("input"));
   query.type = "search";
   query.placeholder = "Source or destination";
@@ -114,18 +169,24 @@ function renderTopology(root, data, selectedRow) {
   const caption = html("span");
   const back = button("Previous", () => { index--; draw(); });
   const more = button("Next", () => { index++; draw(); });
-  const clear = button("Reset filters", () => { port.selectedIndex = 0; query.value = ""; resetPage(); });
+  const clear = button("Reset filters", () => {
+    port.selectedIndex = 0;
+    if (policy) zone.selectedIndex = decision.selectedIndex = 0;
+    query.value = "";
+    resetPage();
+  });
   controls.append(clear);
   tools.append(button("Zoom in", () => zoom(0.8)),button("Zoom out", () => zoom(1.25)),
     button("Fit", fit),button("Reset layout",draw),caption,back,more);
   const legend = html("div",null,"topo-legend");
   for (const text of ["Inventory match","Address only","Packet direction"]) legend.append(html("span",text));
   stage.append(canvas,panel);
+  let policyStart = 0;
   let mode = "Map", sourceStart = 0, destStart = 0, serviceStart = 0, summary, mapStats;
   const tabs = html("div",null,"comm-tabs");
   tabs.setAttribute("role","group");
   tabs.setAttribute("aria-label","Communication views");
-  for (const name of ["Map","Matrix","Protocols"]) tabs.append(button(name,()=>{
+  for (const name of policy ? ["Map","Matrix","Protocols","Policy"] : ["Map","Matrix","Protocols"]) tabs.append(button(name,()=>{
     if (mode !== name) { mode = name; display(); }
   }));
   const map = html("div"), analysis = html("div",null,"comm-analysis");
@@ -133,6 +194,20 @@ function renderTopology(root, data, selectedRow) {
   map.append(tools,stage,legend,html("p",
     "One capture interface at a time. Drag nodes to arrange, drag the background to pan, or select an address or arrow for evidence. " +
     "Arrows show selected packet directions. They do not prove protocol identity, session success or physical links."));
+  if (policy) {
+    const keys = html("div",null,"policy-key");
+    for (const name of zones) {
+      const entry = button(zoneTag(name)+" · "+name,()=>{
+        zone.selectedIndex = zoneNumbers.get(name);
+        resetPage();
+      });
+      entry.style.borderLeft = "5px solid "+zoneColor(name);
+      keys.append(entry);
+    }
+    map.insertBefore(keys,stage);
+    map.append(html("p","Select a zone to filter either endpoint. Red arrows include a recorded violation. "+
+      "Select an arrow for each service decision.","comm-note"));
+  }
   function protocolSummary(parent) {
     parent.append(html("h3","Protocol labels · whole snapshot"));
     if (!data.protocol_hosts) {
@@ -190,16 +265,18 @@ function renderTopology(root, data, selectedRow) {
       ["Source ↓ / Destination →",...columns.map(([ip])=>ip),"All destinations"]);
     const detail = html("div",null,"comm-detail");
     detail.append(html("p","Select a packet count to inspect its service rows."));
+    if (policy) detail.append(html("p","An exclamation mark indicates at least one recorded violation."));
     let previous;
     function selectPair(pair,cell) {
       previous?.setAttribute("aria-pressed","false");
       previous = cell;
       cell.setAttribute("aria-pressed","true");
-      const [list,rows] = grid("Selected service evidence",["Destination service","Packets","Timed","First UTC","Last UTC"]);
+      const [list,rows] = grid("Selected service evidence",["Destination service","Packets","Timed","First UTC","Last UTC",...(policy ? ["Policy"] : [])]);
       for (const r of pair.rows) {
         const tr = rows.insertRow();
         for (const value of [service(r),r.packets,r.timed_packets,r.first_seen ?? "Untimed",r.last_seen ?? "Untimed"])
           tr.insertCell().textContent = value;
+        if (policy) tr.insertCell().textContent = verdict(r);
       }
       const actions = html("div",null,"comm-pages");
       actions.append(html("strong",pair.src+" → "+pair.dst),
@@ -220,11 +297,11 @@ function renderTopology(root, data, selectedRow) {
         const td = tr.insertCell();
         const pair = cells.get(src).get(dst);
         if (!pair) { td.textContent = "—"; continue; }
-        const cell = button(pair.packets.toLocaleString(),()=>selectPair(pair,cell));
-        cell.setAttribute("aria-label",src+" to "+dst+", "+pair.packets+" packets");
+        const cell = button(pair.packets.toLocaleString()+(violation(pair) ? " !" : ""),()=>selectPair(pair,cell));
+        cell.setAttribute("aria-label",src+" to "+dst+", "+pair.packets+" packets"+(violation(pair) ? ", policy violation" : ""));
         cell.setAttribute("aria-pressed","false");
         cell.style.setProperty("--heat",Math.round(9+46*Math.sqrt(pair.packets/pairs[0].packets))+"%");
-        cell.className = "comm-cell";
+        cell.className = violation(pair) ? "comm-cell policy-alert" : "comm-cell";
         td.append(cell);
       }
       tr.insertCell().textContent = sum.toLocaleString();
@@ -266,6 +343,49 @@ function renderTopology(root, data, selectedRow) {
     }
     protocolSummary(analysis);
   }
+  function policyTable() {
+    const details = html("details");
+    details.open = policyStart === 0;
+    details.append(html("summary","Zone boundaries and declared conduits"));
+    boundaries(details);
+    analysis.append(details);
+    const matches = [];
+    for (const pair of pairs) for (const row of pair.rows) matches.push({pair,row});
+    const rank = ({row}) => {
+      const d = decisions.get(row);
+      return d.severity === "Critical" ? 0 : d.status === "violation" ? 1 : d.status === "unassigned" ? 2 : 3;
+    };
+    matches.sort((a,b)=>rank(a)-rank(b));
+    const flagged = matches.filter(m=>decisions.get(m.row).status === "violation").length;
+    analysis.append(html("h3","Service decisions · selected interface"),
+      html("p",flagged+" violation rows in "+matches.length+" filtered services. Select a service to inspect its original direction.","comm-note"));
+    if (!matches.length) return;
+    if (matches.length>20) analysis.append(pager("services",matches,20,policyStart,n=>{policyStart=n;display();}));
+    const [wrap,body] = grid("Traffic decisions",["Source","Destination","Service","Policy result","Packets","Finding ID"]);
+    for (const {row} of matches.slice(policyStart,policyStart+20)) {
+      const tr = body.insertRow();
+      const decision = decisions.get(row);
+      for (const ip of [row.src,row.dst]) {
+        const cell = tr.insertCell();
+        cell.append(html("strong",zoneName(ip)),html("div",ip));
+      }
+      tr.insertCell().append(button(service(row),()=>{
+        mode = "Map";
+        port.value = service(row);
+        filter();
+        const n = pairs.findIndex(p=>p.rows.includes(row));
+        if (n >= 0) { index=Math.floor(n/perPage); display(pairs[n]); }
+      }));
+      tr.insertCell().append(html("span",verdict(row),decision.status === "violation" ? "policy-alert" : ""));
+      tr.insertCell().textContent = row.packets.toLocaleString();
+      if (decision.finding_id) {
+        const id = html("details");
+        id.append(html("summary",decision.finding_id.slice(0,10)+"…"),html("code",decision.finding_id));
+        tr.insertCell().append(id);
+      } else tr.insertCell().textContent = "—";
+    }
+    analysis.append(wrap);
+  }
   function display(selected) {
     for (const tab of tabs.children) tab.setAttribute("aria-pressed",String(tab.textContent === mode));
     map.hidden = mode !== "Map";
@@ -281,7 +401,8 @@ function renderTopology(root, data, selectedRow) {
       summary.packets.toLocaleString()+" of "+evidence.packets.toLocaleString()+" recorded packets · "+
       summary.sources.length+" sources · "+summary.destinations.length+" destinations";
     if (!pairs.length) analysis.append(html("p","No matching directions. Try resetting filters."));
-    if (mode === "Protocols") protocols(summary);
+    if (mode === "Policy") policyTable();
+    else if (mode === "Protocols") protocols(summary);
     else if (pairs.length) matrix(summary);
   }
   function resetPage() {
@@ -292,11 +413,13 @@ function renderTopology(root, data, selectedRow) {
     const text = query.value.trim().toLowerCase();
     const rows = scopes.get(scope.value).filter(r =>
       (!port.selectedIndex || service(r) === port.value) &&
+      (!policy || !zone.selectedIndex || [policy.membership[r.src],policy.membership[r.dst]].includes(zones[zone.selectedIndex-1])) &&
+      (!policy || !decision.selectedIndex || decisions.get(r).status === statuses[decision.selectedIndex]) &&
       (!focus || r.src === focus || r.dst === focus) &&
       (!text || r.src.toLowerCase().includes(text) || r.dst.toLowerCase().includes(text)));
     pairs = topologyPairs(rows);
     summary = mapStats = null;
-    index = sourceStart = destStart = serviceStart = 0;
+    index = sourceStart = destStart = serviceStart = policyStart = 0;
     display();
   }
   scope.onchange = () => {
@@ -424,9 +547,15 @@ function renderTopology(root, data, selectedRow) {
       highlight(null,pair);
       panel.replaceChildren(button("All directions",overview),html("h3","Packet direction"),html("strong",pair.src+" → "+pair.dst),
         html("p",pair.packets+" packets · Section / interface "+scope.value));
+      if (policy) panel.append(html("p",zoneName(pair.src)+" → "+zoneName(pair.dst)));
       for (const row of pair.rows) {
         panel.append(html("h4",service(row)+(fresh.has(row) ? " · Newly observed" : "")),html("p",row.packets+" packets · "+row.timed_packets+" timed"),
           html("p","First: "+(row.first_seen || "Untimed")),html("p","Last: "+(row.last_seen || "Untimed")));
+        if (policy) {
+          const d = decisions.get(row);
+          panel.append(html("strong",verdict(row),d.finding_id ? "policy-alert" : ""));
+          if (d.finding_id) panel.append(html("p","Finding ID "+d.finding_id));
+        }
       }
       panel.scrollTop = 0;
     }
@@ -436,6 +565,7 @@ function renderTopology(root, data, selectedRow) {
     function inspectNode(ip) {
       highlight(ip,null);
       panel.replaceChildren(button("All directions",overview),html("h3",ip));
+      if (policy) panel.append(html("strong","Zone · "+zoneName(ip)));
       const matches = data.inventory[ip] || [];
       panel.append(html("p",matches.length ? "Snapshot inventory by IP. Identity across interfaces is unverified." :
         "Address only. No inventory match in this snapshot."));
@@ -450,6 +580,7 @@ function renderTopology(root, data, selectedRow) {
     }
     for (const pair of shown) {
       const group = svg("g",{class:pair.rows.some(r=>fresh.has(r)) ? "topo-edge topo-fresh" : "topo-edge"});
+      if (violation(pair)) group.classList.add("topo-violation");
       const path = svg("path",{fill:"none","marker-end":"url(#topo-tip)",
         "stroke-width":Math.min(5,1.7+Math.log10(pair.packets))});
       const hit = svg("path",{fill:"none",stroke:"transparent","stroke-width":16});
@@ -466,9 +597,11 @@ function renderTopology(root, data, selectedRow) {
       const group = svg("g",{class:"topo-node"+(matches.length ? "" : " unknown")});
       group.append(svg("rect",{x:-98,y:-29,width:196,height:58,rx:11}),
         svg("text",{y:-3,"text-anchor":"middle"},ip.length>20 ? ip.slice(0,9)+"…"+ip.slice(-9) : ip),
-        svg("text",{y:16,"text-anchor":"middle",class:"secondary"},matches.length ? "Inventory match" : "Address only"));
+        svg("text",{y:16,"text-anchor":"middle",class:"secondary"},(policy ? zoneTag(policy.membership[ip])+" · " : "")+(matches.length ? "Inventory match" : "Address only")));
+      if (policy) group.append(svg("rect",{x:-91,y:-20,width:5,height:40,rx:2,class:"zone-mark",
+        style:"fill:"+zoneColor(policy.membership[ip])+";stroke:none"}));
       node.group = group;
-      activate(group,ip,()=>inspectNode(ip));
+      activate(group,policy ? ip+" · "+zoneName(ip) : ip,()=>inspectNode(ip));
       group.onpointerdown = e => begin(e,node,position);
       canvas.append(group);
     }

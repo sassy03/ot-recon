@@ -81,3 +81,25 @@
 .playback .comm-labels div { flex:1 1 130px; padding:10px }
 .playback .comm-scroll { max-height:18rem }
 .topo-edge.topo-fresh path:first-child { stroke:var(--accent); stroke-dasharray:7 4 }
+
+.topo { --violation:#ff998e }
+.light .topo { --violation:#a12115 }
+.topo .topo-edge.topo-violation path:first-child { stroke:var(--violation); stroke-width:4 }
+.topo .policy-alert { color:var(--violation); font-weight:700 }
+.topo .comm-scroll .comm-cell.policy-alert { background:var(--page); border-color:var(--violation) }
+.topo .policy-head code { display:block; margin-bottom:10px; font-size:.82rem; color:var(--sub) }
+.topo .policy-zones { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(14rem,100%),1fr)); gap:12px }
+.topo .policy-zones > div { background:var(--page); border:1px solid var(--edge); border-top:3px solid var(--accent); padding:14px; border-radius:9px }
+.topo .policy-zones code { display:block; margin-top:8px; color:var(--sub) }
+.topo .policy-routes { display:grid; gap:10px }
+.topo .policy-route { display:grid; grid-template-columns:1fr 2fr 1fr; align-items:center; gap:10px; text-align:center }
+.topo .policy-route strong { background:var(--page); border:1px solid var(--edge); padding:12px; border-radius:9px }
+.topo .policy-line { display:grid; gap:6px; color:var(--link) }
+.topo .policy-line span { border-bottom:2px solid currentColor; padding:6px 16px; position:relative }
+.topo .policy-line span::after { content:""; width:8px; height:8px; border-right:2px solid; border-top:2px solid; position:absolute; bottom:-6px; right:1px; transform:rotate(45deg) }
+.topo .policy-line small { color:var(--sub) }
+.topo summary { cursor:pointer; font-weight:600; margin:12px 0 }
+.topo .comm-scroll details code { display:block; white-space:normal; max-width:15rem; overflow-wrap:anywhere }
+
+.topo .policy-key { display:flex; gap:7px; flex-wrap:wrap; margin:10px 0; max-height:8rem; overflow:auto }
+.topo .policy-key button { padding:6px 10px; font-size:.84rem }

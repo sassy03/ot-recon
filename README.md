@@ -309,6 +309,18 @@ The map shows observed packet directions. It cannot establish physical
 wiring or prove application identity. See [Using the topology view](docs/DOCUMENTATION.md#using-the-topology-view)
 for selection rules and export scope.
 
+### Historical zone and conduit policy
+
+Open **Network topology > Policy** on a passive recording with saved policy
+evidence. Review zone CIDRs, directed rules, observed services and historical
+exception status. Filter **Policy decision** to **Violation**, then select a
+service to inspect its direction on the map. Matrix cells marked **!** contain
+a violation. Playback distinguishes rule changes from changes in observations.
+
+The overlay uses each recording's policy. Current YAML edits never relabel
+earlier traffic. Standalone HTML includes the entire recorded network policy,
+even boundaries outside the filtered view. [Policy interpretation and limits](docs/DOCUMENTATION.md#historical-zone-and-conduit-policy)
+
 ### Historical topology playback
 
 In **Network topology**, choose the final snapshot, select an earlier recording
